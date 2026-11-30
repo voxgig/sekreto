@@ -215,7 +215,17 @@ end
 --- Network failure is always an error - an unreachable store is a store
 --- that could not answer, and answering a miss there would fall silently
 --- through to a weaker store.
-function M.fetchjson(method, url, headers, body)
+---
+--- `refuse` is asked first: anything but nil it answers is raised as it
+--- is, before anything is opened.
+function M.fetchjson(method, url, headers, body, refuse)
+  if nil ~= refuse then
+    local refused = refuse(method, url)
+    if nil ~= refused then
+      error(refused, 0)
+    end
+  end
+
   local res, why = M.request(method, url, headers, body)
 
   if nil == res then

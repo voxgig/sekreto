@@ -29,7 +29,8 @@ local M = {}
 --- `api.token` reads the secret keyed `API_TOKEN` at a secret path in one
 --- environment of a project. Auth is a token, or a universal-auth
 --- (machine identity) login with clientid/clientsecret.
-local function infisical(useaddr, token, clientid, clientsecret, project, environment, path)
+local function infisical(useaddr, token, clientid, clientsecret, project, environment, path,
+  refuse)
   local livetoken = nil
   local renewat = NEVER
 
@@ -49,7 +50,7 @@ local function infisical(useaddr, token, clientid, clientsecret, project, enviro
 
     local res = fetchjson(
       'POST', address .. '/api/v1/auth/universal-auth/login',
-      { { 'content-type', 'application/json' } }, json.stringify(body)
+      { { 'content-type', 'application/json' } }, json.stringify(body), refuse
     )
 
     local got = json.text(json.dig(res.body, 'accessToken'))
@@ -83,7 +84,8 @@ local function infisical(useaddr, token, clientid, clientsecret, project, enviro
         '&environment=' .. uriescape(useenvironment) ..
         '&secretPath=' .. uriescape(first(path, '/'))
 
-      local res = fetchjson('GET', url, { { 'authorization', 'Bearer ' .. livetoken } })
+      local res = fetchjson('GET', url, { { 'authorization', 'Bearer ' .. livetoken } }, nil,
+        refuse)
 
       if 404 == res.status then
         return nil
@@ -104,7 +106,7 @@ end
 --- The kind, as a voxgig/plugin definition.
 M.infisical = providerplugin('infisical', function(spec)
   return infisical(spec.addr, spec.token, spec.clientid, spec.clientsecret,
-    spec.project, spec.environment, spec.path)
+    spec.project, spec.environment, spec.path, spec.refuse)
 end)
 
 return M

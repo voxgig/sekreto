@@ -35,7 +35,7 @@ local M = {}
 --- The metadata call itself is plain http to a link-local host by
 --- platform design and carries no credential, so `checkaddr` guards the
 --- Secret Manager address instead.
-local function gcpsecrets(project, token, useaddr, metadataaddr)
+local function gcpsecrets(project, token, useaddr, metadataaddr, refuse)
   local livetoken = nil
   local renewat = NEVER
 
@@ -61,7 +61,7 @@ local function gcpsecrets(project, token, useaddr, metadataaddr)
     local url = trimslash(usemetadataaddr()) ..
       '/computeMetadata/v1/instance/service-accounts/default/token'
 
-    local res = fetchjson('GET', url, { { 'Metadata-Flavor', 'Google' } })
+    local res = fetchjson('GET', url, { { 'Metadata-Flavor', 'Google' } }, nil, refuse)
     local got = json.text(json.dig(res.body, 'access_token'))
 
     if 200 ~= res.status or nil == got or '' == got then
@@ -90,7 +90,8 @@ local function gcpsecrets(project, token, useaddr, metadataaddr)
       local url = trimslash(address) .. '/v1/projects/' .. useproject ..
         '/secrets/' .. name.flatname(secret, '_') .. '/versions/latest:access'
 
-      local res = fetchjson('GET', url, { { 'authorization', 'Bearer ' .. livetoken } })
+      local res = fetchjson('GET', url, { { 'authorization', 'Bearer ' .. livetoken } }, nil,
+        refuse)
 
       if 404 == res.status then
         return nil
@@ -120,7 +121,7 @@ end
 
 --- The kind, as a voxgig/plugin definition.
 M.gcpsecrets = providerplugin('gcpsecrets', function(spec)
-  return gcpsecrets(spec.project, spec.token, spec.addr, spec.metadataaddr)
+  return gcpsecrets(spec.project, spec.token, spec.addr, spec.metadataaddr, spec.refuse)
 end)
 
 return M

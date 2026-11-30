@@ -228,8 +228,17 @@ function Sekreto:declare(spec)
   -- `load` runs the definition's `define`, which builds the provider from
   -- the spec; `activate` takes the instance live. Nothing is contacted by
   -- either: a provider opens nothing until its first lookup.
+  local options = spec
+  if nil ~= self.refuse then
+    options = setmetatable({}, getmetatable(spec))
+    for key, value in pairs(spec) do
+      options[key] = value
+    end
+    options.refuse = self.refuse
+  end
+
   local ok, raised = pcall(function()
-    self.host:load(ref, plugin.types.map({ options = spec }))
+    self.host:load(ref, plugin.types.map({ options = options }))
     self.host:activate(ref)
   end)
 
@@ -247,7 +256,9 @@ end
 ---
 --- `options` carries `plugins` (the definitions this chain may build,
 --- beyond the four built-ins), `providers` (the chain itself, as specs or
---- as live providers) and `cache`. Construction contacts nothing: the
+--- as live providers), `cache`, and `refuse`: a function of the method and
+--- the full URL, asked before every HTTP request a plugin sends, handed to
+--- every provider built from a spec. Construction contacts nothing: the
 --- first network call is the first lookup.
 function M.Sekreto(options)
   local self = setmetatable({}, Sekreto)
@@ -282,6 +293,7 @@ function M.Sekreto(options)
 
   self.catalog = plugin.make_catalog(defs)
   self.host = plugin.make_host(plugin.types.map({ catalog = self.catalog }))
+  self.refuse = opts.refuse
 
   -- {store, provider} pairs, in chain order. A provider handed in live is
   -- backed by no instance; a spec'd one is an instance of its kind on the
