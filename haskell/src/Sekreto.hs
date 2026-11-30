@@ -49,7 +49,7 @@ module Sekreto
 where
 
 import Catalog (catalogAdd, catalogHas, catalogNames, makeCatalog)
-import Control.Exception (SomeException, catch, onException, throwIO)
+import Control.Exception (SomeException, catch, finally, onException, throwIO)
 import Control.Monad (when)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (intercalate, isPrefixOf, sortBy)
@@ -76,11 +76,12 @@ import Names
     validname,
     vaultref,
   )
-import Provider (Name, Provider (..), SekretoError (..), forced)
+import Provider (Name, Provider (..), Refuse, SekretoError (..), forced)
 import Providers
   ( ProviderSpec (..),
     builtins,
     errorcode,
+    loading,
     optionsof,
     pluginkinds,
     providerexport,
@@ -149,13 +150,16 @@ data Options = Options
     -- | The chain, in resolution order.
     optproviders :: [ProviderSpec],
     -- | Ask the providers afresh every time when this is 'False'.
-    optcache :: Bool
+    optcache :: Bool,
+    -- | Asked before every HTTP request a plugin sends; handed to every
+    -- provider this 'Sekreto' builds from a spec.
+    optrefuse :: Maybe Refuse
   }
 
 -- | No plugins, no providers, caching on. Record-update syntax names only
 -- what a chain actually sets, the way 'Providers.emptyspec' does.
 emptyoptions :: Options
-emptyoptions = Options {optplugins = [], optproviders = [], optcache = True}
+emptyoptions = Options {optplugins = [], optproviders = [], optcache = True, optrefuse = Nothing}
 
 -- | The secrets facade: a chain of providers plus a cache.
 --
@@ -179,7 +183,8 @@ data Sekreto = Sekreto
     -- Append-only for the object's life: neither 'refresh' nor 'close'
     -- clears it.
     skseen :: IORef [String],
-    skdocache :: Bool
+    skdocache :: Bool,
+    skrefuse :: Maybe Refuse
   }
 
 -- | The voxgig/plugin host every spec'd provider is an instance of. Read
@@ -213,7 +218,7 @@ sekreto options = do
   cache <- newIORef []
   seen <- newIORef []
 
-  let secrets = Sekreto live cat entries cache seen (optcache options)
+  let secrets = Sekreto live cat entries cache seen (optcache options) (optrefuse options)
 
   -- A chain that refuses halfway leaves no instance loaded: the host it
   -- had built goes down with it, which is also what returns every
@@ -261,7 +266,10 @@ declare secrets spec = do
   -- `load` runs the definition's `define`, which builds the provider from
   -- the spec; `activate` takes the instance live. Nothing is contacted by
   -- either.
-  loaded <- unwrapped (Plugin.hostLoad (skhost secrets) wanted declaration)
+  writeIORef loading (maybe (specrefuse spec) Just (skrefuse secrets))
+  loaded <-
+    unwrapped (Plugin.hostLoad (skhost secrets) wanted declaration)
+      `finally` writeIORef loading Nothing
 
   let ref = iRef loaded
 
@@ -325,7 +333,7 @@ makechain providers names docache = do
   cache <- newIORef []
   seen <- newIORef []
 
-  pure (Sekreto live cat entries cache seen docache)
+  pure (Sekreto live cat entries cache seen docache Nothing)
   where
     entry provider given = case given of
       Just wanted | not (null wanted) -> Entry wanted provider

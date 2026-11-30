@@ -37,6 +37,7 @@ module Providers
     fail',
     holdprovider,
     first,
+    loading,
     optionsof,
     pluginkinds,
     providerexport,
@@ -60,7 +61,7 @@ import Data.List (isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
 import Host (instExport)
 import Names (envkey, parsedotenv)
-import Provider (Provider (..), SekretoError (..), forced)
+import Provider (Provider (..), Refuse, SekretoError (..), forced)
 import System.Directory (doesDirectoryExist)
 import System.Environment (lookupEnv)
 import System.FilePath (takeDirectory, (</>))
@@ -209,7 +210,9 @@ data ProviderSpec = ProviderSpec
     -- | minivault: PBKDF2 rounds, used only when a key is created.
     speciterations :: Maybe Int,
     -- | minivault: make the vault file if it is not there.
-    speccreate :: Bool
+    speccreate :: Bool,
+    -- | Set from 'Sekreto.optrefuse' for every provider built from a spec.
+    specrefuse :: Maybe Refuse
   }
 
 -- | Printed without its credentials. See the 'AuthSpec' instance: a
@@ -273,7 +276,8 @@ emptyspec =
       specpassphrase = "",
       specvaultkey = "",
       speciterations = Nothing,
-      speccreate = False
+      speccreate = False,
+      specrefuse = Nothing
     }
 
 -- --------------------------------------------------------- the plumbing
@@ -542,6 +546,13 @@ errorcode = "sekreto_error"
 slots :: IORef (Integer, [(Integer, Provider)])
 slots = unsafePerformIO (newIORef (1, []))
 
+-- | The 'Refuse' for the provider being built: a plugin value holds no
+-- function, so it crosses to @define@ here, set by 'Sekreto.declare' for
+-- exactly as long as the instance loads.
+{-# NOINLINE loading #-}
+loading :: IORef (Maybe Refuse)
+loading = unsafePerformIO (newIORef Nothing)
+
 -- | Hold a provider, answering the slot it went into.
 holdprovider :: Provider -> IO Integer
 holdprovider provider = atomicModifyIORef' slots step
@@ -590,10 +601,11 @@ providerplugin kind make =
   where
     define inst = do
       options <- readIORef (iOptions inst)
+      refuse <- readIORef loading
 
       -- `try` on 'SekretoError' alone: anything else a `make` raises is
       -- not sekreto's to rewrite, and travels out as the host reports it.
-      built <- try (make (specof options) >>= evaluate)
+      built <- try (make ((specof options) {specrefuse = refuse}) >>= evaluate)
 
       case built of
         Right provider -> do

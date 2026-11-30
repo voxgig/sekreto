@@ -69,6 +69,7 @@ azuresecretsprovider spec = do
                 url
                 [("content-type", "application/x-www-form-urlencoded")]
                 (Just form)
+                (specrefuse spec)
 
             let got = Json.text (Json.dig (ansbody res) ["access_token"])
 
@@ -83,7 +84,7 @@ azuresecretsprovider spec = do
                     ++ "/metadata/identity/oauth2/token?api-version=2018-02-01&resource="
                     ++ uriescape azureresource
 
-            res <- fetchjson "GET" imds [("Metadata", "true")] Nothing
+            res <- fetchjson "GET" imds [("Metadata", "true")] Nothing (specrefuse spec)
 
             let got = Json.text (Json.dig (ansbody res) ["access_token"])
 
@@ -119,7 +120,13 @@ azuresecretsprovider spec = do
                   ++ "?api-version="
                   ++ first [specapiversion spec, "7.4"]
 
-          res <- fetchjson "GET" url [("authorization", "Bearer " ++ token)] Nothing
+          res <-
+            fetchjson
+              "GET"
+              url
+              [("authorization", "Bearer " ++ token)]
+              Nothing
+              (specrefuse spec)
 
           if 404 == ansstatus res
             then pure Nothing

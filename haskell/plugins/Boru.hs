@@ -99,7 +99,7 @@ boruprovider spec =
       let alias = if null namespace then name else namespace ++ "/" ++ name
           url = addr ++ "/v1/" ++ mount ++ "/data/" ++ alias
 
-      res <- fetchjson "GET" url [("X-Vault-Token", spectoken spec)] Nothing
+      res <- fetchjson "GET" url [("X-Vault-Token", spectoken spec)] Nothing (specrefuse spec)
 
       if 404 == ansstatus res
         then pure Nothing

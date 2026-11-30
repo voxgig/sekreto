@@ -17,13 +17,14 @@
 module Provider
   ( Name,
     Provider (..),
+    Refuse,
     SekretoError (..),
     forceall,
     forced,
   )
 where
 
-import Control.Exception (Exception, evaluate)
+import Control.Exception (Exception, SomeException, evaluate)
 
 -- | A secret name: dot-separated lowercase segments, e.g. @api.token@.
 type Name = String
@@ -37,6 +38,11 @@ instance Show SekretoError where
   show (SekretoError message) = message
 
 instance Exception SekretoError
+
+-- | Asked before each HTTP request a plugin sends, with the method and the
+-- full URL: 'Nothing' lets it go, and @Just err@ refuses it - the lookup
+-- raises that very exception before anything is opened.
+type Refuse = String -> String -> IO (Maybe SomeException)
 
 data Provider = Provider
   { -- | The value, or 'Nothing' if this provider does not have it. A

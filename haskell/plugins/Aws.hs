@@ -95,7 +95,7 @@ awscall spec service target payload = do
               signsession = session
             }
 
-  fetchjson "POST" url (extras ++ signed) (Just payload)
+  fetchjson "POST" url (extras ++ signed) (Just payload) (specrefuse spec)
 
 -- | Does this AWS error body name one of the not-found types? Those are a
 -- miss; every other failure is a store that could not answer.
