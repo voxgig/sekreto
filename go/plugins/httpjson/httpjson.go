@@ -31,8 +31,16 @@ func SafeURL(target string) string {
 
 // Call makes one JSON round-trip, returning the status and decoded
 // body. Network failure is always an error - an unreachable store is a
-// store that could not answer.
-func Call(method string, target string, headers map[string]string, payload string) (int, any, error) {
+// store that could not answer. A refusal is returned as refuse made it,
+// before anything is opened.
+func Call(method string, target string, headers map[string]string, payload string,
+	refuse sekreto.Refuse) (int, any, error) {
+	if nil != refuse {
+		if refused := refuse(method, target); nil != refused {
+			return 0, nil, refused
+		}
+	}
+
 	var reader io.Reader
 	if "" != payload {
 		reader = strings.NewReader(payload)
@@ -78,8 +86,8 @@ func Call(method string, target string, headers map[string]string, payload strin
 	return response.StatusCode, body, nil
 }
 
-func Get(target string, headers map[string]string) (int, any, error) {
-	return Call(http.MethodGet, target, headers, "")
+func Get(target string, headers map[string]string, refuse sekreto.Refuse) (int, any, error) {
+	return Call(http.MethodGet, target, headers, "", refuse)
 }
 
 func Dig(body any, keys ...string) any {

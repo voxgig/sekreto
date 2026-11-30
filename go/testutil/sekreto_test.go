@@ -2,6 +2,7 @@ package sekreto_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,7 +54,26 @@ func chainof(value any) (*sekreto.Sekreto, error) {
 		Plugins:   plugins.All(),
 		Providers: specs,
 		NoCache:   true,
+		Refuse:    refuser(entry["refuse"]),
 	})
+}
+
+// refuser answers a case's `refuse`: the methods refused, each as
+// `refused <method> <url>`.
+func refuser(value any) sekreto.Refuse {
+	methods, is := value.([]any)
+	if !is {
+		return nil
+	}
+
+	return func(method string, url string) error {
+		for _, one := range methods {
+			if method == one {
+				return errors.New("refused " + method + " " + url)
+			}
+		}
+		return nil
+	}
 }
 
 func text(value any) string {

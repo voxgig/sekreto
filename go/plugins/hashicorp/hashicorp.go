@@ -22,6 +22,7 @@ type Provider struct {
 	KV             int
 	VaultNamespace string
 	Auth           *sekreto.AuthSpec
+	Refuse         sekreto.Refuse
 	// The working token: a configured token is kept forever, a logged-in
 	// token is renewed shortly before its lease runs out - a long-running
 	// process must not keep presenting a token the vault already expired.
@@ -86,7 +87,8 @@ func (provider *Provider) login() (string, error) {
 		return "", sekreto.Fail("sekreto: hashicorp: unknown auth method: " + auth.Method)
 	}
 
-	status, body, err := httpjson.Call(http.MethodPost, target, provider.baseheaders(), string(payload))
+	status, body, err := httpjson.Call(http.MethodPost, target, provider.baseheaders(), string(payload),
+		provider.Refuse)
 	if nil != err {
 		return "", err
 	}
@@ -138,7 +140,7 @@ func (provider *Provider) Lookup(name string) (string, bool, error) {
 	headers := provider.baseheaders()
 	headers["X-Vault-Token"] = provider.livetoken
 
-	status, body, err := httpjson.Get(target, headers)
+	status, body, err := httpjson.Get(target, headers, provider.Refuse)
 	if nil != err {
 		return "", false, err
 	}
@@ -187,5 +189,6 @@ var Plugin = sekreto.ProviderPlugin("hashicorp", func(spec *sekreto.ProviderSpec
 		KV:             spec.KV,
 		VaultNamespace: spec.VaultNamespace,
 		Auth:           spec.Auth,
+		Refuse:         spec.Refuse,
 	}, nil
 })

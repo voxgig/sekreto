@@ -17,6 +17,7 @@ type Provider struct {
 	Project string
 	Config  string
 	Addr    string
+	Refuse  sekreto.Refuse
 	// Guards the memoised state below: a Sekreto may resolve from several
 	// goroutines, and a racy map read is either a crash or a zero value - a
 	// MISS where the store does hold the secret, which falls through to a
@@ -51,7 +52,7 @@ func (provider *Provider) load() (map[string]string, error) {
 	}
 
 	status, body, err := httpjson.Get(target,
-		map[string]string{"authorization": "Bearer " + provider.Token})
+		map[string]string{"authorization": "Bearer " + provider.Token}, provider.Refuse)
 	if nil != err {
 		return nil, err
 	}
@@ -101,5 +102,6 @@ var Plugin = sekreto.ProviderPlugin("doppler", func(spec *sekreto.ProviderSpec) 
 		Project: spec.Project,
 		Config:  spec.Config,
 		Addr:    spec.Addr,
+		Refuse:  spec.Refuse,
 	}, nil
 })
