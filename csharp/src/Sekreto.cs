@@ -47,7 +47,21 @@ namespace Voxgig.Sekreto
 
         /// <summary>Cache resolved values (default: true).</summary>
         public bool Cache = true;
+
+        /// <summary>
+        /// Asked before every HTTP request a plugin sends; handed to every
+        /// provider built from a spec.
+        /// </summary>
+        public Refuse Refuse;
     }
+
+    /// <summary>
+    /// Asked before each HTTP request a plugin sends, with the method and
+    /// the full URL. Null lets the request go; an exception refuses it,
+    /// and is thrown as it is before anything is opened.
+    /// </summary>
+    public delegate Exception Refuse(string method, string url);
+
     /// <summary>
     /// Anything sekreto refuses to do: a bad name, a missing secret, a
     /// provider that could not be reached.
@@ -295,6 +309,7 @@ namespace Voxgig.Sekreto
 
         private readonly List<Entry> entries = new List<Entry>();
         private readonly bool docache;
+        private readonly Refuse refuse;
 
         // A list, not a dictionary: the store a value came from stays
         // attached, and redaction order does not vary between runs.
@@ -361,6 +376,7 @@ namespace Voxgig.Sekreto
             Catalog = Voxgig.Plugin.Catalog.MakeCatalog(definitions);
             Host = Voxgig.Plugin.Host.MakeHost(null);
             Host.CatalogRef(Catalog);
+            refuse = opts.Refuse;
 
             if (null != opts.Providers)
             {
@@ -445,9 +461,15 @@ namespace Voxgig.Sekreto
 
             string eref = store == kind ? kind : Voxgig.Plugin.Plugin.FormatRef(kind, store);
 
+            Dictionary<string, object> options = use;
+            if (null != refuse)
+            {
+                options = new Dictionary<string, object>(use) { ["refuse"] = refuse };
+            }
+
             var declaration = new SortedDictionary<string, object>(StringComparer.Ordinal)
             {
-                ["options"] = use,
+                ["options"] = options,
             };
 
             if (null != Host.Instance(eref))

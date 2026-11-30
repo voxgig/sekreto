@@ -38,6 +38,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string addr;
         private readonly string metadataaddr;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
+
         // A configured token is kept forever; a metadata-server token
         // carries expires_in and is renewed shortly before it runs out.
         private string livetoken;
@@ -79,7 +82,7 @@ namespace Voxgig.Sekreto.Plugins
                 + "/computeMetadata/v1/instance/service-accounts/default/token";
 
             var (status, body) = Http.FetchJson("GET", url,
-                new Dictionary<string, string> { ["Metadata-Flavor"] = "Google" });
+                new Dictionary<string, string> { ["Metadata-Flavor"] = "Google" }, null, Refuse);
 
             object got = (body as Dictionary<string, object>)?.GetValueOrDefault("access_token");
             string text = null == got ? null : Convert.ToString(got);
@@ -114,7 +117,7 @@ namespace Voxgig.Sekreto.Plugins
                 + Names.FlatName(name, "_") + "/versions/latest:access";
 
             var (status, body) = Http.FetchJson("GET", url,
-                new Dictionary<string, string> { ["authorization"] = "Bearer " + livetoken });
+                new Dictionary<string, string> { ["authorization"] = "Bearer " + livetoken }, null, Refuse);
 
             if (404 == status)
             {
@@ -159,6 +162,9 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("project")),
                 Providers.Text(spec.GetValueOrDefault("token")),
                 Providers.Text(spec.GetValueOrDefault("addr")),
-                Providers.Text(spec.GetValueOrDefault("metadataaddr"))));
+                Providers.Text(spec.GetValueOrDefault("metadataaddr")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

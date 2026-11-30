@@ -61,7 +61,21 @@ internal static class Program
             Providers = Entry(value)["chain"] as List<object>,
             Plugins = SekretoPlugins.All(),
             Cache = false,
+            Refuse = Refuser(Entry(value).GetValueOrDefault("refuse") as List<object>),
         });
+    }
+
+    // A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+    private static Refuse Refuser(List<object> methods)
+    {
+        if (null == methods)
+        {
+            return null;
+        }
+
+        return (method, url) => methods.Contains(method)
+            ? new Exception("refused " + method + " " + url)
+            : null;
     }
 
     private static readonly Subject VALIDNAME = args => Names.ValidName(args[0]);

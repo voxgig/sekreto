@@ -92,8 +92,15 @@ namespace Voxgig.Sekreto.Plugins
         /// they are decided on status alone.
         /// </summary>
         internal static (int Status, object Body) FetchJson(
-            string method, string url, Dictionary<string, string> headers, string body = null)
+            string method, string url, Dictionary<string, string> headers, string body = null,
+            Refuse refuse = null)
         {
+            Exception refused = refuse?.Invoke(method, url);
+            if (null != refused)
+            {
+                throw refused;
+            }
+
             var request = new HttpRequestMessage(new HttpMethod(method), url);
 
             if (null != body)

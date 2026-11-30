@@ -52,6 +52,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string token;
         private readonly string mount;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
+
         public BoruProvider(string command, string namespace_ = null, string home = null,
             string addr = null, string token = null, string mount = null)
         {
@@ -134,7 +137,7 @@ namespace Voxgig.Sekreto.Plugins
             string url = addr + "/v1/" + mount + "/data/" + alias;
 
             var (status, body) = Http.FetchJson("GET", url,
-                new Dictionary<string, string> { ["X-Vault-Token"] = token ?? "" });
+                new Dictionary<string, string> { ["X-Vault-Token"] = token ?? "" }, null, Refuse);
 
             if (404 == status)
             {
@@ -184,6 +187,9 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("home")),
                 Providers.Text(spec.GetValueOrDefault("addr")),
                 Providers.Text(spec.GetValueOrDefault("token")),
-                Providers.Text(spec.GetValueOrDefault("mount"))));
+                Providers.Text(spec.GetValueOrDefault("mount")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

@@ -44,6 +44,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string imdsaddr;
         private readonly string apiversion;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
+
         // A configured token is kept forever; logged-in and IMDS tokens
         // carry expires_in and are renewed shortly before they run out.
         private string livetoken;
@@ -88,7 +91,8 @@ namespace Voxgig.Sekreto.Plugins
                     {
                         ["content-type"] = "application/x-www-form-urlencoded",
                     },
-                    form);
+                    form,
+                    Refuse);
 
                 object got = (body as Dictionary<string, object>)?.GetValueOrDefault("access_token");
                 string text = null == got ? null : Convert.ToString(got);
@@ -110,7 +114,7 @@ namespace Voxgig.Sekreto.Plugins
                 + Url.Encode(Resource);
 
             var (imdsstatus, imdsbody) = Http.FetchJson("GET", imds,
-                new Dictionary<string, string> { ["Metadata"] = "true" });
+                new Dictionary<string, string> { ["Metadata"] = "true" }, null, Refuse);
 
             object found = (imdsbody as Dictionary<string, object>)?.GetValueOrDefault("access_token");
             string foundtext = null == found ? null : Convert.ToString(found);
@@ -151,7 +155,7 @@ namespace Voxgig.Sekreto.Plugins
                 + "?api-version=" + (string.IsNullOrEmpty(apiversion) ? "7.4" : apiversion);
 
             var (status, body) = Http.FetchJson("GET", url,
-                new Dictionary<string, string> { ["authorization"] = "Bearer " + livetoken });
+                new Dictionary<string, string> { ["authorization"] = "Bearer " + livetoken }, null, Refuse);
 
             if (404 == status)
             {
@@ -187,6 +191,9 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("clientsecret")),
                 Providers.Text(spec.GetValueOrDefault("loginaddr")),
                 Providers.Text(spec.GetValueOrDefault("imdsaddr")),
-                Providers.Text(spec.GetValueOrDefault("apiversion"))));
+                Providers.Text(spec.GetValueOrDefault("apiversion")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

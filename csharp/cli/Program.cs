@@ -181,6 +181,26 @@ internal static class Program
         return chain;
     }
 
+    // SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+    // test/integration.sh drives the Refuse option end to end.
+    private static Refuse Refusing(string listed)
+    {
+        if (null == listed)
+        {
+            return null;
+        }
+
+        var methods = new List<string>();
+        foreach (string method in listed.Split(','))
+        {
+            methods.Add(method.Trim());
+        }
+
+        return (method, url) => methods.Contains(method)
+            ? new Exception("refused " + method + " " + url)
+            : null;
+    }
+
     private static int Main(string[] args)
     {
         string url = 0 < args.Length ? args[0] : "http://127.0.0.1:8099/whoami";
@@ -215,6 +235,7 @@ internal static class Program
             Providers = ChainSpecs(source),
             Plugins = SekretoPlugins.All(),
             Cache = true,
+            Refuse = Refusing(Environment.GetEnvironmentVariable("SEKRETO_REFUSE")),
         });
 
         string token;

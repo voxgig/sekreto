@@ -364,6 +364,12 @@ namespace Voxgig.Sekreto
     /// </summary>
     public static class Providers
     {
+        /// <summary>A spec's `refuse`, or null when it holds none.</summary>
+        public static Refuse RefuseOf(object value)
+        {
+            return value as Refuse;
+        }
+
         public static string Text(object value)
         {
             return null == value ? null : Convert.ToString(value);
