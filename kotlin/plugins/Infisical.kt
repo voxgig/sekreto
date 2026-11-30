@@ -6,6 +6,7 @@ import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.envkey
 import com.voxgig.sekreto.providerplugin
@@ -26,6 +27,7 @@ class Infisical(
     private val project: String? = null,
     private val environment: String? = null,
     private val path: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     // A configured token is kept forever; a universal-auth token carries
@@ -52,6 +54,7 @@ class Infisical(
             "$useaddr/api/v1/auth/universal-auth/login",
             mapOf("content-type" to "application/json"),
             Json.stringify(body),
+            refuse,
         )
 
         val got = res.body?.dig("accessToken")?.text
@@ -83,7 +86,7 @@ class Infisical(
             "&environment=" + uriescape(useenvironment) +
             "&secretPath=" + uriescape(first(path, "/"))
 
-        val res = fetchjson("GET", url, mapOf("authorization" to "Bearer $livetoken"))
+        val res = fetchjson("GET", url, mapOf("authorization" to "Bearer $livetoken"), null, refuse)
 
         if (404 == res.status) {
             return null
@@ -106,6 +109,6 @@ class Infisical(
 val infisical: Definition = providerplugin("infisical") { spec ->
     Infisical(
         spec.addr, spec.token, spec.clientid, spec.clientsecret,
-        spec.project, spec.environment, spec.path,
+        spec.project, spec.environment, spec.path, spec.refuse,
     )
 }
