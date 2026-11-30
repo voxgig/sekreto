@@ -59,6 +59,7 @@ our @EXPORT_OK = qw(hashicorp);
             kv             => $kv,
             vaultnamespace => $opts->{vaultnamespace},
             auth           => $opts->{auth},
+            refuse         => $opts->{refuse},
 
             # The working token: a configured token is kept forever, a
             # logged-in token is renewed shortly before its lease runs
@@ -121,7 +122,8 @@ our @EXPORT_OK = qw(hashicorp);
         my ( $status, $resbody ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson(
             'POST', $url,
             $self->baseheaders(),
-            JSON::PP->new->canonical(1)->encode($body)
+            JSON::PP->new->canonical(1)->encode($body),
+            $self->{refuse}
         );
 
         my $got =
@@ -158,7 +160,8 @@ our @EXPORT_OK = qw(hashicorp);
         my $headers = $self->baseheaders();
         $headers->{'X-Vault-Token'} = $self->{livetoken};
 
-        my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url, $headers );
+        my ( $status, $body ) =
+          Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url, $headers, undef, $self->{refuse} );
 
         return undef if 404 == $status;
 
@@ -201,6 +204,7 @@ sub hashicorp {
                     kv             => $spec->{kv},
                     vaultnamespace => $spec->{vaultnamespace},
                     auth           => $spec->{auth},
+                    refuse         => $spec->{refuse},
                 }
             );
         }

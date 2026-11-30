@@ -65,7 +65,7 @@ our @EXPORT_OK = qw(azuresecrets);
               . Voxgig::Sekreto::Plugins::Httpjson::urlenc( $RESOURCE . '/.default' );
 
             my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'POST', $url,
-                { 'content-type' => 'application/x-www-form-urlencoded' }, $form );
+                { 'content-type' => 'application/x-www-form-urlencoded' }, $form, $opts->{refuse} );
 
             my $got = 'HASH' eq ref( $body || '' ) ? $body->{access_token} : undef;
 
@@ -84,7 +84,8 @@ our @EXPORT_OK = qw(azuresecrets);
           . Voxgig::Sekreto::Plugins::Httpjson::urlenc($RESOURCE);
 
         my ( $status, $body ) =
-          Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $imds, { 'Metadata' => 'true' } );
+          Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $imds, { 'Metadata' => 'true' }, undef,
+            $opts->{refuse} );
 
         my $got = 'HASH' eq ref( $body || '' ) ? $body->{access_token} : undef;
 
@@ -125,7 +126,7 @@ our @EXPORT_OK = qw(azuresecrets);
           . ( $opts->{apiversion} || '7.4' );
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url,
-            { 'authorization' => 'Bearer ' . $self->{livetoken} } );
+            { 'authorization' => 'Bearer ' . $self->{livetoken} }, undef, $self->{opts}{refuse} );
 
         return undef if 404 == $status;
 

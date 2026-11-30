@@ -59,7 +59,7 @@ our @EXPORT_OK = qw(gcpsecrets);
         my $url = $base . '/computeMetadata/v1/instance/service-accounts/default/token';
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url,
-            { 'Metadata-Flavor' => 'Google' } );
+            { 'Metadata-Flavor' => 'Google' }, undef, $self->{opts}{refuse} );
 
         my $got = 'HASH' eq ref( $body || '' ) ? $body->{access_token} : undef;
 
@@ -95,7 +95,7 @@ our @EXPORT_OK = qw(gcpsecrets);
           . '/versions/latest:access';
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url,
-            { 'authorization' => 'Bearer ' . $self->{livetoken} } );
+            { 'authorization' => 'Bearer ' . $self->{livetoken} }, undef, $self->{opts}{refuse} );
 
         return undef if 404 == $status;
 

@@ -304,6 +304,10 @@ sub new {
         entries => [],
         docache => ( exists $opts->{cache} && !$opts->{cache} ) ? 0 : 1,
 
+        # Asked before every HTTP request a plugin sends; handed to every
+        # provider built from a spec.
+        refuse => $opts->{refuse},
+
         # A list, not a hash: the store a value came from stays attached,
         # and redaction order does not vary between runs.
         cache => [],
@@ -363,7 +367,8 @@ sub declare {
     # the spec; `activate` takes the instance live. Nothing is contacted by
     # either: a provider opens nothing until its first lookup.
     my $ok = eval {
-        $self->{host}->load( $ref, { options => $spec } );
+        my $options = defined $self->{refuse} ? { %$spec, refuse => $self->{refuse} } : $spec;
+        $self->{host}->load( $ref, { options => $options } );
         $self->{host}->activate($ref);
         1;
     };

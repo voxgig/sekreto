@@ -51,7 +51,8 @@ our @EXPORT_OK = qw(doppler);
           if $self->{opts}{config};
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url,
-            { 'authorization' => 'Bearer ' . ( $self->{opts}{token} || '' ) } );
+            { 'authorization' => 'Bearer ' . ( $self->{opts}{token} || '' ) },
+            undef, $self->{opts}{refuse} );
 
         Voxgig::Sekreto::fail( 'sekreto: doppler error: ' . $status )
           if 200 != $status || 'HASH' ne ref( $body || '' );

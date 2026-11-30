@@ -47,7 +47,7 @@ our @EXPORT_OK = qw(onepassword);
         Voxgig::Sekreto::fail('sekreto: onepassword: no vault') if '' eq $want;
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET',
-            $addr . '/v1/vaults', $self->authheaders() );
+            $addr . '/v1/vaults', $self->authheaders(), undef, $self->{opts}{refuse} );
 
         Voxgig::Sekreto::fail(
             'sekreto: onepassword error: ' . $status . ': listing vaults')
@@ -77,7 +77,7 @@ our @EXPORT_OK = qw(onepassword);
         my $filter = Voxgig::Sekreto::Plugins::Httpjson::urlenc( 'title eq "' . $name . '"' );
         my ( $status, $found ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET',
             $addr . '/v1/vaults/' . $self->{vaultid} . '/items?filter=' . $filter,
-            $self->authheaders() );
+            $self->authheaders(), undef, $self->{opts}{refuse} );
 
         Voxgig::Sekreto::fail(
             'sekreto: onepassword error: ' . $status . ': finding ' . $name )
@@ -87,7 +87,7 @@ our @EXPORT_OK = qw(onepassword);
 
         my ( $itemstatus, $item ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET',
             $addr . '/v1/vaults/' . $self->{vaultid} . '/items/' . $found->[0]{id},
-            $self->authheaders() );
+            $self->authheaders(), undef, $self->{opts}{refuse} );
 
         Voxgig::Sekreto::fail(
             'sekreto: onepassword error: ' . $itemstatus . ': reading ' . $name )
