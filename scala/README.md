@@ -165,6 +165,11 @@ erases the union, so the constructor's bytecode signature is
 unchecked cast, can pass anything; that gets `sekreto: not a provider or
 a provider spec`. A custom KIND is one call:
 
+`refuse = Some((method, url) => ...)` is asked before every HTTP request a
+plugin sends: `None` lets it go, and `Some(throwable)` refuses it, thrown as
+it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 ```scala
 val mystore = providerplugin("mystore", spec => Mystore(spec.addr))
 ```

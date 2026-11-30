@@ -216,6 +216,11 @@ providers afresh every time. Every configured provider is a plugin
 instance on `host secrets`, named `kind` or `kind$store`, so the host
 reads like the chain.
 
+`optrefuse = Just refuse` is asked before every HTTP request a plugin
+sends: `Nothing` lets it go, and `Just err` refuses it, thrown as it is
+before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 `makechain providers names cache` takes live `Provider` values instead,
 for a provider of your own: a `Provider` is a record of two functions, not
 a class, so the provider set stays open to a type the library has never

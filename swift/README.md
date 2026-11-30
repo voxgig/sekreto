@@ -58,6 +58,11 @@ chain reads as configuration and the compiler checks every name.
 `Sekreto(providers:names:cache:)` takes live `Provider` instances instead,
 for a provider of your own.
 
+`refuse:` on `Sekreto(specs:plugins:cache:refuse:)` is asked before every
+HTTP request a plugin sends: `nil` lets it go, and an `Error` refuses it,
+thrown as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 `plugins:` is the argument that decides what can be built. `env`, `memory`, `dotenv` and
 `file` are built in and need nothing passed; every other kind must be
 handed in, and one that was not is refused by name with the fix in the

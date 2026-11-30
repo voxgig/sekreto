@@ -127,6 +127,11 @@ live `sek_provider` in its `provider` field joins the chain as it is —
 the interface is two function pointers, `lookup` and `describe`, and
 `sek_provider_new` fills them in.
 
+`options.refuse` is a `sek_refuse`, a function and a context, asked
+before every HTTP request a plugin sends: `NULL` lets it go, and a message
+refuses it before a connection opens, as the read's own answer. See
+[Refusing a request](../DOCS.md#refusing-a-request).
+
 `sek_host(secrets)` is the voxgig/plugin host every configured provider is an
 instance of: `host_list` names each store's ref and status, and nothing
 on it advances the chain. `sek_catalog(secrets)` is what this chain can

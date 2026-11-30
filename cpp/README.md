@@ -110,6 +110,12 @@ for a provider of your own; `providerplugin(kind, make)` makes one a `kind`
 a spec can name, which is the same call every built-in and every shipped
 plugin is made with.
 
+`SekretoOptions::refuse`, or the last argument of `makesekreto`, is a
+`std::function<std::exception_ptr(method, url)>` asked before every HTTP
+request a plugin sends: a null `exception_ptr` lets it go, and any other
+refuses it, thrown as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 ## The mini vault
 
 `plugins/Minivault.cpp` is a store this port owns outright rather than a

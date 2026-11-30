@@ -143,6 +143,11 @@ instead, for a provider of your own: it is a record of two functions,
 one call to `Provider.providerplugin`, which is what every built-in and
 every shipped plugin is made of.
 
+`Sekreto.sekreto ~refuse` takes a `string -> string -> exn option`, asked
+before every HTTP request a plugin sends: `None` lets it go, and `Some exn`
+refuses it, raised as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 `Allplugins.all ()` is every kind at once, for a caller that wants all eleven
 — the CLI takes it, because a source named on the command line is not
 known until the command line is read. An app that ships one chain names

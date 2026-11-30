@@ -135,6 +135,11 @@ since providers are duck-typed rather than typed. `secrets.host` and
 `host:list()` names each store's ref and status, and reading either
 advances nothing.
 
+`refuse = function(method, url) ... end` in the options is asked before
+every HTTP request a plugin sends: `nil` lets it go, and anything else
+refuses it, raised as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 ## Layout
 
 | | |

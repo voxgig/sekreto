@@ -157,6 +157,11 @@ vault in `test/fixture/`, including the one this port wrote.
 
 A chain of the four built-in kinds needs no plugin at all.
 
+`{:refuse (fn [method url] ...)}` in the options is asked before every
+HTTP request a plugin sends: `nil` lets it go, and an exception refuses it,
+thrown as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 ## Testing
 
 The conformance suite runs [`spec/sekreto.json`](../spec/sekreto.json) —

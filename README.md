@@ -361,6 +361,11 @@ environment convention second (`AWS_*`, `GOOGLE_OAUTH_ACCESS_TOKEN`,
 metadata/IMDS on-platform), so a pod or CI job that is already set up for
 its cloud just works.
 
+A host with network rules of its own passes `refuse(method, url)` to the
+`Sekreto`, and every request a plugin sends is put to it first: answering
+an error refuses the request before a connection opens, and the read raises
+that error as it is. See [Refusing a request](DOCS.md#refusing-a-request).
+
 ### AWS, and the signature
 
 The AWS providers sign requests with an in-tree implementation of
