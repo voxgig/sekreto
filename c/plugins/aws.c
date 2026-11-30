@@ -28,6 +28,7 @@ typedef struct {
   const char *addr;
   const char *prefix;
   char *described;
+  sek_refuse refuse;
 } awsdata;
 
 /* Region and credentials, from config first and the standard AWS_*
@@ -93,7 +94,7 @@ static sek_err awscall(awsdata *data, const char *service, const char *targetnam
     sek_map_set(extras, signed_->keys[index], signed_->vals[index]);
   }
 
-  return sek_fetchjson(pool, "POST", url, extras, payload, out);
+  return sek_fetchjson(pool, "POST", url, extras, payload, &data->refuse, out);
 }
 
 /* Does this AWS error body name the not-found type? AWS sends it fully
@@ -236,6 +237,7 @@ static sek_err aws_make(sek_pool *pool, const sek_spec *spec, int params, sek_pr
   awsdata *data = (awsdata *)sek_alloc(pool, sizeof(awsdata));
 
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->region = sek_own(pool, spec->region);
   data->keyid = sek_own(pool, spec->keyid);
   data->secret = sek_own(pool, spec->secret);

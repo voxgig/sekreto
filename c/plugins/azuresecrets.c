@@ -29,6 +29,7 @@ typedef struct {
   char *livetoken;
   long long renewat;
   char *described;
+  sek_refuse refuse;
 } azuredata;
 
 static sek_err azure_login(azuredata *data, char **out) {
@@ -61,7 +62,7 @@ static sek_err azure_login(azuredata *data, char **out) {
     headers = sek_map_new(pool);
     sek_map_set(headers, "content-type", "application/x-www-form-urlencoded");
 
-    err = sek_fetchjson(pool, "POST", url, headers, form, &res);
+    err = sek_fetchjson(pool, "POST", url, headers, form, &data->refuse, &res);
     if (NULL != err) {
       return err;
     }
@@ -85,7 +86,7 @@ static sek_err azure_login(azuredata *data, char **out) {
   headers = sek_map_new(pool);
   sek_map_set(headers, "Metadata", "true");
 
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -152,7 +153,7 @@ static sek_err azure_lookup(sek_provider *self, const char *name, char **out) {
   headers = sek_map_new(pool);
   sek_map_set(headers, "authorization", sek_fmt(pool, "Bearer %s", sek_orempty(data->livetoken)));
 
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -182,6 +183,7 @@ static const char *azure_describe(sek_provider *self) {
 static sek_err azuresecrets_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   azuredata *data = (azuredata *)sek_alloc(pool, sizeof(azuredata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->vault = sek_own(pool, spec->vault);
   data->token = sek_own(pool, spec->token);
   data->tenant = sek_own(pool, spec->tenant);

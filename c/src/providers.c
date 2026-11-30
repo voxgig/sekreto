@@ -629,6 +629,7 @@ typedef struct {
   sek_provider **built;
   size_t len;
   size_t cap;
+  sek_refuse refuse;
 } building;
 
 static building SLOT;
@@ -643,6 +644,8 @@ void sek_build_begin(sek_pool *pool) {
 void sek_build_end(void) { BUILDING = NULL; }
 
 sek_pool *sek_build_pool(void) { return NULL == BUILDING ? NULL : BUILDING->pool; }
+
+void sek_build_refuse(const sek_refuse *refuse) { BUILDING->refuse = *refuse; }
 
 /* The provider a definition exported, by the index it exported. Answers
  * NULL for an index no `define` of this construction handed out, which is
@@ -702,6 +705,7 @@ static void provider_define(Inst *inst) {
   sek_err err;
 
   spec = sek_specof(BUILDING->pool, inst_options(inst));
+  spec.refuse = BUILDING->refuse;
 
   err = kind->make(BUILDING->pool, &spec, &made);
 

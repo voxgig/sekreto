@@ -20,6 +20,7 @@ typedef struct {
   const char *addr;
   sek_map *values;
   char *described;
+  sek_refuse refuse;
 } dopplerdata;
 
 /* The whole config is downloaded ONCE - Doppler's own bulk endpoint - and
@@ -58,7 +59,7 @@ static sek_err doppler_load(dopplerdata *data) {
   headers = sek_map_new(pool);
   sek_map_set(headers, "authorization", sek_fmt(pool, "Bearer %s", sek_orempty(data->token)));
 
-  err = sek_fetchjson(pool, "GET", url.data, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url.data, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -119,6 +120,7 @@ static const char *doppler_describe(sek_provider *self) {
 static sek_err doppler_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   dopplerdata *data = (dopplerdata *)sek_alloc(pool, sizeof(dopplerdata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->token = sek_own(pool, spec->token);
   data->project = sek_own(pool, spec->project);
   data->config = sek_own(pool, spec->config);

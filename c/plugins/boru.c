@@ -22,6 +22,7 @@ typedef struct {
   const char *token;
   const char *mount;
   char *described;
+  sek_refuse refuse;
 } borudata;
 
 /* Does this boru failure mean "no such secret" rather than "I could not
@@ -52,7 +53,7 @@ static sek_err boru_wire(borudata *data, const char *name, char **out) {
   headers = sek_map_new(pool);
   sek_map_set(headers, "X-Vault-Token", sek_orempty(data->token));
 
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -135,6 +136,7 @@ static const char *boru_describe(sek_provider *self) {
 static sek_err boru_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   borudata *data = (borudata *)sek_alloc(pool, sizeof(borudata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->command = sek_own(pool, sek_empty(spec->command) ? "boru" : spec->command);
   data->namespace_ = sek_own(pool, spec->namespace_);
   data->home = sek_own(pool, spec->home);

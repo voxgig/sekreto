@@ -160,8 +160,25 @@ static sek_spec specof(omni_json *entry) {
  * is where that is pinned.
  *
  * Caching is off on every constructed chain, as in every port. */
+/* A case's `refuse` lists the methods refused, each as
+ * `refused <method> <url>`; `ctx` is that list. */
+static sek_err refuser(void *ctx, sek_pool *pool, const char *method, const char *url) {
+  omni_json *methods = (omni_json *)ctx;
+  size_t index;
+
+  for (index = 0; index < methods->listlen; index++) {
+    const char *one = plainstr(methods->list[index]);
+    if (NULL != one && 0 == strcmp(one, method)) {
+      return sek_fmt(pool, "refused %s %s", method, url);
+    }
+  }
+
+  return NULL;
+}
+
 static sek_err chainof(omni_json *entry, sek_sekreto **out) {
   omni_json *chain = omni_map_get(entry, "chain");
+  omni_json *refuse = omni_map_get(entry, "refuse");
   size_t count = omni_islist(chain) ? chain->listlen : 0;
   sek_spec *specs = (sek_spec *)sek_alloc(SEK, (0 == count ? 1 : count) * sizeof(sek_spec));
   sek_options options;
@@ -176,6 +193,10 @@ static sek_err chainof(omni_json *entry, sek_sekreto **out) {
   options.count = count;
   options.plugincount = sek_allplugins(&options.plugins);
   options.nocache = 1;
+  if (omni_islist(refuse)) {
+    options.refuse.fn = refuser;
+    options.refuse.ctx = refuse;
+  }
 
   return sek_new(SEK, &options, out);
 }
