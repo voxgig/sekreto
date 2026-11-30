@@ -92,6 +92,14 @@
 
       (u/ismap auth) (assoc :auth (keyed auth AUTHKEYS)))))
 
+(defn refuser
+  "A case's `refuse` lists the methods refused, each as `refused <method> <url>`."
+  [methods]
+  (when (sequential? methods)
+    (fn [method url]
+      (when (some #(= method %) methods)
+        (ex-info (str "refused " method " " url) {})))))
+
 (defn chainof
   "Build a Sekreto from the spec's declarative chain description. Every
   plugin is passed to every chain - which is exactly why this suite cannot
@@ -100,7 +108,8 @@
   for the next one."
   [entry]
   (sekreto/sekreto (mapv specof (get entry "chain" []))
-                   {:plugins plugins/ALL :cache false}))
+                   {:plugins plugins/ALL :cache false
+                    :refuse (refuser (get entry "refuse"))}))
 
 (defn namearg
   "The name a group's entry asks about."

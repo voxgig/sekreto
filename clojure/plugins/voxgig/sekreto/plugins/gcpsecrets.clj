@@ -15,7 +15,7 @@
   (:import [java.nio.charset StandardCharsets]
            [java.util Base64]))
 
-(defrecord Gcpsecrets [project token addr metadataaddr state]
+(defrecord Gcpsecrets [project token addr metadataaddr state refuse]
   provider/Provider
 
   ;; GCP Secret Manager.
@@ -46,7 +46,7 @@
                                      "http://metadata.google.internal")
                             url (str (http/trimslash host)
                                      "/computeMetadata/v1/instance/service-accounts/default/token")
-                            res (http/fetchjson "GET" url {"Metadata-Flavor" "Google"})
+                            res (http/fetchjson "GET" url {"Metadata-Flavor" "Google"} nil refuse)
                             got (json/astext (json/dig (:body res) "access_token"))]
 
                         (when (or (not= 200 (:status res)) (nil? (core/notempty got)))
@@ -58,7 +58,7 @@
           live (http/withtoken state login)
           url (str (http/trimslash useaddr) "/v1/projects/" project "/secrets/"
                    (core/flatname name "_") "/versions/latest:access")
-          res (http/fetchjson "GET" url {"authorization" (str "Bearer " (or live ""))})]
+          res (http/fetchjson "GET" url {"authorization" (str "Bearer " (or live ""))} nil refuse)]
 
       (cond
         (= 404 (:status res)) nil
@@ -80,6 +80,7 @@
   "The `gcpsecrets` provider kind."
   (providers/providerplugin
    "gcpsecrets"
-   (fn [{:keys [project token addr metadataaddr]}]
+   (fn [{:keys [project token addr metadataaddr refuse]}]
      (->Gcpsecrets project token addr metadataaddr
-                   (atom {:token nil :renewat Long/MAX_VALUE})))))
+                   (atom {:token nil :renewat Long/MAX_VALUE})
+                   refuse))))

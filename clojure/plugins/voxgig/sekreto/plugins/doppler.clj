@@ -13,7 +13,7 @@
             [voxgig.sekreto.providers :as providers]
             [voxgig.sekreto.plugins.httpjson :as http]))
 
-(defrecord Doppler [token project config addr values]
+(defrecord Doppler [token project config addr values refuse]
   provider/Provider
 
   ;; Doppler.
@@ -35,7 +35,8 @@
                                          (core/notempty config)
                                          (str "&config=" (http/uriescape config)))
                                    res (http/fetchjson "GET" url
-                                                  {"authorization" (str "Bearer " (or token ""))})
+                                                  {"authorization" (str "Bearer " (or token ""))}
+                                                  nil refuse)
                                    body (json/asobj (:body res))]
 
                                (when (or (not= 200 (:status res)) (nil? body))
@@ -54,5 +55,5 @@
   "The `doppler` provider kind."
   (providers/providerplugin
    "doppler"
-   (fn [{:keys [token project config addr]}]
-     (->Doppler token project config addr (atom nil)))))
+   (fn [{:keys [token project config addr refuse]}]
+     (->Doppler token project config addr (atom nil) refuse))))
