@@ -23,7 +23,7 @@ environment of a project. Auth is a token, or a universal-auth (machine
 identity) login with clientid/clientsecret - whose expiry field is
 `expiresIn`, camelCase, unlike everyone else's `expires_in`. -/
 def infisicalprovider (addr token clientid clientsecret project environment
-    path : String := "") : IO Provider := do
+    path : String := "") (refuse : Option Refuse := none) : IO Provider := do
   let livetoken ← IO.mkRef (none : Option String)
   let renewat ← IO.mkRef NEVER
 
@@ -38,7 +38,7 @@ def infisicalprovider (addr token clientid clientsecret project environment
       ("clientSecret", Json.str clientsecret)]
 
     let res ← fetchjson "POST" (useaddr ++ "/api/v1/auth/universal-auth/login")
-      [("content-type", "application/json")] (some (Json.stringify body))
+      [("content-type", "application/json")] (some (Json.stringify body)) (refuse := refuse)
 
     match OptJson.text (OptJson.dig res.body ["accessToken"]) with
     | some value =>
@@ -66,6 +66,7 @@ def infisicalprovider (addr token clientid clientsecret project environment
         "&secretPath=" ++ uriescape (first [path, "/"])
 
       let res ← fetchjson "GET" url [("authorization", "Bearer " ++ ((← livetoken.get).getD ""))]
+        (refuse := refuse)
 
       if 404 == res.status then return none
       if 200 != res.status then fail ("sekreto: infisical error: " ++ toString res.status)
@@ -76,6 +77,6 @@ def infisicalprovider (addr token clientid clientsecret project environment
 /-- The `infisical` kind. -/
 def infisical : Plugin.Definition := providerplugin "infisical" (fun spec =>
   infisicalprovider spec.addr spec.token spec.clientid spec.clientsecret spec.project
-    spec.environment spec.path)
+    spec.environment spec.path (refuse := spec.refuse))
 
 end Sekreto

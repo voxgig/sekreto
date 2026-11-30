@@ -31,7 +31,7 @@ As with GCP, the IMDS call is plain http to a link-local host by platform
 design and carries no credential; the login and vault addresses are
 `checkaddr`-guarded. -/
 def azuresecretsprovider (vault token tenant clientid clientsecret loginaddr imdsaddr
-    apiversion : String := "") : IO Provider := do
+    apiversion : String := "") (refuse : Option Refuse := none) : IO Provider := do
   let livetoken ← IO.mkRef (none : Option String)
   let renewat ← IO.mkRef NEVER
 
@@ -48,7 +48,7 @@ def azuresecretsprovider (vault token tenant clientid clientsecret loginaddr imd
         "&scope=" ++ uriescape (AZURERESOURCE ++ "/.default")
 
       let res ← fetchjson "POST" url
-        [("content-type", "application/x-www-form-urlencoded")] (some form)
+        [("content-type", "application/x-www-form-urlencoded")] (some form) (refuse := refuse)
 
       match OptJson.text (OptJson.dig res.body ["access_token"]) with
       | some value =>
@@ -62,7 +62,7 @@ def azuresecretsprovider (vault token tenant clientid clientsecret loginaddr imd
         "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=" ++
         uriescape AZURERESOURCE
 
-      let res ← fetchjson "GET" imds [("Metadata", "true")]
+      let res ← fetchjson "GET" imds [("Metadata", "true")] (refuse := refuse)
 
       match OptJson.text (OptJson.dig res.body ["access_token"]) with
       | some value =>
@@ -90,6 +90,7 @@ def azuresecretsprovider (vault token tenant clientid clientsecret loginaddr imd
         "?api-version=" ++ first [apiversion, "7.4"]
 
       let res ← fetchjson "GET" url [("authorization", "Bearer " ++ ((← livetoken.get).getD ""))]
+        (refuse := refuse)
 
       if 404 == res.status then return none
       if 200 != res.status then
@@ -101,6 +102,6 @@ def azuresecretsprovider (vault token tenant clientid clientsecret loginaddr imd
 /-- The `azuresecrets` kind. -/
 def azuresecrets : Plugin.Definition := providerplugin "azuresecrets" (fun spec =>
   azuresecretsprovider spec.vault spec.token spec.tenant spec.clientid spec.clientsecret
-    spec.loginaddr spec.imdsaddr spec.apiversion)
+    spec.loginaddr spec.imdsaddr spec.apiversion (refuse := spec.refuse))
 
 end Sekreto

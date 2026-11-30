@@ -63,6 +63,9 @@ structure Options where
   providers : List ProviderSpec := []
   plugins : List Plugin.Definition := []
   cache : Bool := true
+  /-- Asked before every HTTP request a plugin sends; handed to every
+  provider this Sekreto builds from a spec. -/
+  refuse : Option Refuse := none
 
 /-- The catalog's names, sorted - what the unknown-kind message lists. -/
 def catalognames (catalog : List Plugin.Definition) : List String :=
@@ -175,7 +178,7 @@ store name that is already taken gets a numbered tag from the host
 instead, because two providers MAY share a store name (a directed read
 walks both) and an instance ref may not. -/
 private def declare (host : Plugin.HostState) (catalog : IO.Ref (List Plugin.Definition))
-    (spec : ProviderSpec) : IO Entry := do
+    (spec : ProviderSpec) (refuse : Option Refuse) : IO Entry := do
   let definitions ← catalog.get
 
   if !definitions.any (fun definition => spec.kind == definition.name) then
@@ -198,7 +201,11 @@ private def declare (host : Plugin.HostState) (catalog : IO.Ref (List Plugin.Def
   -- `load` runs the definition's `define`, which builds the provider from
   -- the spec; `activate` takes the instance live. Nothing is contacted by
   -- either: a provider opens nothing until its first lookup.
-  let _ ← runplugin (Plugin.hostLoad host ref { options := some (optionsof spec) })
+  loading.set (match refuse with | some _ => refuse | none => spec.refuse)
+  try
+    let _ ← runplugin (Plugin.hostLoad host ref { options := some (optionsof spec) })
+  finally
+    loading.set none
   let _ ← runplugin (Plugin.hostActivate host ref)
 
   match ← runplugin (Plugin.hostExports host (ref ++ "/" ++ PROVIDER_EXPORT)) with
@@ -222,7 +229,7 @@ def sekreto (options : Options) : IO Sekreto := do
   let entries ← tryCatch (do
       let mut built : List Entry := []
       for spec in options.providers do
-        built := built ++ [← declare host catalog spec]
+        built := built ++ [← declare host catalog spec options.refuse]
       return built)
     (fun err => do
       -- A chain that could not be finished leaves nothing behind: the

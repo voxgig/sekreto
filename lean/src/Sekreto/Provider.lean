@@ -80,6 +80,11 @@ instance : ToString AuthSpec where
     ", roleid=" ++ spec.roleid ++ ", jwt=" ++ setornot spec.jwt ++
     ", secretid=" ++ setornot spec.secretid ++ ")"
 
+/-- Asked before each HTTP request a plugin sends, with the method and the
+full URL: `none` lets it go, and `some err` refuses it - the lookup throws
+that very error before anything is opened. -/
+abbrev Refuse := String → String → IO (Option IO.Error)
+
 /-- The declarative form of a provider, as used in config and in the
 shared spec. `kind` names a built-in or a plugin; everything else is that
 kind's own.
@@ -169,6 +174,8 @@ structure ProviderSpec where
   iterations : Option Nat := none
   /-- minivault: make the vault file if it is not there. -/
   create : Bool := false
+  /-- Set from `Options.refuse` for every provider built from a spec. -/
+  refuse : Option Refuse := none
   deriving Inhabited
 
 /-- Printed without its credentials. See `AuthSpec`: a derived printer
@@ -269,6 +276,11 @@ initialize slots : IO.Ref (List (Nat × Provider)) ← IO.mkRef []
 /-- The slot number of the next provider built. Monotonic, never reused,
 so a stale index can never name a live provider. -/
 initialize slotseq : IO.Ref Nat ← IO.mkRef 0
+
+/-- The `Refuse` for the provider being built: a plugin value holds no
+function, so it crosses to `define` here, set by `declare` for exactly as
+long as the instance loads. -/
+initialize loading : IO.Ref (Option Refuse) ← IO.mkRef none
 
 /-- Park a provider, and answer the slot it went into. -/
 def slotput (provider : Provider) : IO Nat := do
@@ -434,7 +446,8 @@ def providerplugin (kind : String) (make : ProviderSpec → IO Provider) : Plugi
   name := kind
   define := some (fun inst => do
     let options ← inst.getOptions
-    let made ← (tryCatch (do return Except.ok (← make (specof options)))
+    let refuse ← loading.get
+    let made ← (tryCatch (do return Except.ok (← make { specof options with refuse := refuse }))
       (fun (err : IO.Error) => return Except.error err) : IO _)
     match made with
     | .error (.userError message) =>
