@@ -15,8 +15,11 @@ type answer = { status : int; jbody : Json.t option }
 
 (* One JSON round-trip. Network failure is always an error - an unreachable
    store is a store that could not answer, never a store without the
-   secret. *)
-let fetchjson ?(headers = []) ?body (meth : string) (url : string) : answer =
+   secret. `refuse` is asked first, and its exception raised as it is. *)
+let fetchjson ?(headers = []) ?body ?refuse (meth : string) (url : string) : answer =
+  (match refuse with
+   | Some ask -> ( match ask meth url with Some refused -> raise refused | None -> ())
+   | None -> ());
   let res = Http.request meth url headers body in
   let parsed = Json.parse res.Http.body in
 

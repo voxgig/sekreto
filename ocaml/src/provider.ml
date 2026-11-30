@@ -61,6 +61,11 @@ let authtostring (auth : authspec) : string =
    this library. `kv` is the only number and `values` the only map - and it
    is an ordered association list, not a hash table, because the spec
    compares whole maps. *)
+(* Asked before each HTTP request a plugin sends, with the method and the
+   full URL. None lets the request go; Some exn refuses it, and the exception
+   is raised as it is before anything is opened. *)
+type refuse = string -> string -> exn option
+
 type spec = {
   kind : string;
   (* The store name `getfrom` addresses. Defaults to `kind`. *)
@@ -130,6 +135,8 @@ type spec = {
   iterations : int;
   (* minivault: make the vault file if it is not there. *)
   create : bool;
+  (* Not an option: a closure crosses to `define` through `loading`. *)
+  refuse : refuse option;
 }
 
 let nospec =
@@ -172,6 +179,7 @@ let nospec =
     vaultkey = "";
     iterations = 0;
     create = false;
+    refuse = None;
   }
 
 (* Printed without its credentials. See authtostring: the obvious printer
@@ -599,6 +607,7 @@ let specof (options : V.t) : spec =
       | _ -> 0);
     create =
       (match V.get options "create" with held when V.is_bool held -> V.as_bool held | _ -> false);
+    refuse = None;
   }
 
 (* A provider kind, as a voxgig/plugin definition.
@@ -614,6 +623,11 @@ let specof (options : V.t) : spec =
    kind is one call:
 
      providerplugin "mystore" (fun spec -> mystore_provider spec.addr) *)
+(* The refuse the definition loading now puts on the spec it builds from.
+   A plugin value holds no closure, so `Sekreto.declare` sets this for as
+   long as the instance loads, as the provider comes back by a handle. *)
+let loading : refuse option ref = ref None
+
 let providerplugin (kind : string) (make : spec -> provider) : Defs.definition =
   {
     Defs.dname = kind;
@@ -622,7 +636,7 @@ let providerplugin (kind : string) (make : spec -> provider) : Defs.definition =
       Some
         (fun inst ->
           let made =
-            match make (specof inst.Defs.options) with
+            match make { (specof inst.Defs.options) with refuse = !loading } with
             | made -> made
             | exception Sekreto_error message ->
               (* The code is what carries the message across intact: plugin

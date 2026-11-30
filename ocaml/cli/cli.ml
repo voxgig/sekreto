@@ -203,6 +203,18 @@ let chainfor (source : string) : Provider.spec list =
 
 (* The value of a `--flag value` pair, or empty when the flag is absent.
    Positional, by index-of: no argument-parsing library. *)
+(* SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+   test/integration.sh drives the `refuse` option end to end. *)
+let refusing () =
+  match Sys.getenv_opt "SEKRETO_REFUSE" with
+  | None -> None
+  | Some listed ->
+    let methods = List.map String.trim (String.split_on_char ',' listed) in
+    Some
+      (fun meth url ->
+        if List.mem meth methods then Some (Sekreto.Sekreto_error ("refused " ^ meth ^ " " ^ url))
+        else None)
+
 let flag (args : string array) (name : string) : string =
   let len = Array.length args in
   let rec walk index =
@@ -233,7 +245,7 @@ let run (args : string array) : int =
        one chain passes only the plugins that chain names, and links only
        those. The conformance suite cannot see this line - it hands every
        plugin to every chain it builds - so test/plugins.ml pins it. *)
-    let secrets = Sekreto.sekreto ~plugins:(Allplugins.all ()) (chainfor source) in
+    let secrets = Sekreto.sekreto ~plugins:(Allplugins.all ()) ?refuse:(refusing ()) (chainfor source) in
 
     let token =
       match (if "" = store then Sekreto.get secrets "api.token"

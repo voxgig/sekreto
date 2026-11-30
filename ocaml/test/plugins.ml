@@ -146,7 +146,9 @@ let () =
 
   check "the CLI source was read" (1000 < String.length source);
   check "the CLI passes the full set"
-    (None <> Sekreto.findsub source "Sekreto.sekreto ~plugins:(Allplugins.all ()) (chainfor source)")
+    (None
+    <> Sekreto.findsub source
+         "Sekreto.sekreto ~plugins:(Allplugins.all ()) ?refuse:(refusing ()) (chainfor source)")
 
 (* ---- what a consumer sees --------------------------------------------- *)
 

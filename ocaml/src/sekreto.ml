@@ -130,6 +130,7 @@ type t = {
      nor `close` clears it. Held reversed, and reversed back on read. *)
   mutable seen : string list;
   docache : bool;
+  trefuse : Provider.refuse option;
 }
 
 let host (self : t) : Defs.host = self.thost
@@ -144,7 +145,7 @@ let makecatalog (plugins : Defs.definition list) : Defs.catalog =
   List.iter (Catalog.add catalog) (Provider.builtins () @ plugins);
   catalog
 
-let empty (plugins : Defs.definition list) (cache : bool) : t =
+let empty ?refuse (plugins : Defs.definition list) (cache : bool) : t =
   let catalog = makecatalog plugins in
   {
     thost = Host.makehost { Defs.nohostoptions with ocatalog = Some catalog };
@@ -153,6 +154,7 @@ let empty (plugins : Defs.definition list) (cache : bool) : t =
     cache = [];
     seen = [];
     docache = cache;
+    trefuse = refuse;
   }
 
 (* One chain entry, as a plugin instance.
@@ -179,8 +181,12 @@ let declare (self : t) (spec : Provider.spec) : entry =
   (* `load` runs the definition's `define`, which builds the provider from
      the spec; `activate` takes the instance live. Nothing is contacted by
      either: a provider opens nothing until its first lookup. *)
+  Provider.loading := (match self.trefuse with Some _ -> self.trefuse | None -> spec.Provider.refuse);
   (try
-     ignore (Host.load self.thost iref { Defs.nospec with soptions = Some (Provider.optionsof spec) });
+     Fun.protect
+       ~finally:(fun () -> Provider.loading := None)
+       (fun () ->
+         ignore (Host.load self.thost iref { Defs.nospec with soptions = Some (Provider.optionsof spec) }));
      ignore (Host.activate self.thost iref)
    with err -> raise (unwrap err));
 
@@ -218,8 +224,8 @@ let make ?(names = []) ?(cache = true) (providers : provider list) : t =
    handed to a constructor rather than a side effect of importing. A kind
    that is not built in and was not passed here cannot be built, and the
    refusal says so. *)
-let sekreto ?(cache = true) ?(plugins = []) (specs : Provider.spec list) : t =
-  let self = empty plugins cache in
+let sekreto ?(cache = true) ?(plugins = []) ?refuse (specs : Provider.spec list) : t =
+  let self = empty ?refuse plugins cache in
 
   match List.map (declare self) specs with
   | entries ->

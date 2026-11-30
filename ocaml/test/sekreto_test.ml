@@ -114,6 +114,7 @@ let specof (entry : Omni.json) : Provider.spec =
     iterations =
       (match Omni.jget entry "iterations" with Omni.Num value -> int_of_float value | _ -> 0);
     create = (match Omni.jget entry "create" with Omni.Bool value -> value | _ -> false);
+    refuse = None;
   }
 
 (* Build a Sekreto from the spec's declarative chain description.
@@ -127,9 +128,22 @@ let specof (entry : Omni.json) : Provider.spec =
    see nothing about the plugin seam: it never builds a chain that is
    missing a kind, so it can never notice one. test/plugins.ml covers
    that half. *)
+(* A case's `refuse` lists the methods refused, each as
+   `refused <method> <url>`. *)
+let refuser (entry : Omni.json) =
+  match Omni.jget entry "refuse" with
+  | Omni.JList items ->
+    let methods = List.filter_map (function Omni.Str one -> Some one | _ -> None) items in
+    Some
+      (fun meth url ->
+        if List.mem meth methods then Some (Sekreto.Sekreto_error ("refused " ^ meth ^ " " ^ url))
+        else None)
+  | _ -> None
+
 let chainof (entry : Omni.json) : Sekreto.t =
   let chain = match Omni.jget entry "chain" with Omni.JList items -> items | _ -> [] in
-  Sekreto.sekreto ~cache:false ~plugins:(Allplugins.all ()) (List.map specof chain)
+  Sekreto.sekreto ~cache:false ~plugins:(Allplugins.all ()) ?refuse:(refuser entry)
+    (List.map specof chain)
 
 let namearg (entry : Omni.json) : string = field entry "name"
 

@@ -16,7 +16,7 @@ open Httpjson
    of a project. Auth is a token, or a universal-auth (machine identity)
    login. Its expiry field is `expiresIn`, camelCase, unlike everyone
    else's `expires_in`. *)
-let infisical_provider (addr : string) (token : string) (clientid : string)
+let infisical_provider ?refuse (addr : string) (token : string) (clientid : string)
     (clientsecret : string) (project : string) (environment : string) (secretpath : string) :
     provider =
   let livetoken = ref None in
@@ -33,7 +33,7 @@ let infisical_provider (addr : string) (token : string) (clientid : string)
       in
 
       let res =
-        fetchjson
+        fetchjson ?refuse
           ~headers:[ ("content-type", "application/json") ]
           ~body:(Json.stringify body) "POST"
           (useaddr ^ "/api/v1/auth/universal-auth/login")
@@ -65,7 +65,7 @@ let infisical_provider (addr : string) (token : string) (clientid : string)
         in
 
         let res =
-          fetchjson
+          fetchjson ?refuse
             ~headers:[ ("authorization", "Bearer " ^ Option.value ~default:"" !livetoken) ]
             "GET" url
         in
@@ -78,5 +78,5 @@ let infisical_provider (addr : string) (token : string) (clientid : string)
 
 let plugin () : Defs.definition =
   providerplugin "infisical" (fun spec ->
-      infisical_provider spec.addr spec.token spec.clientid spec.clientsecret spec.project
+      infisical_provider ?refuse:spec.refuse spec.addr spec.token spec.clientid spec.clientsecret spec.project
         spec.environment spec.secretpath)
