@@ -41,6 +41,7 @@ test: deps
 	PLUGIN_HOME=$(PLUGIN) ruby test/test_plugins.rb
 	PLUGIN_HOME=$(PLUGIN) ruby test/test_minivault.rb
 	PLUGIN_HOME=$(PLUGIN) ruby test/test_encoding.rb
+	PLUGIN_HOME=$(PLUGIN) ruby test/test_refuse.rb
 
 clean:
 

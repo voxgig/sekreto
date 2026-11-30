@@ -28,7 +28,7 @@ module VoxgigSekreto
       want = @opts['vault'] || ''
       raise SekretoError, 'sekreto: onepassword: no vault' if '' == want
 
-      status, body = VoxgigSekreto.fetchjson('GET', addr + '/v1/vaults', auth)
+      status, body = VoxgigSekreto.fetchjson('GET', addr + '/v1/vaults', auth, nil, @opts['refuse'])
 
       unless 200 == status && body.is_a?(Array)
         raise SekretoError, 'sekreto: onepassword error: ' + status.to_s + ': listing vaults'
@@ -53,7 +53,7 @@ module VoxgigSekreto
 
       filter = VoxgigSekreto.uriescape('title eq "' + name + '"')
       status, found = VoxgigSekreto.fetchjson(
-        'GET', addr + '/v1/vaults/' + @vaultid + '/items?filter=' + filter, auth
+        'GET', addr + '/v1/vaults/' + @vaultid + '/items?filter=' + filter, auth, nil, @opts['refuse']
       )
 
       unless 200 == status && found.is_a?(Array)
@@ -63,7 +63,8 @@ module VoxgigSekreto
       return nil if found.empty?
 
       status, item = VoxgigSekreto.fetchjson(
-        'GET', addr + '/v1/vaults/' + @vaultid + '/items/' + found[0]['id'].to_s, auth
+        'GET', addr + '/v1/vaults/' + @vaultid + '/items/' + found[0]['id'].to_s, auth, nil,
+        @opts['refuse']
       )
 
       if 200 != status
@@ -95,7 +96,7 @@ module VoxgigSekreto
     # The plugin: the `onepassword` provider kind, as a voxgig/plugin
     # definition.
     ONEPASSWORD = VoxgigSekreto.providerplugin('onepassword', lambda { |spec|
-      OnepasswordProvider.new(spec.slice('addr', 'token', 'vault'))
+      OnepasswordProvider.new(spec.slice('addr', 'token', 'vault', 'refuse'))
     })
   end
 end

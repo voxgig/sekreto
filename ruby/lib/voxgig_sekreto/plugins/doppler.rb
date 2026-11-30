@@ -31,7 +31,7 @@ module VoxgigSekreto
       url += '&config=' + VoxgigSekreto.uriescape(@opts['config']) if VoxgigSekreto.given(@opts['config'])
 
       status, body = VoxgigSekreto.fetchjson(
-        'GET', url, { 'authorization' => 'Bearer ' + (@opts['token'] || '') }
+        'GET', url, { 'authorization' => 'Bearer ' + (@opts['token'] || '') }, nil, @opts['refuse']
       )
 
       raise SekretoError, 'sekreto: doppler error: ' + status.to_s if 200 != status || !body.is_a?(Hash)
@@ -57,7 +57,7 @@ module VoxgigSekreto
     # The plugin: the `doppler` provider kind, as a voxgig/plugin
     # definition.
     DOPPLER = VoxgigSekreto.providerplugin('doppler', lambda { |spec|
-      DopplerProvider.new(spec.slice('token', 'project', 'config', 'addr'))
+      DopplerProvider.new(spec.slice('token', 'project', 'config', 'addr', 'refuse'))
     })
   end
 end

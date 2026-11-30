@@ -214,6 +214,10 @@ module VoxgigSekreto
       @catalog = VoxgigPlugin.make_catalog(BUILTINS + plugins)
       @host = VoxgigPlugin.make_host('catalog' => @catalog)
 
+      # Asked before every HTTP request a plugin sends; handed to every
+      # provider built from a spec.
+      @refuse = opts['refuse'] || opts[:refuse]
+
       # (store, provider) pairs, in chain order. A provider handed in live
       # is backed by no instance; a spec'd one is an instance of its kind
       # on the host.
@@ -366,7 +370,7 @@ module VoxgigSekreto
         # from the spec; `activate` takes the instance live. Nothing is
         # contacted by either: a provider opens nothing until its first
         # lookup.
-        @host.load(ref, 'options' => spec)
+        @host.load(ref, 'options' => @refuse.nil? ? spec : spec.merge('refuse' => @refuse))
         @host.activate(ref)
       rescue StandardError => e
         raise unwrap(e)

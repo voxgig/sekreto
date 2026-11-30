@@ -43,7 +43,8 @@ module VoxgigSekreto
       url = metadataaddr.sub(%r{/\z}, '') +
             '/computeMetadata/v1/instance/service-accounts/default/token'
 
-      status, body = VoxgigSekreto.fetchjson('GET', url, { 'Metadata-Flavor' => 'Google' })
+      status, body = VoxgigSekreto.fetchjson('GET', url, { 'Metadata-Flavor' => 'Google' }, nil,
+                                             @opts['refuse'])
 
       got = body.is_a?(Hash) ? body['access_token'] : nil
       unless 200 == status && VoxgigSekreto.given(got)
@@ -69,7 +70,8 @@ module VoxgigSekreto
             VoxgigSekreto.flatname(name, '_') + '/versions/latest:access'
 
       status, body = VoxgigSekreto.fetchjson('GET', url,
-                                             { 'authorization' => 'Bearer ' + @livetoken })
+                                             { 'authorization' => 'Bearer ' + @livetoken }, nil,
+                                             @opts['refuse'])
 
       return nil if 404 == status
 
@@ -98,7 +100,7 @@ module VoxgigSekreto
     # The plugin: the `gcpsecrets` provider kind, as a voxgig/plugin
     # definition.
     GCPSECRETS = VoxgigSekreto.providerplugin('gcpsecrets', lambda { |spec|
-      GcpsecretsProvider.new(spec.slice('project', 'token', 'addr', 'metadataaddr'))
+      GcpsecretsProvider.new(spec.slice('project', 'token', 'addr', 'metadataaddr', 'refuse'))
     })
   end
 end

@@ -33,6 +33,7 @@ module VoxgigSekreto
       @kv = opts['kv'] || 2
       @vaultnamespace = opts['vaultnamespace']
       @auth = opts['auth']
+      @refuse = opts['refuse']
 
       # A version typo like kv: 3 must not quietly behave as v2 and turn
       # its 404s into misses; there is nothing safe to assume it meant.
@@ -77,7 +78,7 @@ module VoxgigSekreto
                raise SekretoError, 'sekreto: hashicorp: unknown auth method: ' + method.to_s
              end
 
-      status, resbody = VoxgigSekreto.fetchjson('POST', url, baseheaders, JSON.generate(body))
+      status, resbody = VoxgigSekreto.fetchjson('POST', url, baseheaders, JSON.generate(body), @refuse)
 
       got = resbody.is_a?(Hash) && resbody['auth'].is_a?(Hash) ? resbody['auth']['client_token'] : nil
       unless 200 == status && VoxgigSekreto.given(got)
@@ -102,7 +103,7 @@ module VoxgigSekreto
       headers = baseheaders
       headers['X-Vault-Token'] = @livetoken
 
-      status, body = VoxgigSekreto.fetchjson('GET', url, headers)
+      status, body = VoxgigSekreto.fetchjson('GET', url, headers, nil, @refuse)
 
       return nil if 404 == status
 
@@ -128,7 +129,7 @@ module VoxgigSekreto
     # definition.
     HASHICORP = VoxgigSekreto.providerplugin('hashicorp', lambda { |spec|
       HashicorpProvider.new(spec['addr'] || '', spec['token'] || '',
-                            spec.slice('mount', 'kv', 'vaultnamespace', 'auth'))
+                            spec.slice('mount', 'kv', 'vaultnamespace', 'auth', 'refuse'))
     })
   end
 end

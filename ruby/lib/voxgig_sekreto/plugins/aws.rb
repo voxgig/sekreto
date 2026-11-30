@@ -71,7 +71,7 @@ module VoxgigSekreto
       'datetime' => awsnow
     )
 
-    fetchjson('POST', url, headers.merge(signed), body)
+    fetchjson('POST', url, headers.merge(signed), body, opts['refuse'])
   end
 
   # Does this AWS error body name one of the not-found types? Those are
@@ -184,7 +184,7 @@ module VoxgigSekreto
     # the signing and the credential resolution.
     # A local, not a constant: everything Plugins holds is a definition,
     # and a stray constant beside them reads like an eleventh plugin.
-    awskeys = %w[region keyid secret session addr].freeze
+    awskeys = %w[region keyid secret session addr refuse].freeze
 
     AWSSECRETS = VoxgigSekreto.providerplugin('awssecrets', lambda { |spec|
       AwssecretsProvider.new(spec.slice(*awskeys))
