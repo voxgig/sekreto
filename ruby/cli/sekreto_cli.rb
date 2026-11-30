@@ -177,6 +177,15 @@ def chainfor(source)
   end
 end
 
+# SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+# test/integration.sh drives the `refuse` option end to end.
+def refusing(listed)
+  return nil if listed.nil?
+
+  methods = listed.split(',').map(&:strip)
+  ->(method, url) { methods.include?(method) ? StandardError.new('refused ' + method + ' ' + url) : nil }
+end
+
 def main
   args = ARGV
   url = args[0] || 'http://127.0.0.1:8099/whoami'
@@ -190,7 +199,8 @@ def main
   store = storeflag.nil? ? '' : args[storeflag + 1]
 
   secrets = VoxgigSekreto::Sekreto.new('plugins' => VoxgigSekreto::Plugins::ALL,
-                                       'providers' => chainfor(source))
+                                       'providers' => chainfor(source),
+                                       'refuse' => refusing(ENV.fetch('SEKRETO_REFUSE', nil)))
 
   begin
     token = store.empty? ? secrets.get('api.token') : secrets.getfrom(store, 'api.token')

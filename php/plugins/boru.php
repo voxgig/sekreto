@@ -59,7 +59,8 @@ class BoruProvider implements Provider
         private ?string $home = null,
         ?string $addr = null,
         private ?string $token = null,
-        private ?string $mount = null
+        private ?string $mount = null,
+        private mixed $refuse = null
     ) {
         $this->command = $command ?? 'boru';
         $this->addr = $addr ? preg_replace('#/$#', '', $addr) : null;
@@ -73,7 +74,13 @@ class BoruProvider implements Provider
         $alias = $this->namespace ? $this->namespace . '/' . $name : $name;
         $url = $this->addr . '/v1/' . ($this->mount ?: 'secret') . '/data/' . $alias;
 
-        [$status, $body] = fetchjson('GET', $url, ['X-Vault-Token: ' . ($this->token ?? '')]);
+        [$status, $body] = fetchjson(
+            'GET',
+            $url,
+            ['X-Vault-Token: ' . ($this->token ?? '')],
+            null,
+            $this->refuse
+        );
 
         if (404 === $status) {
             return null;
@@ -155,6 +162,7 @@ function boru(): array
         $spec['home'] ?? null,
         $spec['addr'] ?? null,
         $spec['token'] ?? null,
-        $spec['mount'] ?? null
+        $spec['mount'] ?? null,
+        $spec['refuse'] ?? null
     ));
 }

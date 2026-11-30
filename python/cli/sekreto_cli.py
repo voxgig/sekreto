@@ -183,6 +183,20 @@ def chainfor(source):
     return [envspec, dotenvspec, hashicorpspec, boruspec]
 
 
+def refusing(listed):
+    """SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+    test/integration.sh drives the `refuse` option end to end."""
+    if listed is None:
+        return None
+
+    methods = [method.strip() for method in listed.split(',')]
+
+    def refuse(method, url):
+        return Exception('refused ' + method + ' ' + url) if method in methods else None
+
+    return refuse
+
+
 def main():
     args = sys.argv[1:]
     url = args[0] if args else 'http://127.0.0.1:8099/whoami'
@@ -194,7 +208,11 @@ def main():
     store = args[args.index('--store') + 1] if '--store' in args else ''
 
     try:
-        secrets = Sekreto({'plugins': ALL, 'providers': chainfor(source)})
+        secrets = Sekreto({
+            'plugins': ALL,
+            'providers': chainfor(source),
+            'refuse': refusing(os.environ.get('SEKRETO_REFUSE')),
+        })
     except Exception as err:
         print('sekreto-cli: ' + str(err), file=sys.stderr)
         return 2

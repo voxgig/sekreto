@@ -415,6 +415,8 @@ class Sekreto
     /** @var array<int, array{0: string, 1: Provider}> */
     private array $entries = [];
     private bool $docache;
+    /** Asked before every HTTP request a plugin sends; handed to every provider built from a spec. */
+    private mixed $refuse;
     /** @var array<int, array{0: string, 1: string, 2: string}> */
     private array $cache = [];
     /**
@@ -456,6 +458,7 @@ class Sekreto
 
         $this->catalog = make_catalog($defs);
         $this->host = make_host(['catalog' => $this->catalog]);
+        $this->refuse = $opts['refuse'] ?? null;
 
         // (store, provider) pairs, in chain order. A provider handed in
         // live is backed by no instance; a spec'd one is an instance of its
@@ -501,7 +504,7 @@ class Sekreto
         }
 
         $ref = $store === $kind ? $kind : format_ref($kind, $store);
-        $declare = ['options' => $spec];
+        $declare = ['options' => null === $this->refuse ? $spec : ['refuse' => $this->refuse] + $spec];
 
         // `tag => '?'` is voxgig/plugin's explicit auto-tagging: the lowest
         // unused integer tag for this kind. The STORE name is untouched.

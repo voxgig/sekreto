@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/voxgig/sekreto/go/plugins"
 	"github.com/voxgig/sekreto/go/sekreto"
@@ -212,6 +214,7 @@ func run() int {
 	secrets, err := sekreto.New(&sekreto.Options{
 		Plugins:   plugins.All(),
 		Providers: chainfor(source),
+		Refuse:    refusing(),
 	})
 	if nil != err {
 		fmt.Fprintln(os.Stderr, "sekreto-cli: "+err.Error())
@@ -271,6 +274,25 @@ func run() int {
 	fmt.Println(string(out))
 
 	return 0
+}
+
+// refusing reads SEKRETO_REFUSE, the methods this run refuses,
+// comma-separated: how test/integration.sh drives Options.Refuse.
+func refusing() sekreto.Refuse {
+	listed, has := os.LookupEnv("SEKRETO_REFUSE")
+	if !has {
+		return nil
+	}
+
+	methods := strings.Split(listed, ",")
+	return func(method string, url string) error {
+		for _, one := range methods {
+			if method == strings.TrimSpace(one) {
+				return errors.New("refused " + method + " " + url)
+			}
+		}
+		return nil
+	}
 }
 
 func main() {

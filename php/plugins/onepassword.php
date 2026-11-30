@@ -51,7 +51,13 @@ class OnePasswordProvider implements Provider
             throw new SekretoError('sekreto: onepassword: no vault');
         }
 
-        [$status, $body] = fetchjson('GET', $addr . '/v1/vaults', $this->auth());
+        [$status, $body] = fetchjson(
+            'GET',
+            $addr . '/v1/vaults',
+            $this->auth(),
+            null,
+            $this->opts['refuse'] ?? null
+        );
 
         if (200 !== $status || !is_array($body)) {
             throw new SekretoError('sekreto: onepassword error: ' . $status . ': listing vaults');
@@ -86,7 +92,9 @@ class OnePasswordProvider implements Provider
         [$status, $found] = fetchjson(
             'GET',
             $addr . '/v1/vaults/' . $this->vaultid . '/items?filter=' . $filter,
-            $this->auth()
+            $this->auth(),
+            null,
+            $this->opts['refuse'] ?? null
         );
 
         if (200 !== $status || !is_array($found)) {
@@ -102,7 +110,9 @@ class OnePasswordProvider implements Provider
         [$status, $item] = fetchjson(
             'GET',
             $addr . '/v1/vaults/' . $this->vaultid . '/items/' . $found[0]['id'],
-            $this->auth()
+            $this->auth(),
+            null,
+            $this->opts['refuse'] ?? null
         );
 
         if (200 !== $status) {

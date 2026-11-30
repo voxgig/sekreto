@@ -180,6 +180,23 @@ function chainfor(string $source): array
     };
 }
 
+/**
+ * SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+ * test/integration.sh drives the `refuse` option end to end.
+ */
+function refusing(string|false $listed): ?callable
+{
+    if (false === $listed) {
+        return null;
+    }
+
+    $methods = array_map('trim', explode(',', $listed));
+
+    return fn(string $method, string $url) => in_array($method, $methods, true)
+        ? new \RuntimeException('refused ' . $method . ' ' . $url)
+        : null;
+}
+
 function main(array $argv): int
 {
     $args = array_slice($argv, 1);
@@ -193,7 +210,11 @@ function main(array $argv): int
     $storeflag = array_search('--store', $args, true);
     $store = false === $storeflag ? '' : ($args[$storeflag + 1] ?? '');
 
-    $secrets = new Sekreto(['plugins' => allplugins(), 'providers' => chainfor($source)]);
+    $secrets = new Sekreto([
+        'plugins' => allplugins(),
+        'providers' => chainfor($source),
+        'refuse' => refusing(getenv('SEKRETO_REFUSE')),
+    ]);
 
     try {
         $token = '' === $store
