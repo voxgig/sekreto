@@ -126,7 +126,10 @@ private[plugins] def fetchjson(
     url: String,
     headers: Map[String, String] = Map.empty,
     body: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ): Answer =
+  refuse.flatMap(_(method, url)).foreach(refused => throw refused)
+
   val builder = HttpRequest
     .newBuilder()
     .uri(URI.create(url))

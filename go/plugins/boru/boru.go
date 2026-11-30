@@ -23,6 +23,7 @@ type Provider struct {
 	Addr      string
 	Token     string
 	Mount     string
+	Refuse    sekreto.Refuse
 }
 
 func (provider *Provider) command() string {
@@ -56,7 +57,8 @@ func (provider *Provider) wirelookup(name string) (string, bool, error) {
 	}
 	target := addr + "/v1/" + provider.wiremount() + "/data/" + alias
 
-	status, body, err := httpjson.Get(target, map[string]string{"X-Vault-Token": provider.Token})
+	status, body, err := httpjson.Get(target, map[string]string{"X-Vault-Token": provider.Token},
+		provider.Refuse)
 	if nil != err {
 		return "", false, err
 	}
@@ -153,5 +155,6 @@ var Plugin = sekreto.ProviderPlugin("boru", func(spec *sekreto.ProviderSpec) (se
 		Addr:      spec.Addr,
 		Token:     spec.Token,
 		Mount:     spec.Mount,
+		Refuse:    spec.Refuse,
 	}, nil
 })

@@ -40,6 +40,15 @@ data class AuthSpec(
             "roleid=$roleid, jwt=${setornot(jwt)}, secretid=${setornot(secretid)})"
 }
 
+/**
+ * Asked before each HTTP request a plugin sends, with the method and the
+ * full URL. Null lets the request go; a Throwable refuses it, and is thrown
+ * as it is before anything is opened.
+ */
+fun interface Refuse {
+    fun refuse(method: String, url: String): Throwable?
+}
+
 /** What a credential field reports about itself. */
 internal fun setornot(value: String?): String =
     if (value.isNullOrEmpty()) "[unset]" else "[set]"
@@ -123,6 +132,8 @@ data class ProviderSpec(
     val iterations: Int? = null,
     /** minivault: make the vault file if it is not there. */
     val create: Boolean? = null,
+    /** Set by `Sekreto` from its own `refuse`, for every request a plugin sends. */
+    val refuse: Refuse? = null,
 ) {
     /**
      * Printed without its credentials. See AuthSpec.toString: the generated

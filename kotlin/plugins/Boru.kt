@@ -5,6 +5,7 @@ package com.voxgig.sekreto.plugins
 import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.checkname
 import com.voxgig.sekreto.providerplugin
@@ -41,6 +42,7 @@ class Boru(
     addr: String? = null,
     token: String? = null,
     mount: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     private val command: String = if (command.isNullOrEmpty()) "boru" else command
@@ -90,7 +92,7 @@ class Boru(
         val alias = if (namespace.isNullOrEmpty()) name else "$namespace/$name"
         val url = "$addr/v1/$mount/data/$alias"
 
-        val res = fetchjson("GET", url, mapOf("X-Vault-Token" to token))
+        val res = fetchjson("GET", url, mapOf("X-Vault-Token" to token), null, refuse)
 
         if (404 == res.status) {
             return null
@@ -122,6 +124,6 @@ internal fun borumiss(why: String): Boolean = why.contains("no alias named")
  * not is a `Sekreto` that cannot build a `boru` chain entry. */
 val boru: Definition = providerplugin("boru") { spec ->
     Boru(
-        spec.command, spec.namespace, spec.home, spec.addr, spec.token, spec.mount,
+        spec.command, spec.namespace, spec.home, spec.addr, spec.token, spec.mount, spec.refuse,
     )
 }

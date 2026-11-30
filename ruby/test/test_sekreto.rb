@@ -60,9 +60,17 @@ end
 require File.join(omnihome, 'ruby', 'lib', 'voxgig_omni')
 
 # Build a Sekreto from the spec's declarative chain description.
+# A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+def refuser(methods)
+  return nil if methods.nil?
+
+  ->(method, url) { methods.include?(method) ? StandardError.new('refused ' + method + ' ' + url) : nil }
+end
+
 def chainof(spec)
   VoxgigSekreto::Sekreto.new('plugins' => VoxgigSekreto::Plugins::ALL,
-                             'providers' => spec['chain'], 'cache' => false)
+                             'providers' => spec['chain'], 'cache' => false,
+                             'refuse' => refuser(spec['refuse']))
 end
 
 R = VoxgigOmni.make_runner(specfile('sekreto.json')).call('sekreto')

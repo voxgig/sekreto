@@ -1,6 +1,6 @@
 
 import { Sekreto } from '../src'
-import type { ProviderSpec } from '../src'
+import type { ProviderSpec, Refuse } from '../src'
 
 import { allplugins } from '../plugins'
 
@@ -152,6 +152,16 @@ function chainfor(source: string): ProviderSpec[] {
   return [envspec, dotenvspec, hashicorpspec, boruspec]
 }
 
+// SEKRETO_REFUSE: the methods this run refuses, comma-separated.
+function refusing(listed?: string): Refuse | undefined {
+  if (undefined === listed) {
+    return undefined
+  }
+  const methods = listed.split(',').map((method) => method.trim())
+  return (method, url) =>
+    methods.includes(method) ? new Error('refused ' + method + ' ' + url) : undefined
+}
+
 async function main(): Promise<number> {
   const args = process.argv.slice(2)
   const url = args[0] || 'http://127.0.0.1:8099/whoami'
@@ -164,7 +174,11 @@ async function main(): Promise<number> {
   const storeflag = args.indexOf('--store')
   const store = -1 === storeflag ? '' : args[storeflag + 1]
 
-  const secrets = new Sekreto({ plugins: allplugins, providers: chainfor(source) })
+  const secrets = new Sekreto({
+    plugins: allplugins,
+    providers: chainfor(source),
+    refuse: refusing(process.env.SEKRETO_REFUSE),
+  })
 
   let token: string
   try {

@@ -56,6 +56,7 @@ infisicalprovider spec = do
                 (useaddr ++ "/api/v1/auth/universal-auth/login")
                 [("content-type", "application/json")]
                 (Just (Json.stringify body))
+                (specrefuse spec)
 
             let got = Json.text (Json.dig (ansbody res) ["accessToken"])
 
@@ -90,7 +91,13 @@ infisicalprovider spec = do
                   ++ "&secretPath="
                   ++ uriescape (first [specpath spec, "/"])
 
-          res <- fetchjson "GET" url [("authorization", "Bearer " ++ token)] Nothing
+          res <-
+            fetchjson
+              "GET"
+              url
+              [("authorization", "Bearer " ++ token)]
+              Nothing
+              (specrefuse spec)
 
           if 404 == ansstatus res
             then pure Nothing

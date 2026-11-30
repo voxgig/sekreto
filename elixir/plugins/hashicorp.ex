@@ -46,7 +46,7 @@ defmodule Sekreto.Plugins.Hashicorp do
   failed login is an error, never a miss - it means this store could not
   answer at all.
   """
-  def hashicorp(addr, token, mountgiven, kvgiven, vaultnamespace, auth) do
+  def hashicorp(addr, token, mountgiven, kvgiven, vaultnamespace, auth, refuse \\ nil) do
     mount = Providers.first([mountgiven, "secret"])
     kv = kvgiven || 2
 
@@ -106,7 +106,7 @@ defmodule Sekreto.Plugins.Hashicorp do
             raise Error, message: "sekreto: hashicorp: unknown auth method: " <> other
         end
 
-      res = Httpjson.fetchjson("POST", url, base.(), Json.stringify(body))
+      res = Httpjson.fetchjson("POST", url, base.(), Json.stringify(body), refuse)
       got = Json.text(Json.dig(res.body, ["auth", "client_token"]))
 
       if 200 != res.status or :none == got or "" == got do
@@ -131,7 +131,7 @@ defmodule Sekreto.Plugins.Hashicorp do
         url = if 1 == kv, do: stem <> "/" <> ref.path, else: stem <> "/data/" <> ref.path
 
         headers = base.() ++ [{"X-Vault-Token", Cell.get(cell).token}]
-        res = Httpjson.fetchjson("GET", url, headers)
+        res = Httpjson.fetchjson("GET", url, headers, nil, refuse)
 
         cond do
           404 == res.status ->
@@ -155,5 +155,14 @@ defmodule Sekreto.Plugins.Hashicorp do
   end
 
   defp fromspec(%ProviderSpec{} = spec),
-    do: hashicorp(spec.addr, spec.token, spec.mount, spec.kv, spec.vaultnamespace, spec.auth)
+    do:
+      hashicorp(
+        spec.addr,
+        spec.token,
+        spec.mount,
+        spec.kv,
+        spec.vaultnamespace,
+        spec.auth,
+        spec.refuse
+      )
 end

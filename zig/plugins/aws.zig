@@ -120,7 +120,7 @@ const Aws = struct {
             try headers.append(alloc, .{ .name = header.name, .value = header.value });
         }
 
-        return httpjson.fetchjson(alloc, self.config.io, .POST, url, headers.items, payload);
+        return httpjson.fetchjson(alloc, self.config.io, .POST, url, headers.items, payload, self.config.refuse);
     }
 };
 

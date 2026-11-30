@@ -305,6 +305,10 @@ defmodule Sekreto do
       naming one is refused with a message that says so.
     * `cache: false` - turns the read cache off. Only an exact `false`
       does; anything else leaves it on.
+    * `refuse:` - a function of the method and the full URL, asked before
+      every HTTP request a plugin sends. nil lets the request go; anything
+      else refuses it, and is raised as it is before anything is opened.
+      Handed to every provider built from a spec.
 
   Two spellings, and they mean the same thing. The chain reads naturally
   first:
@@ -352,14 +356,21 @@ defmodule Sekreto do
 
     host = Plugin.make_host(%{"catalog" => catalog})
 
+    refuse = Keyword.get(opts, :refuse)
+
     # A provider handed in live is backed by no instance; a spec'd one is
     # an instance of its kind on the host.
     built =
       Enum.map(entries, fn entry ->
-        if Provider.provider?(entry) do
-          %{store: storename(entry), provider: entry}
-        else
-          declare(host, catalog, entry)
+        cond do
+          Provider.provider?(entry) ->
+            %{store: storename(entry), provider: entry}
+
+          nil != refuse and is_struct(entry, ProviderSpec) ->
+            declare(host, catalog, %{entry | refuse: refuse})
+
+          true ->
+            declare(host, catalog, entry)
         end
       end)
 

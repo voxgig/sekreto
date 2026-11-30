@@ -26,7 +26,8 @@
 ;; source. See docs/design/plugin-providers.md.
 
 (ns sekreto.cli
-  (:require [voxgig.sekreto :as sekreto]
+  (:require [clojure.string :as string]
+            [voxgig.sekreto :as sekreto]
             [voxgig.sekreto.json :as json]
             [voxgig.sekreto.plugins :as plugins])
   (:import [java.net URI]
@@ -161,6 +162,16 @@
   (let [at (.indexOf ^java.util.List (vec args) name)]
     (if (or (= -1 at) (<= (count args) (inc at))) "" (nth args (inc at)))))
 
+(defn- refusing
+  "SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+  test/integration.sh drives the `:refuse` option end to end."
+  [listed]
+  (when (some? listed)
+    (let [methods (set (map string/trim (string/split listed #",")))]
+      (fn [method url]
+        (when (contains? methods method)
+          (ex-info (str "refused " method " " url) {}))))))
+
 (defn- run [args]
   (let [url (if (seq args) (first args) "http://127.0.0.1:8099/whoami")
         source (let [given (flag args "--source")] (if (= "" given) "chain" given))
@@ -174,7 +185,9 @@
         ;; own namespace; reaching every one through
         ;; `voxgig.sekreto.plugins` is what the split exists to make
         ;; optional (docs/design/plugin-providers.md).
-        secrets (sekreto/sekreto (chainfor source) {:plugins plugins/ALL})
+        secrets (sekreto/sekreto (chainfor source)
+                                 (merge {:plugins plugins/ALL}
+                                        {:refuse (refusing (env "SEKRETO_REFUSE"))}))
 
         token (try
                 (if (= "" store)

@@ -45,7 +45,7 @@ function gcpsecretsprovider(options) {
       metadataaddr().replace(/\/$/, '') +
       '/computeMetadata/v1/instance/service-accounts/default/token'
 
-    const res = await fetchjson('GET', url, { 'Metadata-Flavor': 'Google' })
+    const res = await fetchjson('GET', url, { 'Metadata-Flavor': 'Google' }, undefined, opts.refuse)
 
     const got = res.body && res.body.access_token
     if (200 !== res.status || !got) {
@@ -80,7 +80,8 @@ function gcpsecretsprovider(options) {
         flatname(name, '_') +
         '/versions/latest:access'
 
-      const res = await fetchjson('GET', url, { authorization: 'Bearer ' + livetoken })
+      const res = await fetchjson(
+        'GET', url, { authorization: 'Bearer ' + livetoken }, undefined, opts.refuse)
 
       if (404 === res.status) {
         return undefined

@@ -210,6 +210,18 @@ sub chainfor {
     return [ $envspec, $dotenvspec, $hashicorpspec, $boruspec ];
 }
 
+# SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+# test/integration.sh drives the `refuse` option end to end.
+sub refusing {
+    my ($listed) = @_;
+    return undef if !defined $listed;
+    my @methods = map { s/^\s+|\s+$//gr } split /,/, $listed;
+    return sub {
+        my ( $method, $url ) = @_;
+        return ( grep { $_ eq $method } @methods ) ? "refused $method $url\n" : undef;
+    };
+}
+
 sub main {
     my @args = @ARGV;
     my $url = $args[0] || 'http://127.0.0.1:8099/whoami';
@@ -229,7 +241,12 @@ sub main {
     }
 
     my $secrets = Voxgig::Sekreto->new(
-        { plugins => allplugins(), providers => chainfor($source) } );
+        {
+            plugins   => allplugins(),
+            providers => chainfor($source),
+            refuse    => refusing( $ENV{SEKRETO_REFUSE} ),
+        }
+    );
 
     my $token = eval {
         '' eq $store ? $secrets->get('api.token') : $secrets->getfrom( $store, 'api.token' );

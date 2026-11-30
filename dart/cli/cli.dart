@@ -42,6 +42,17 @@ import '../plugins/plugins.dart';
 
 const String LANG = 'dart';
 
+/// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+/// test/integration.sh drives the `refuse` option end to end.
+Refuse? refusing(String? listed) {
+  if (null == listed) {
+    return null;
+  }
+  final methods = listed.split(',').map((method) => method.trim()).toList();
+  return (String method, String url) =>
+      methods.contains(method) ? SekretoError('refused $method $url') : null;
+}
+
 /// An environment variable, or null. An empty value counts as absent: the
 /// suite starts the CLI with `env -i`, and a variable set to nothing is a
 /// variable that was not set.
@@ -225,7 +236,9 @@ Future<int> run(List<String> args) async {
   String token;
 
   try {
-    secrets = sekreto(chainfor(source), plugins: allplugins);
+    secrets = sekreto(chainfor(source),
+        refuse: refusing(Platform.environment['SEKRETO_REFUSE']),
+        plugins: allplugins);
     token = store.isEmpty
         ? await secrets.get('api.token')
         : await secrets.getfrom(store, 'api.token');

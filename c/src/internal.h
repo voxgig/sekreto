@@ -95,4 +95,8 @@ sek_provider *sek_build_at(double index);
 sek_pool *sek_build_pool(void);
 double sek_build_keep(sek_provider *provider);
 
+/* The refuse the next `define` puts on the spec it builds from: a function
+ * is not data, so it crosses the way the pool does. */
+void sek_build_refuse(const sek_refuse *refuse);
+
 #endif /* VOXGIG_SEKRETO_INTERNAL_H */

@@ -5,6 +5,7 @@ package com.voxgig.sekreto.plugins
 import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.checkname
 import com.voxgig.sekreto.providerplugin
@@ -21,6 +22,7 @@ class Onepassword(
     private val addr: String? = null,
     private val token: String? = null,
     private val vault: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     private var vaultid: String? = null
@@ -34,7 +36,7 @@ class Onepassword(
             throw SekretoError("sekreto: onepassword: no vault")
         }
 
-        val res = fetchjson("GET", "$useaddr/v1/vaults", auth())
+        val res = fetchjson("GET", "$useaddr/v1/vaults", auth(), null, refuse)
 
         val list = res.body?.asarr
         if (200 != res.status || null == list) {
@@ -63,7 +65,7 @@ class Onepassword(
         val id = vaultid ?: resolvevault(useaddr).also { vaultid = it }
 
         val filter = uriescape("title eq \"$name\"")
-        val found = fetchjson("GET", "$useaddr/v1/vaults/$id/items?filter=$filter", auth())
+        val found = fetchjson("GET", "$useaddr/v1/vaults/$id/items?filter=$filter", auth(), null, refuse)
 
         val items = found.body?.asarr
         if (200 != found.status || null == items) {
@@ -78,6 +80,8 @@ class Onepassword(
             "GET",
             "$useaddr/v1/vaults/$id/items/${items[0].dig("id")?.text}",
             auth(),
+            null,
+            refuse,
         )
 
         if (200 != item.status) {
@@ -107,5 +111,5 @@ class Onepassword(
  * consumer imports this and hands it to `Sekreto`; a consumer that does
  * not is a `Sekreto` that cannot build a `onepassword` chain entry. */
 val onepassword: Definition = providerplugin("onepassword") { spec ->
-    Onepassword(spec.addr, spec.token, spec.vault)
+    Onepassword(spec.addr, spec.token, spec.vault, spec.refuse)
 }

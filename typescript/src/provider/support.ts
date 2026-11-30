@@ -39,6 +39,9 @@ export type Provider = {
   describe: () => string
 }
 
+/** Asked before each HTTP request a plugin sends; an error refuses it. */
+export type Refuse = (method: string, url: string) => Error | null | undefined | void
+
 /** The declarative form of a provider, as used in config and in the
  * shared spec. `kind` names a built-in or a plugin; the rest is that
  * kind's own configuration, and a plugin reads it as `inst.options`. */
@@ -96,6 +99,7 @@ export type ProviderSpec = {
   vaultkey?: string
   iterations?: number
   create?: boolean
+  refuse?: Refuse
 }
 
 

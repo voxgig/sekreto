@@ -65,7 +65,8 @@ Awsauth awsauth(const std::string& region, const std::string& keyid,
 Answer awscall(const std::string& region, const std::string& keyid,
                const std::string& secret, const std::string& session,
                const std::string& addr, const std::string& service,
-               const std::string& target, const std::string& payload) {
+               const std::string& target, const std::string& payload,
+               const Refuse& refuse) {
   Awsauth auth = awsauth(region, keyid, secret, session);
 
   // The China partition lives under its own suffix; every other commercial
@@ -99,7 +100,7 @@ Answer awscall(const std::string& region, const std::string& keyid,
     headers.set(entry.first, entry.second);
   }
 
-  return fetchjson("POST", url, headers, payload);
+  return fetchjson("POST", url, headers, payload, refuse);
 }
 
 /// Does this AWS error body name one of the not-found types? Those are a
@@ -123,15 +124,21 @@ class AwssecretsProvider : public Provider {
  public:
   AwssecretsProvider(const std::string& region, const std::string& keyid,
                      const std::string& secret, const std::string& session,
-                     const std::string& addr)
-      : region_(region), keyid_(keyid), secret_(secret), session_(session), addr_(addr) {}
+                     const std::string& addr, const Refuse& refuse)
+      : region_(region),
+        keyid_(keyid),
+        secret_(secret),
+        session_(session),
+        addr_(addr),
+        refuse_(refuse) {}
 
   std::optional<std::string> lookup(const std::string& name) override {
     VaultRef ref = vaultref(name);
 
     Answer res = awscall(region_, keyid_, secret_, session_, addr_, "secretsmanager",
                          "secretsmanager.GetSecretValue",
-                         Json::stringify(Json::obj({{"SecretId", Json::str(ref.path)}})));
+                         Json::stringify(Json::obj({{"SecretId", Json::str(ref.path)}})),
+                         refuse_);
 
     if (400 == res.status && awsmiss(res.body, "ResourceNotFoundException")) {
       return std::nullopt;
@@ -180,6 +187,7 @@ class AwssecretsProvider : public Provider {
   std::string secret_;
   std::string session_;
   std::string addr_;
+  Refuse refuse_;
 };
 
 /// AWS SSM Parameter Store.
@@ -191,20 +199,22 @@ class AwsparamsProvider : public Provider {
  public:
   AwsparamsProvider(const std::string& region, const std::string& keyid,
                     const std::string& secret, const std::string& session,
-                    const std::string& addr, const std::string& prefix)
+                    const std::string& addr, const std::string& prefix,
+                    const Refuse& refuse)
       : region_(region),
         keyid_(keyid),
         secret_(secret),
         session_(session),
         addr_(addr),
-        prefix_(prefix) {}
+        prefix_(prefix),
+        refuse_(refuse) {}
 
   std::optional<std::string> lookup(const std::string& name) override {
     Json payload = Json::obj({{"Name", Json::str(awsparam(name, prefix_))},
                               {"WithDecryption", Json::boolean(true)}});
 
     Answer res = awscall(region_, keyid_, secret_, session_, addr_, "ssm",
-                         "AmazonSSM.GetParameter", Json::stringify(payload));
+                         "AmazonSSM.GetParameter", Json::stringify(payload), refuse_);
 
     if (400 == res.status && awsmiss(res.body, "ParameterNotFound")) return std::nullopt;
 
@@ -224,6 +234,7 @@ class AwsparamsProvider : public Provider {
   std::string session_;
   std::string addr_;
   std::string prefix_;
+  Refuse refuse_;
 };
 
 }  // namespace
@@ -231,14 +242,15 @@ class AwsparamsProvider : public Provider {
 Definition awssecrets() {
   return providerplugin("awssecrets", [](const ProviderSpec& spec) -> std::shared_ptr<Provider> {
     return std::make_shared<AwssecretsProvider>(spec.region, spec.keyid, spec.secret,
-                                                spec.session, spec.addr);
+                                                spec.session, spec.addr, spec.refuse);
   });
 }
 
 Definition awsparams() {
   return providerplugin("awsparams", [](const ProviderSpec& spec) -> std::shared_ptr<Provider> {
     return std::make_shared<AwsparamsProvider>(spec.region, spec.keyid, spec.secret,
-                                               spec.session, spec.addr, spec.prefix);
+                                               spec.session, spec.addr, spec.prefix,
+                                               spec.refuse);
   });
 }
 

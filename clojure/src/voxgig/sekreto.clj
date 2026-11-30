@@ -101,7 +101,10 @@
   Each spec is a map whose `:kind` picks the provider; `:name` gives the
   store name `getfrom` addresses, and defaults to the kind. `:plugins` in
   the options carries the provider kinds beyond the four built-ins that the
-  chain may name, and `:cache false` turns the read cache off.
+  chain may name, and `:cache false` turns the read cache off. `:refuse`
+  is asked before every HTTP request a plugin sends, with the method and
+  the full URL: nil lets the request go, and an exception it returns is
+  thrown as it is, before anything is opened.
 
     (sekreto [{:kind \"memory\" :name \"local\" :values {\"API_TOKEN\" \"T\"}}
               {:kind \"hashicorp\" :addr addr :token token}]

@@ -27,7 +27,14 @@ const HTTP_MAXBODY = 8 * 1024 * 1024
 
 /** One JSON round-trip. Network failure is always an error - an
  * unreachable store is a store that could not answer. */
-async function fetchjson(method, url, headers, body) {
+async function fetchjson(method, url, headers, body, refuse) {
+  // Outside the try below: a refusal is the caller's error, never a
+  // "cannot reach".
+  const refused = null == refuse ? undefined : refuse(method, url)
+  if (null != refused) {
+    throw refused
+  }
+
   let res
   try {
     res = await fetch(url, {

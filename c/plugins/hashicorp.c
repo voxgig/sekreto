@@ -26,6 +26,7 @@ typedef struct {
   char *livetoken;
   long long renewat;
   char *described;
+  sek_refuse refuse;
 } hashicorpdata;
 
 static sek_map *vaultheaders(hashicorpdata *data) {
@@ -99,7 +100,7 @@ static sek_err hashicorp_login(hashicorpdata *data, char **out) {
     return sek_fmt(pool, "sekreto: hashicorp: unknown auth method: %s", sek_orempty(use->method));
   }
 
-  err = sek_fetchjson(pool, "POST", url, vaultheaders(data), sek_json_stringify(pool, payload),
+  err = sek_fetchjson(pool, "POST", url, vaultheaders(data), sek_json_stringify(pool, payload), &data->refuse,
                       &res);
   if (NULL != err) {
     return err;
@@ -157,7 +158,7 @@ static sek_err hashicorp_lookup(sek_provider *self, const char *name, char **out
   headers = vaultheaders(data);
   sek_map_set(headers, "X-Vault-Token", sek_orempty(data->livetoken));
 
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -197,6 +198,7 @@ static const char *hashicorp_describe(sek_provider *self) {
 static sek_err hashicorp_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   hashicorpdata *data = (hashicorpdata *)sek_alloc(pool, sizeof(hashicorpdata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->addr = sek_own(pool, sek_orempty(spec->addr));
   data->mount = sek_own(pool, sek_empty(spec->mount) ? "secret" : spec->mount);
   data->kv = spec->haskv ? spec->kv : 2;

@@ -207,6 +207,29 @@ end
 
 --- The value of a `--flag value` pair, or "" when the flag is absent.
 --- Positional, by index-of: no argument-parsing library.
+--- SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+--- test/integration.sh drives the `refuse` option end to end.
+local function refusing()
+  local listed = os.getenv('SEKRETO_REFUSE')
+  if nil == listed then
+    return nil
+  end
+
+  local methods = {}
+  for one in (listed .. ','):gmatch('([^,]*),') do
+    methods[#methods + 1] = one:match('^%s*(.-)%s*$')
+  end
+
+  return function(method, url)
+    for _, one in ipairs(methods) do
+      if one == method then
+        return 'refused ' .. method .. ' ' .. url
+      end
+    end
+    return nil
+  end
+end
+
 local function flag(name)
   for index = 1, #arg do
     if name == arg[index] and index < #arg then
@@ -232,7 +255,7 @@ local function run()
   local secrets
 
   local ok, token = pcall(function()
-    secrets = sekreto.sekreto({ plugins = allplugins, providers = chainfor(source) })
+    secrets = sekreto.sekreto({ plugins = allplugins, providers = chainfor(source), refuse = refusing() })
     if '' == store then
       return secrets:get('api.token')
     end

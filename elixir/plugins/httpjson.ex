@@ -47,8 +47,17 @@ defmodule Sekreto.Plugins.Httpjson do
   does not parse is a store that answered incoherently, and treating that
   as a miss would fall through to a weaker store. Error statuses may carry
   any body at all: they are decided on status alone.
+
+  `refuse` is asked first, with the method and the URL: nil lets the
+  request go, and anything else is raised as it is, before anything is
+  opened.
   """
-  def fetchjson(method, url, headers \\ [], body \\ nil) do
+  def fetchjson(method, url, headers \\ [], body \\ nil, refuse \\ nil) do
+    case if(nil == refuse, do: nil, else: refuse.(method, url)) do
+      nil -> :ok
+      refused -> raise refused
+    end
+
     answer = Http.fetch(method, url, headers, body)
 
     parsed =

@@ -550,13 +550,21 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
 }
 
 sek_err sek_fetchjson(sek_pool *pool, const char *method, const char *url, const sek_map *headers,
-                      const char *body, sek_answer *out) {
+                      const char *body, const sek_refuse *refuse, sek_answer *out) {
   sek_response res;
-  sek_err err = sek_http(pool, method, url, headers, body, &res);
+  sek_err err;
 
   out->status = 0;
   out->body = NULL;
 
+  if (NULL != refuse && NULL != refuse->fn) {
+    err = refuse->fn(refuse->ctx, pool, method, url);
+    if (NULL != err) {
+      return err;
+    }
+  }
+
+  err = sek_http(pool, method, url, headers, body, &res);
   if (NULL != err) {
     return err;
   }

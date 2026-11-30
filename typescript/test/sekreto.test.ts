@@ -26,8 +26,15 @@ import { makeRunner } from '@voxgig/omni'
 
 import { specfile } from './specfile'
 
+function refuser(methods?: string[]) {
+  return null == methods ? undefined : (method: string, url: string) =>
+    methods.includes(method) ? new Error('refused ' + method + ' ' + url) : undefined
+}
+
 function chainof(spec: any): Sekreto {
-  return new Sekreto({ plugins: allplugins, providers: spec.chain, cache: false })
+  return new Sekreto({
+    plugins: allplugins, providers: spec.chain, cache: false, refuse: refuser(spec.refuse),
+  })
 }
 
 describe('sekreto', () => {

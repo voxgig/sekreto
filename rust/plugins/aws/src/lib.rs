@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{awsparam, checkaddr, providerplugin, vaultref, Answer, Provider, SekretoError};
+use voxgig_sekreto::{
+    awsparam, checkaddr, providerplugin, vaultref, Answer, Provider, Refuse, SekretoError,
+};
 use voxgig_sekreto_httpjson::json::{self, Json};
 use voxgig_sekreto_httpjson::{fetchjson, firstof, headerrefs, http, textat, trimslash, JsonResponse};
 
@@ -95,6 +97,7 @@ fn awscall(
     service: &str,
     target: &str,
     payload: &Json,
+    refuse: Option<&Refuse>,
 ) -> Answer<JsonResponse> {
     let addr = if addr.is_empty() {
         // The China partition lives under its own suffix; every other
@@ -138,7 +141,7 @@ fn awscall(
         headers.push((name, value));
     }
 
-    fetchjson("POST", &url, &headerrefs(&headers), Some(&body))
+    fetchjson("POST", &url, &headerrefs(&headers), Some(&body), refuse)
 }
 
 /// Does this AWS error body name one of the not-found types? Those are
@@ -158,6 +161,7 @@ pub struct AwsSecretsProvider {
     pub secret: String,
     pub session: String,
     pub addr: String,
+    pub refuse: Option<Refuse>,
 }
 
 impl Provider for AwsSecretsProvider {
@@ -176,6 +180,7 @@ impl Provider for AwsSecretsProvider {
             "secretsmanager",
             "secretsmanager.GetSecretValue",
             &payload,
+            self.refuse.as_ref(),
         )?;
 
         if 400 == response.status && awsmiss(&response.body, &["ResourceNotFoundException"]) {
@@ -245,6 +250,7 @@ pub struct AwsParamsProvider {
     pub session: String,
     pub addr: String,
     pub prefix: String,
+    pub refuse: Option<Refuse>,
 }
 
 impl Provider for AwsParamsProvider {
@@ -257,7 +263,14 @@ impl Provider for AwsParamsProvider {
             ("WithDecryption".to_string(), Json::Bool(true)),
         ]));
 
-        let response = awscall(&self.addr, &auth, "ssm", "AmazonSSM.GetParameter", &payload)?;
+        let response = awscall(
+            &self.addr,
+            &auth,
+            "ssm",
+            "AmazonSSM.GetParameter",
+            &payload,
+            self.refuse.as_ref(),
+        )?;
 
         if 400 == response.status && awsmiss(&response.body, &["ParameterNotFound"]) {
             return Ok(None);
@@ -282,6 +295,7 @@ impl Provider for AwsParamsProvider {
 pub fn secrets() -> Definition {
     providerplugin("awssecrets", |spec| {
         Ok(Rc::new(AwsSecretsProvider {
+            refuse: spec.refuse.clone(),
             region: spec.region.clone(),
             keyid: spec.keyid.clone(),
             secret: spec.secret.clone(),
@@ -295,6 +309,7 @@ pub fn secrets() -> Definition {
 pub fn params() -> Definition {
     providerplugin("awsparams", |spec| {
         Ok(Rc::new(AwsParamsProvider {
+            refuse: spec.refuse.clone(),
             region: spec.region.clone(),
             keyid: spec.keyid.clone(),
             secret: spec.secret.clone(),

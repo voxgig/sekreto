@@ -70,7 +70,7 @@ async function awscall(opts, service, target, payload) {
     datetime: awsnow(),
   })
 
-  return fetchjson('POST', url, { ...headers, ...signed }, body)
+  return fetchjson('POST', url, { ...headers, ...signed }, body, opts.refuse)
 }
 
 /** Does this AWS error body name one of the not-found types? Those are

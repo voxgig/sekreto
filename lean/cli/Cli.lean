@@ -154,6 +154,16 @@ def flag (args : List String) (name : String) : String :=
   | [] => ""
   | found :: rest => if found == name then rest.headD "" else flag rest name
 
+/-- SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+test/integration.sh drives the `refuse` option end to end. -/
+def refusing : IO (Option Refuse) := do
+  let listed := (← IO.getEnv "SEKRETO_REFUSE").getD ""
+  if listed.isEmpty then return none
+  let methods := (listed.splitOn ",").map (fun one =>
+    String.ofList (one.toList.filter (!·.isWhitespace)))
+  return some (fun method url => pure (if methods.contains method then
+    some (sekretoError ("refused " ++ method ++ " " ++ url)) else none))
+
 def run (args : List String) : IO UInt32 := do
   let url := args.headD "http://127.0.0.1:8099/whoami"
   let source := first [flag args "--source", "chain"]
@@ -166,7 +176,8 @@ def run (args : List String) : IO UInt32 := do
   -- answered, an error message may quote what it answered, and the suite
   -- greps stderr as well as stdout on both the pass and the fail path.
   let chain ← tryCatch (do
-      return some (← sekreto { plugins := allplugins, providers := ← chainfor source }))
+      return some (← sekreto { plugins := allplugins, providers := ← chainfor source,
+                               refuse := ← refusing }))
     (fun err => do
       IO.eprintln ("sekreto-cli: " ++ why err)
       return none)

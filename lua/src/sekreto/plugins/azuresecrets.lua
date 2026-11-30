@@ -33,7 +33,7 @@ local AZURERESOURCE = 'https://vault.azure.net'
 --- config, then a client-credentials login when tenant/clientid/
 --- clientsecret are given, then the IMDS managed-identity endpoint.
 local function azuresecrets(vault, token, tenant, clientid, clientsecret,
-  loginaddr, imdsaddr, apiversion)
+  loginaddr, imdsaddr, apiversion, refuse)
   local livetoken = nil
   local renewat = NEVER
 
@@ -55,7 +55,7 @@ local function azuresecrets(vault, token, tenant, clientid, clientsecret,
       local res = fetchjson(
         'POST', url,
         { { 'content-type', 'application/x-www-form-urlencoded' } },
-        form
+        form, refuse
       )
 
       local got = json.text(json.dig(res.body, 'access_token'))
@@ -71,7 +71,7 @@ local function azuresecrets(vault, token, tenant, clientid, clientsecret,
       '/metadata/identity/oauth2/token?api-version=2018-02-01&resource=' ..
       uriescape(AZURERESOURCE)
 
-    local res = fetchjson('GET', imds, { { 'Metadata', 'true' } })
+    local res = fetchjson('GET', imds, { { 'Metadata', 'true' } }, nil, refuse)
 
     local got = json.text(json.dig(res.body, 'access_token'))
     if 200 ~= res.status or nil == got or '' == got then
@@ -107,7 +107,8 @@ local function azuresecrets(vault, token, tenant, clientid, clientsecret,
       local url = trimslash(vaulturl) .. '/secrets/' .. name.flatname(secret, '-') ..
         '?api-version=' .. first(apiversion, '7.4')
 
-      local res = fetchjson('GET', url, { { 'authorization', 'Bearer ' .. livetoken } })
+      local res = fetchjson('GET', url, { { 'authorization', 'Bearer ' .. livetoken } }, nil,
+        refuse)
 
       if 404 == res.status then
         return nil
@@ -128,7 +129,7 @@ end
 --- The kind, as a voxgig/plugin definition.
 M.azuresecrets = providerplugin('azuresecrets', function(spec)
   return azuresecrets(spec.vault, spec.token, spec.tenant, spec.clientid,
-    spec.clientsecret, spec.loginaddr, spec.imdsaddr, spec.apiversion)
+    spec.clientsecret, spec.loginaddr, spec.imdsaddr, spec.apiversion, spec.refuse)
 end)
 
 return M

@@ -160,6 +160,11 @@ mystore =
   end)
 ```
 
+`Sekreto.new(chain, refuse: fn method, url -> ... end)` is asked before
+every HTTP request a plugin sends: `nil` lets it go, and anything else
+refuses it, raised as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 Each store built from a spec is an instance on `secrets.host`, the
 voxgig/plugin host, addressed `kind` or `kind$store`; `secrets.catalog`
 holds the definitions this chain can build. Nothing is contacted by

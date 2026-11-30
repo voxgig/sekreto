@@ -13,7 +13,7 @@
             [voxgig.sekreto.providers :as providers]
             [voxgig.sekreto.plugins.httpjson :as http]))
 
-(defrecord Onepassword [addr token vault vaultid]
+(defrecord Onepassword [addr token vault vaultid refuse]
   provider/Provider
 
   ;; 1Password, through a Connect server.
@@ -38,7 +38,7 @@
                            (when (= "" want)
                              (throw (core/sekretoerror "sekreto: onepassword: no vault")))
 
-                           (let [res (http/fetchjson "GET" (str useaddr "/v1/vaults") auth)
+                           (let [res (http/fetchjson "GET" (str useaddr "/v1/vaults") auth nil refuse)
                                  list (json/asarr (:body res))]
                              (when (or (not= 200 (:status res)) (nil? list))
                                (throw (core/sekretoerror
@@ -57,7 +57,8 @@
                                (or (json/astext (json/dig found "id")) ""))))))
 
           filter (http/uriescape (str "title eq \"" name "\""))
-          found (http/fetchjson "GET" (str useaddr "/v1/vaults/" id "/items?filter=" filter) auth)
+          found (http/fetchjson "GET" (str useaddr "/v1/vaults/" id "/items?filter=" filter) auth nil
+                                refuse)
           items (json/asarr (:body found))]
 
       (when (or (not= 200 (:status found)) (nil? items))
@@ -66,7 +67,7 @@
 
       (when (seq items)
         (let [itemid (or (json/astext (json/dig (first items) "id")) "")
-              item (http/fetchjson "GET" (str useaddr "/v1/vaults/" id "/items/" itemid) auth)]
+              item (http/fetchjson "GET" (str useaddr "/v1/vaults/" id "/items/" itemid) auth nil refuse)]
 
           (when (not= 200 (:status item))
             (throw (core/sekretoerror
@@ -86,5 +87,5 @@
   "The `onepassword` provider kind."
   (providers/providerplugin
    "onepassword"
-   (fn [{:keys [addr token vault]}]
-     (->Onepassword addr token vault (atom nil)))))
+   (fn [{:keys [addr token vault refuse]}]
+     (->Onepassword addr token vault (atom nil) refuse))))

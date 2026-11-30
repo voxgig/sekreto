@@ -96,7 +96,7 @@ hashicorpprovider spec = do
               )
           other -> fail' ("sekreto: hashicorp: unknown auth method: " ++ other)
 
-        res <- fetchjson "POST" url baseheaders (Just (Json.stringify body))
+        res <- fetchjson "POST" url baseheaders (Just (Json.stringify body)) (specrefuse spec)
 
         let got = Json.text (Json.dig (ansbody res) ["auth", "client_token"])
 
@@ -122,7 +122,13 @@ hashicorpprovider spec = do
                   then base ++ "/" ++ refpath ref
                   else base ++ "/data/" ++ refpath ref
 
-          res <- fetchjson "GET" url (baseheaders ++ [("X-Vault-Token", token)]) Nothing
+          res <-
+            fetchjson
+              "GET"
+              url
+              (baseheaders ++ [("X-Vault-Token", token)])
+              Nothing
+              (specrefuse spec)
 
           if 404 == ansstatus res
             then pure Nothing

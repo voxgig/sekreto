@@ -48,6 +48,9 @@ struct SekretoOptions {
   std::vector<Definition> plugins;
   /// Cache resolved values (default: true).
   bool cache = true;
+  /// Asked before every HTTP request a plugin sends; handed to every
+  /// provider built from a spec.
+  Refuse refuse;
 };
 
 /// Uppercase and lowercase the ASCII letters and nothing else. The C
@@ -211,13 +214,15 @@ class Sekreto {
   // clears it.
   std::vector<std::string> seen_;
   bool docache_;
+  Refuse refuse_;
 };
 
 /// Make a Sekreto from declarative provider specs and the plugin kinds
 /// they may name - the same shape the shared spec and an app's config file
 /// use.
 Sekreto makesekreto(const std::vector<ProviderSpec>& specs,
-                    const std::vector<Definition>& plugins = {}, bool cache = true);
+                    const std::vector<Definition>& plugins = {}, bool cache = true,
+                    const Refuse& refuse = Refuse());
 
 }  // namespace sekreto
 

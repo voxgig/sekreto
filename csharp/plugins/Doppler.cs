@@ -32,6 +32,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string config;
         private readonly string addr;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
+
         private Dictionary<string, string> values;
 
         public DopplerProvider(string token = null, string project = null,
@@ -65,7 +68,8 @@ namespace Voxgig.Sekreto.Plugins
             }
 
             var (status, body) = Http.FetchJson("GET", url,
-                new Dictionary<string, string> { ["authorization"] = "Bearer " + (token ?? "") });
+                new Dictionary<string, string> { ["authorization"] = "Bearer " + (token ?? "") }, null,
+                Refuse);
 
             if (200 != status || !(body is Dictionary<string, object> entries))
             {
@@ -104,6 +108,9 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("token")),
                 Providers.Text(spec.GetValueOrDefault("project")),
                 Providers.Text(spec.GetValueOrDefault("config")),
-                Providers.Text(spec.GetValueOrDefault("addr"))));
+                Providers.Text(spec.GetValueOrDefault("addr")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

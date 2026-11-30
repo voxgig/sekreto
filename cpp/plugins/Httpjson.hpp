@@ -112,9 +112,13 @@ struct Answer {
 /// and an `http_proxy` in the environment has sent a Vault token in the
 /// clear before. Httpjson.cpp does neither, so there is nothing to switch
 /// off.
+///
+/// `refuse` is asked first; what it returns is rethrown as it is, before
+/// anything is opened.
 Answer fetchjson(const std::string& method, const std::string& url,
                  const Ordered& headers = Ordered(),
-                 const std::optional<std::string>& body = std::nullopt);
+                 const std::optional<std::string>& body = std::nullopt,
+                 const Refuse& refuse = Refuse());
 
 /// A field's text, or nothing.
 std::optional<std::string> textof(const Json& val);

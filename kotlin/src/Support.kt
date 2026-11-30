@@ -143,6 +143,7 @@ fun optionsof(spec: ProviderSpec): Map<String, Any?> {
     put(out, "vaultkey", spec.vaultkey)
     put(out, "iterations", spec.iterations?.toDouble())
     put(out, "create", spec.create)
+    put(out, "refuse", spec.refuse)
 
     return out
 }
@@ -206,5 +207,6 @@ fun specof(options: Map<String, Any?>): ProviderSpec {
         vaultkey = str(options, "vaultkey"),
         iterations = (options["iterations"] as? Number)?.toInt(),
         create = options["create"] as? Boolean,
+        refuse = options["refuse"] as? Refuse,
     )
 }

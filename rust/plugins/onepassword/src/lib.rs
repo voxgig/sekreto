@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{checkaddr, checkname, providerplugin, Answer, Provider, SekretoError};
+use voxgig_sekreto::{
+    checkaddr, checkname, providerplugin, Answer, Provider, Refuse, SekretoError,
+};
 use voxgig_sekreto_httpjson::json::Json;
 use voxgig_sekreto_httpjson::{fetchjson, http, trimslash};
 
@@ -14,6 +16,7 @@ pub struct OnePasswordProvider {
     pub token: String,
     pub vault: String,
     vaultid: RefCell<Option<String>>,
+    pub refuse: Option<Refuse>,
 }
 
 impl OnePasswordProvider {
@@ -27,6 +30,7 @@ impl OnePasswordProvider {
             &format!("{}/v1/vaults", addr),
             &[("authorization", bearer)],
             None,
+            self.refuse.as_ref(),
         )?;
 
         let entries = match (&response.body, response.status) {
@@ -77,6 +81,7 @@ impl Provider for OnePasswordProvider {
             &format!("{}/v1/vaults/{}/items?filter={}", addr, vaultid, filter),
             &[("authorization", bearer.as_str())],
             None,
+            self.refuse.as_ref(),
         )?;
 
         let entries = match (&found.body, found.status) {
@@ -100,6 +105,7 @@ impl Provider for OnePasswordProvider {
             &format!("{}/v1/vaults/{}/items/{}", addr, vaultid, itemid),
             &[("authorization", bearer.as_str())],
             None,
+            self.refuse.as_ref(),
         )?;
 
         if 200 != item.status {
@@ -147,6 +153,7 @@ impl Provider for OnePasswordProvider {
 pub fn plugin() -> Definition {
     providerplugin("onepassword", |spec| {
         Ok(Rc::new(OnePasswordProvider {
+            refuse: spec.refuse.clone(),
             addr: spec.addr.clone(),
             token: spec.token.clone(),
             vault: spec.vault.clone(),

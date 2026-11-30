@@ -23,6 +23,7 @@
 #ifndef SEKRETO_PROVIDER_HPP
 #define SEKRETO_PROVIDER_HPP
 
+#include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -102,6 +103,12 @@ struct AuthSpec {
   std::string str() const;
 };
 
+/// Asked before each HTTP request a plugin sends, with the method and the
+/// full URL. A null exception_ptr lets the request go; any other refuses
+/// it, and is rethrown as it is before anything is opened.
+using Refuse = std::function<std::exception_ptr(const std::string& method,
+                                                const std::string& url)>;
+
 /// The declarative form of a provider, as used in config and in the shared
 /// spec. `kind` names a built-in or a plugin; everything else is that
 /// kind's own, and a plugin reads it back off its instance's options.
@@ -179,6 +186,9 @@ struct ProviderSpec {
   std::optional<int> iterations;
   /// minivault: make the vault file if it is not there.
   bool create = false;
+  /// Asked before every request a plugin sends. Not an option: see
+  /// RefuseScope.
+  Refuse refuse;
 
   /// Printed without its credentials. See AuthSpec::str.
   std::string str() const;
@@ -238,6 +248,20 @@ plugin::V optionsof(const ProviderSpec& spec);
 /// The spec a plugin instance's options describe: the inverse of
 /// `optionsof`, and what a definition's `define` hands to its `make`.
 ProviderSpec specof(const plugin::V& options);
+
+/// The plugin model holds no function, so a spec's `refuse` crosses to its
+/// definition's `define` here, for as long as the instance loads - the way
+/// the provider it builds comes back through a slot.
+class RefuseScope {
+ public:
+  explicit RefuseScope(const Refuse& refuse);
+  ~RefuseScope();
+  RefuseScope(const RefuseScope&) = delete;
+  RefuseScope& operator=(const RefuseScope&) = delete;
+
+ private:
+  const Refuse* previous_;
+};
 
 // --- the provider slots ----------------------------------------------
 

@@ -77,12 +77,29 @@ require_once omnihome() . '/php/src/Runner.php';
  *
  * @param array<string, mixed> $spec
  */
+/**
+ * A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+ *
+ * @param array<int, string>|null $methods
+ */
+function refuser(?array $methods): ?callable
+{
+    if (null === $methods) {
+        return null;
+    }
+
+    return fn(string $method, string $url) => in_array($method, $methods, true)
+        ? new \RuntimeException('refused ' . $method . ' ' . $url)
+        : null;
+}
+
 function chainof(array $spec): Sekreto
 {
     return new Sekreto([
         'plugins' => allplugins(),
         'providers' => $spec['chain'],
         'cache' => false,
+        'refuse' => refuser($spec['refuse'] ?? null),
     ]);
 }
 

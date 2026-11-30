@@ -21,14 +21,15 @@ class InfisicalProvider : public Provider {
   InfisicalProvider(const std::string& addr, const std::string& token,
                     const std::string& clientid, const std::string& clientsecret,
                     const std::string& project, const std::string& environment,
-                    const std::string& path)
+                    const std::string& path, const Refuse& refuse)
       : addr_(addr),
         token_(token),
         clientid_(clientid),
         clientsecret_(clientsecret),
         project_(project),
         environment_(environment),
-        path_(path) {}
+        path_(path),
+        refuse_(refuse) {}
 
   std::optional<std::string> lookup(const std::string& name) override {
     std::string useaddr = trimslash(first(addr_, "https://app.infisical.com"));
@@ -51,7 +52,7 @@ class InfisicalProvider : public Provider {
     Ordered headers;
     headers.set("authorization", "Bearer " + livetoken_.value_or(""));
 
-    Answer res = fetchjson("GET", url, headers);
+    Answer res = fetchjson("GET", url, headers, std::nullopt, refuse_);
 
     if (404 == res.status) return std::nullopt;
 
@@ -81,7 +82,7 @@ class InfisicalProvider : public Provider {
     headers.set("content-type", "application/json");
 
     Answer res = fetchjson("POST", useaddr + "/api/v1/auth/universal-auth/login", headers,
-                           Json::stringify(payload));
+                           Json::stringify(payload), refuse_);
 
     std::optional<std::string> got = textof(res.body.get("accessToken"));
 
@@ -102,6 +103,7 @@ class InfisicalProvider : public Provider {
   std::string project_;
   std::string environment_;
   std::string path_;
+  Refuse refuse_;
 
   std::optional<std::string> livetoken_;
   double renewat_ = NEVER;
@@ -113,7 +115,7 @@ Definition infisical() {
   return providerplugin("infisical", [](const ProviderSpec& spec) -> std::shared_ptr<Provider> {
     return std::make_shared<InfisicalProvider>(spec.addr, spec.token, spec.clientid,
                                                spec.clientsecret, spec.project,
-                                               spec.environment, spec.path);
+                                               spec.environment, spec.path, spec.refuse);
   });
 }
 

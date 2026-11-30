@@ -492,7 +492,7 @@ void main(List<String> args) {
       session: 'se', project: 'pj', vault: 'v', tenant: 'tn',
       clientid: 'ci', clientsecret: 'cs', loginaddr: 'la', imdsaddr: 'ia',
       metadataaddr: 'ma', apiversion: '7.4', config: 'cf',
-      environment: 'dev', path: '/p',
+      environment: 'dev', path: '/p', refuse: (method, url) => null,
     );
 
     final crossed = optionsof(full);
@@ -507,7 +507,7 @@ void main(List<String> args) {
     // Every field is set above, so nothing may be missing from the options
     // either - a field dropped from BOTH sides would round trip and still be
     // gone.
-    eq(34, crossed.length, 'every ProviderSpec field crossed');
+    eq(35, crossed.length, 'every ProviderSpec field crossed');
     eq(7, (crossed['auth'] as Map).length, 'every AuthSpec field crossed');
   });
 

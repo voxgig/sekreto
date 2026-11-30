@@ -17,6 +17,7 @@ import static com.voxgig.sekreto.plugins.Httpjson.renewtime;
 import static com.voxgig.sekreto.plugins.Httpjson.trimslash;
 
 import com.voxgig.sekreto.Provider;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.Support;
@@ -44,11 +45,20 @@ public final class Gcpsecrets implements Provider {
   public static final Definition PLUGIN = Support.providerplugin("gcpsecrets", spec ->
       new Gcpsecrets(
           Support.text(spec.get("project")), Support.text(spec.get("token")),
-          Support.text(spec.get("addr")), Support.text(spec.get("metadataaddr"))));
+          Support.text(spec.get("addr")), Support.text(spec.get("metadataaddr")))
+          .refuse(Support.refuse(spec.get("refuse"))));
   private final String project;
   private final String token;
   private final String addr;
   private final String metadataaddr;
+
+  private Refuse refuse;
+
+  /** Asked before every request this provider sends; see {@link Refuse}. */
+  public Gcpsecrets refuse(Refuse refuse) {
+    this.refuse = refuse;
+    return this;
+  }
 
   // A configured token is kept forever; a metadata-server token carries
   // expires_in and is renewed shortly before it runs out.
@@ -80,7 +90,7 @@ public final class Gcpsecrets implements Provider {
     String url = trimslash(usemetadataaddr())
         + "/computeMetadata/v1/instance/service-accounts/default/token";
 
-    Answer res = fetchjson("GET", url, headers("Metadata-Flavor", "Google"), null);
+    Answer res = fetchjson("GET", url, headers("Metadata-Flavor", "Google"), null, refuse);
 
     Object got = dig(res.body, "access_token");
     if (200 != res.status || null == got || String.valueOf(got).isEmpty()) {
@@ -109,7 +119,8 @@ public final class Gcpsecrets implements Provider {
     String url = trimslash(useaddr) + "/v1/projects/" + useproject + "/secrets/"
         + Sekreto.flatname(name, "_") + "/versions/latest:access";
 
-    Answer res = fetchjson("GET", url, headers("authorization", "Bearer " + livetoken), null);
+    Answer res = fetchjson(
+        "GET", url, headers("authorization", "Bearer " + livetoken), null, refuse);
 
     if (404 == res.status) {
       return null;

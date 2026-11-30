@@ -29,6 +29,12 @@ PLUGIN = $(shell \
 
 SWIFTC ?= swiftc
 
+# Swift 5.10 links with gold by default, and gold left binutils in 2.44:
+# Ubuntu 26.04 has none, and the lld the toolchain carries loads a
+# libxml2.so.2 that 26.04 does not have either. GNU ld comes with every C
+# toolchain, so every link here names it.
+SWIFTLD ?= -use-ld=bfd
+
 # ../.plugin is SHARED with the other ports whose `deps` clones plugin's
 # main when they find nothing, and the integration job builds every port on
 # one runner. A clone that is already there is used as it is; a checkout the
@@ -85,7 +91,7 @@ build: deps
 	$(SWIFTC) -I build -emit-module -emit-library -static -module-name SekretoPlugins \
 	  -emit-module-path build/SekretoPlugins.swiftmodule -o build/libSekretoPlugins.a \
 	  plugins/*.swift
-	$(SWIFTC) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
+	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
 	  -o build/sekreto-cli cli/Cli.swift
 
 # The core reaches no plugin.
@@ -140,25 +146,19 @@ lean: build
 # The suite links the libraries `build` just made, so they are compiled
 # once however many times the tests are run.
 #
-# SwiftPM leaves omni as loose object files rather than an archive, and a
-# bare `.o` on a swiftc command line is not passed to the linker, so they
-# are gathered into an archive here. Nothing is written inside the omni
-# checkout.
+# Omni's library is compiled here the way this port compiles its own, from
+# its sources, into build/: SwiftPM would link its manifest, and omni's
+# own executable, with the default linker. Nothing is written inside the
+# omni checkout.
 test: build check-core lean
 	@test -n "$(OMNI)" || { echo "sekreto: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
-	$(MAKE) -C $(OMNI)/swift build
 	rm -f build/libOmni.a
-	ar rcs build/libOmni.a $(OMNI)/swift/.build/debug/Omni.build/*.o
-	@# BOTH module paths: SwiftPM used to leave Omni.swiftmodule directly in
-	@# .build/debug and now writes it to .build/debug/Modules. Passing only
-	@# one makes the port depend on which SwiftPM the machine happens to
-	@# have, and it fails as `no such module 'Omni'` - which reads like a
-	@# missing checkout rather than a moved file.
-	$(SWIFTC) -I build -I $(OMNI)/swift/.build/debug \
-	  -I $(OMNI)/swift/.build/debug/Modules -L build \
+	$(SWIFTC) -emit-module -emit-library -static -module-name Omni \
+	  -emit-module-path build/Omni.swiftmodule -o build/libOmni.a $(OMNI)/swift/Sources/Omni/*.swift
+	$(SWIFTC) $(SWIFTLD) -I build -L build \
 	  -lSekretoPlugins -lSekreto -lVoxgigPlugin -lOmni -lm \
 	  -o build/sekreto-test test/SekretoTest.swift
-	$(SWIFTC) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
+	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
 	  -o build/sekreto-plugintest test/PluginTest.swift
 	./build/sekreto-test
 	SEKRETO_SWIFTC=$(SWIFTC) ./build/sekreto-plugintest

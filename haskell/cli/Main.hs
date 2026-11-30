@@ -19,10 +19,11 @@
 module Main (main) where
 
 import AllPlugins (allplugins)
-import Control.Exception (SomeException, displayException, try)
+import Control.Exception (SomeException, displayException, toException, try)
 import qualified Http
 import qualified Json
-import Providers (AuthSpec (..), ProviderSpec (..), emptyauth, emptyspec)
+import Provider (Refuse, SekretoError (..))
+import Providers (AuthSpec (..), ProviderSpec (..), emptyauth, emptyspec, trim)
 import Sekreto (Options (..), Sekreto, emptyoptions, get, getfrom, redactall, sekreto)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
@@ -30,6 +31,24 @@ import System.IO (hSetEncoding, hPutStrLn, stderr, stdout, utf8)
 
 lang :: String
 lang = "haskell"
+
+-- | SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+-- test/integration.sh drives the @refuse@ option end to end.
+refusing :: IO (Maybe Refuse)
+refusing = do
+  listed <- envor "SEKRETO_REFUSE" ""
+  let methods = map trim (commas listed)
+      ask method url =
+        pure
+          ( if method `elem` methods
+              then Just (toException (SekretoError ("refused " ++ method ++ " " ++ url)))
+              else Nothing
+          )
+  pure (if null listed then Nothing else Just ask)
+  where
+    commas text = case break (',' ==) text of
+      (one, []) -> [one]
+      (one, _ : rest) -> one : commas rest
 
 -- | An environment variable, treating empty as absent.
 envor :: String -> String -> IO String
@@ -304,7 +323,9 @@ run url source store = do
   --
   -- Construction can fail too, and that is still "the secret could not be
   -- obtained".
-  built <- try (sekreto emptyoptions {optplugins = allplugins, optproviders = specs})
+  refuse <- refusing
+  built <-
+    try (sekreto emptyoptions {optplugins = allplugins, optproviders = specs, optrefuse = refuse})
 
   case built of
     Left err -> deny (err :: SomeException)

@@ -54,6 +54,7 @@ function azuresecretsprovider(options) {
         url,
         { 'content-type': 'application/x-www-form-urlencoded' },
         form,
+        opts.refuse,
       )
 
       const got = res.body && res.body.access_token
@@ -70,7 +71,7 @@ function azuresecretsprovider(options) {
       '/metadata/identity/oauth2/token?api-version=2018-02-01&resource=' +
       encodeURIComponent(resource)
 
-    const res = await fetchjson('GET', imds, { Metadata: 'true' })
+    const res = await fetchjson('GET', imds, { Metadata: 'true' }, undefined, opts.refuse)
 
     const got = res.body && res.body.access_token
     if (200 !== res.status || !got) {
@@ -109,7 +110,8 @@ function azuresecretsprovider(options) {
         '?api-version=' +
         (opts.apiversion || '7.4')
 
-      const res = await fetchjson('GET', url, { authorization: 'Bearer ' + livetoken })
+      const res = await fetchjson(
+        'GET', url, { authorization: 'Bearer ' + livetoken }, undefined, opts.refuse)
 
       if (404 === res.status) {
         return undefined

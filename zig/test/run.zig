@@ -134,6 +134,21 @@ fn specof(entry: omni.Maybe) !ProviderSpec {
     return out;
 }
 
+fn refuser(
+    ctx: ?*anyopaque,
+    alloc: std.mem.Allocator,
+    method: []const u8,
+    url: []const u8,
+) std.mem.Allocator.Error!?[]const u8 {
+    const listed: *const std.json.Array = @ptrCast(@alignCast(ctx.?));
+    for (listed.items) |one| {
+        if (std.mem.eql(u8, text(one), method)) {
+            return try std.fmt.allocPrint(alloc, "refused {s} {s}", .{ method, url });
+        }
+    }
+    return null;
+}
+
 const Chain = union(enum) {
     ok: *sekreto.Sekreto,
     err: []const u8,
@@ -152,11 +167,23 @@ fn chainof(args: []const Json) !Chain {
         }
     }
 
+    // A case's `refuse` lists the methods refused, each as
+    // `refused <method> <url>`.
+    var refuse: ?sekreto.Refuse = null;
+    if (omni.jget(entry, "refuse")) |listed| {
+        if (.array == listed) {
+            const held = try ALLOC.create(std.json.Array);
+            held.* = listed.array;
+            refuse = .{ .ctx = held, .ask = refuser };
+        }
+    }
+
     // Every plugin, to every chain the spec builds: the spec names kinds
     // freely, and which are built in is not its concern.
     return switch (try sekreto.Sekreto.init(ALLOC, CONFIG, .{
         .providers = specs.items,
         .plugins = &plugins.ALL,
+        .refuse = refuse,
     })) {
         .err => |message| .{ .err = message },
         .ok => |made| .{ .ok = made },

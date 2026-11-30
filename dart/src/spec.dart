@@ -57,6 +57,11 @@ class AuthSpec {
 String setornot(String? value) =>
     (null != value && value.isNotEmpty) ? '[set]' : '[unset]';
 
+/// Asked before each HTTP request a plugin sends, with the method and the
+/// full URL. null lets the request go; anything else refuses it, and is
+/// thrown as it is, synchronously, before anything is opened.
+typedef Refuse = Object? Function(String method, String url);
+
 /// The declarative form of a provider, as used in config and in the shared
 /// spec. `kind` picks the provider; everything else is that kind's own.
 class ProviderSpec {
@@ -150,6 +155,9 @@ class ProviderSpec {
   final String? environment;
   final String? path;
 
+  /// Set by `Sekreto` from its own `refuse`, for every request a plugin sends.
+  final Refuse? refuse;
+
   const ProviderSpec({
     required this.kind,
     this.name,
@@ -185,6 +193,7 @@ class ProviderSpec {
     this.config,
     this.environment,
     this.path,
+    this.refuse,
   });
 
   /// Printed without its credentials. See AuthSpec.toString: a printer that

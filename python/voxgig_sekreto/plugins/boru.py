@@ -38,13 +38,14 @@ class BoruProvider(Provider):
     """
 
     def __init__(self, command=None, namespace=None, home=None,
-                 addr=None, token=None, mount=None):
+                 addr=None, token=None, mount=None, refuse=None):
         self.command = command or 'boru'
         self.namespace = namespace
         self.home = home
         self.addr = addr.rstrip('/') if addr else None
         self.token = token
         self.mount = mount or 'secret'
+        self.refuse = refuse
 
     def lookup(self, name):
         checkname(name)
@@ -97,7 +98,9 @@ class BoruProvider(Provider):
         alias = self.namespace + '/' + name if self.namespace else name
         url = self.addr + '/v1/' + self.mount + '/data/' + alias
 
-        status, body = fetchjson('GET', url, {'X-Vault-Token': self.token or ''})
+        status, body = fetchjson(
+            'GET', url, {'X-Vault-Token': self.token or ''}, None, self.refuse
+        )
 
         if 404 == status:
             return None
@@ -130,6 +133,7 @@ def _make(spec):
         spec.get('addr'),
         spec.get('token'),
         spec.get('mount'),
+        spec.get('refuse'),
     )
 
 

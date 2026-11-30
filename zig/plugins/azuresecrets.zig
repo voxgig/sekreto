@@ -74,7 +74,7 @@ pub const AzureSecretsProvider = struct {
                 .{ .name = "content-type", .value = "application/x-www-form-urlencoded" },
             };
 
-            const res = switch (try httpjson.fetchjson(alloc, self.config.io, .POST, url, &headers, form)) {
+            const res = switch (try httpjson.fetchjson(alloc, self.config.io, .POST, url, &headers, form, self.config.refuse)) {
                 .err => |message| return .{ .err = message },
                 .ok => |got| got,
             };
@@ -103,7 +103,7 @@ pub const AzureSecretsProvider = struct {
 
         const headers = [_]httpjson.Header{.{ .name = "Metadata", .value = "true" }};
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };
@@ -167,7 +167,7 @@ pub const AzureSecretsProvider = struct {
         const bearer = try std.fmt.allocPrint(alloc, "Bearer {s}", .{self.livetoken.?});
         const headers = [_]httpjson.Header{.{ .name = "authorization", .value = bearer }};
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };

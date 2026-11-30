@@ -129,6 +129,11 @@ provider of your own; a custom KIND is one call:
 final mystore = providerplugin('mystore', (spec) => Mystore(spec.addr));
 ```
 
+`Sekreto(..., refuse: (method, url) => ...)` is asked before every HTTP
+request a plugin sends: `null` lets it go, and anything else refuses it,
+thrown at the call before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 Every configured provider is a plugin instance on `secrets.host`,
 addressed by name and tag — `hashicorp` for a store named after its kind,
 `hashicorp$prod` for one that is not — so `secrets.host.list()` reads

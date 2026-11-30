@@ -70,7 +70,7 @@
                              :headers extras
                              :body payload
                              :session (:session auth)})]
-    (http/fetchjson "POST" url (merge extras signed) payload)))
+    (http/fetchjson "POST" url (merge extras signed) payload (:refuse config))))
 
 (defn awsmiss?
   "Does this AWS error body name one of the not-found types? Those are a
@@ -79,7 +79,7 @@
   (let [errtype (json/asstr (json/dig body "__type"))]
     (boolean (and errtype (some (fn [want] (string/includes? errtype want)) types)))))
 
-(defrecord Awssecrets [region keyid secret session addr]
+(defrecord Awssecrets [region keyid secret session addr refuse]
   provider/Provider
 
   ;; AWS Secrets Manager.
@@ -125,7 +125,7 @@
   ;; group, which must answer the same everywhere.
   (describe [_] (str "awssecrets:" (or region ""))))
 
-(defrecord Awsparams [region keyid secret session addr prefix]
+(defrecord Awsparams [region keyid secret session addr prefix refuse]
   provider/Provider
 
   ;; AWS SSM Parameter Store.
@@ -151,12 +151,12 @@
   "The `awssecrets` provider kind: AWS Secrets Manager."
   (providers/providerplugin
    "awssecrets"
-   (fn [{:keys [region keyid secret session addr]}]
-     (->Awssecrets region keyid secret session addr))))
+   (fn [{:keys [region keyid secret session addr refuse]}]
+     (->Awssecrets region keyid secret session addr refuse))))
 
 (def awsparams
   "The `awsparams` provider kind: AWS SSM Parameter Store."
   (providers/providerplugin
    "awsparams"
-   (fn [{:keys [region keyid secret session addr prefix]}]
-     (->Awsparams region keyid secret session addr prefix))))
+   (fn [{:keys [region keyid secret session addr prefix refuse]}]
+     (->Awsparams region keyid secret session addr prefix refuse))))

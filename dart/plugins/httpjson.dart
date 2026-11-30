@@ -8,12 +8,14 @@
 //
 // A port of typescript/plugins/httpjson.ts, which is canonical.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import '../src/json.dart';
 import '../src/providers.dart';
 import '../src/sekreto.dart';
+import '../src/spec.dart';
 
 /// How long any single vault round-trip may take before it is treated as
 /// unreachable. Ports carry the same bound.
@@ -265,12 +267,35 @@ Future<(int, String)> _roundtrip(
 /// One JSON round-trip. Network failure is always an error - an unreachable
 /// store is a store that could not answer, never a store that does not hold
 /// the secret.
+///
+/// Not async: `refuse` is asked first and its refusal thrown at the call, a
+/// pre-I/O failure like checkaddr's, so a caller that reaches its first
+/// request without awaiting refuses synchronously.
 Future<Answer> fetchjson(
   String method,
   String url, {
   Map<String, String> headers = const {},
   String? body,
-}) async {
+  Refuse? refuse,
+}) {
+  final refused = null == refuse ? null : refuse(method, url);
+  if (null != refused) {
+    throw refused;
+  }
+  return _fetchjson(method, url, headers, body);
+}
+
+/// [value] handed to [next] now when it is at hand, else once it arrives: a
+/// read whose token is already held stays synchronous up to its request.
+FutureOr<R> andthen<T, R>(FutureOr<T> value, FutureOr<R> Function(T) next) =>
+    value is Future<T> ? value.then(next) : next(value);
+
+Future<Answer> _fetchjson(
+  String method,
+  String url,
+  Map<String, String> headers,
+  String? body,
+) async {
   final int status;
   final String text;
 

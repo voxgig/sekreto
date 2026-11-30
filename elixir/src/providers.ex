@@ -149,7 +149,10 @@ defmodule Sekreto.ProviderSpec do
             # minivault: PBKDF2 rounds, used only when a key is created.
             iterations: nil,
             # minivault: make the vault file if it is not there.
-            create: false
+            create: false,
+            # Set by `Sekreto.new` from its own `refuse:`, for every request
+            # a plugin sends.
+            refuse: nil
 end
 
 # Printed without its credentials. See the AuthSpec implementation: the

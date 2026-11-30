@@ -42,8 +42,12 @@ module VoxgigSekreto
   # One JSON round-trip, returning [status, parsed-json-or-nil]. A 404 is
   # a normal answer here, not an exception: callers decide on status
   # first. Network failure is always an error - an unreachable store is a
-  # store that could not answer.
-  def fetchjson(method, url, headers, body = nil)
+  # store that could not answer. `refuse` is asked first: an exception it
+  # returns is raised as it is, before anything is opened.
+  def fetchjson(method, url, headers, body = nil, refuse = nil)
+    refused = refuse&.call(method, url)
+    raise refused unless refused.nil?
+
     uri = URI.parse(url)
 
     request = 'POST' == method ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)

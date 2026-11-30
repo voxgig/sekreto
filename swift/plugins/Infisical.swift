@@ -28,6 +28,7 @@ public final class InfisicalProvider: Provider {
   private let project: String?
   private let environment: String?
   private let path: String?
+  private let refuse: Refuse?
 
   private var livetoken: String?
   private var renewat: Double = Double.greatestFiniteMagnitude
@@ -39,7 +40,8 @@ public final class InfisicalProvider: Provider {
     clientsecret: String? = nil,
     project: String? = nil,
     environment: String? = nil,
-    path: String? = nil
+    path: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.addr = addr
     self.token = token
@@ -48,6 +50,7 @@ public final class InfisicalProvider: Provider {
     self.project = project
     self.environment = environment
     self.path = path
+    self.refuse = refuse
   }
 
   private func login(_ useaddr: String) throws -> String {
@@ -69,7 +72,8 @@ public final class InfisicalProvider: Provider {
     headers["content-type"] = "application/json"
 
     let res = try fetchjson(
-      "POST", "\(useaddr)/api/v1/auth/universal-auth/login", headers, Json.stringify(payload))
+      "POST", "\(useaddr)/api/v1/auth/universal-auth/login", headers, Json.stringify(payload),
+      refuse)
 
     let got = res.body.dig("accessToken").text
 
@@ -107,7 +111,7 @@ public final class InfisicalProvider: Provider {
     var headers = Ordered<String>()
     headers["authorization"] = "Bearer \(livetoken ?? "")"
 
-    let res = try fetchjson("GET", url, headers)
+    let res = try fetchjson("GET", url, headers, nil, refuse)
 
     if 404 == res.status { return nil }
 
@@ -132,6 +136,7 @@ public let infisical: Definition = providerplugin("infisical") { spec in
     clientsecret: spec.clientsecret,
     project: spec.project,
     environment: spec.environment,
-    path: spec.path
+    path: spec.path,
+    refuse: spec.refuse
   )
 }

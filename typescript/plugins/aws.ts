@@ -1,7 +1,7 @@
 /* Copyright (c) 2025 Voxgig Ltd, MIT License */
 
 import {
-  ProviderSpec, Provider, SekretoError, awsparam, providerplugin, vaultref, unbase64,
+  ProviderSpec, Provider, Refuse, SekretoError, awsparam, providerplugin, vaultref, unbase64,
 } from '../src/provider/support'
 import { checkaddr } from '../src/provider/addr'
 import { sigv4 } from './sigv4'
@@ -21,6 +21,7 @@ type Awsopts = {
   session?: string
   addr?: string
   prefix?: string
+  refuse?: Refuse
 }
 
 /** Region and credentials, from config first and the standard AWS_*
@@ -85,7 +86,7 @@ async function awscall(
     datetime: awsnow(),
   })
 
-  return fetchjson('POST', url, { ...headers, ...signed }, body)
+  return fetchjson('POST', url, { ...headers, ...signed }, body, opts.refuse)
 }
 
 /** Does this AWS error body name one of the not-found types? Those are

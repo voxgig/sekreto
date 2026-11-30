@@ -143,9 +143,16 @@ func chainspec(_ entry: J) -> ProviderSpec {
 /// `unsupported kv version`, which the constructor raises, and only a
 /// construction failure inside the subject reaches omni as a subject
 /// error.
+/// A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+func refuser(_ listed: [J]?) -> Refuse? {
+  guard let methods = listed?.compactMap({ $0.asstr }) else { return nil }
+  return { method, url in methods.contains(method) ? SekretoError("refused \(method) \(url)") : nil }
+}
+
 func chainof(_ entry: J) throws -> Sekreto {
   let chain = (entry.get("chain").aslist ?? []).map(chainspec)
-  return try makesekreto(chain, plugins: allplugins, cache: false)
+  return try makesekreto(
+    chain, plugins: allplugins, cache: false, refuse: refuser(entry.get("refuse").aslist))
 }
 
 /// The name a group's entry asks about.

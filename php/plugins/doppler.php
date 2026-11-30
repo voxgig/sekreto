@@ -60,7 +60,9 @@ class DopplerProvider implements Provider
         [$status, $body] = fetchjson(
             'GET',
             $url,
-            ['Authorization: Bearer ' . ($this->opts['token'] ?? '')]
+            ['Authorization: Bearer ' . ($this->opts['token'] ?? '')],
+            null,
+            $this->opts['refuse'] ?? null
         );
 
         if (200 !== $status || !is_array($body)) {

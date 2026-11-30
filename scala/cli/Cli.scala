@@ -29,7 +29,7 @@ import scala.util.control.NonFatal
 
 // Renamed on import: this file's own package is called `sekreto` too, and
 // the builder function would otherwise be read as the package.
-import com.voxgig.sekreto.{AuthSpec, Json, ProviderSpec, dig, sekreto as makesekreto}
+import com.voxgig.sekreto.{AuthSpec, Json, ProviderSpec, Refuse, dig, sekreto as makesekreto}
 
 // THE FULL SET, IMPORTED AND PASSED. The eleven kinds that open a socket,
 // sign a request, spawn a process or do cryptography are plugins now, and
@@ -212,6 +212,15 @@ object Cli:
     val at = args.indexOf(name)
     if -1 == at || at + 1 >= args.length then "" else args(at + 1)
 
+  /** SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+    * test/integration.sh drives the `refuse` option end to end.
+    */
+  private def refusing(listed: Option[String]): Option[Refuse] =
+    listed.map: text =>
+      val methods = text.split(",").map(_.trim).toList
+      (method, url) =>
+        if methods.contains(method) then Some(RuntimeException(s"refused $method $url")) else None
+
   private def run(args: Array[String]): Int =
     val url = if args.nonEmpty then args(0) else "http://127.0.0.1:8099/whoami"
 
@@ -221,7 +230,7 @@ object Cli:
     // not from whichever provider happens to answer first.
     val store = flag(args, "--store")
 
-    val secrets = makesekreto(chainfor(source), Plugins.ALL)
+    val secrets = makesekreto(chainfor(source), Plugins.ALL, refuse = refusing(sys.env.get("SEKRETO_REFUSE")))
 
     val token =
       try

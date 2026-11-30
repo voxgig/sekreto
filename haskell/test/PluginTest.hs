@@ -159,7 +159,7 @@ theclipassesthefullset = do
 
   let wanted =
         [ "import AllPlugins (allplugins)",
-          "sekreto emptyoptions {optplugins = allplugins, optproviders = specs}"
+          "sekreto emptyoptions {optplugins = allplugins, optproviders = specs,"
         ]
 
   mapM_

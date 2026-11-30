@@ -102,7 +102,7 @@ our @EXPORT_OK = qw(boru);
     package Voxgig::Sekreto::Plugins::Boru::Wire;
 
     sub new {
-        my ( $class, $addr, $token, $namespace, $mount ) = @_;
+        my ( $class, $addr, $token, $namespace, $mount, $refuse ) = @_;
 
         ( my $useaddr = defined $addr ? $addr : '' ) =~ s{/$}{};
 
@@ -111,6 +111,7 @@ our @EXPORT_OK = qw(boru);
             token     => defined $token ? $token : '',
             namespace => $namespace,
             mount     => $mount || 'secret',
+            refuse    => $refuse,
         }, $class;
     }
 
@@ -124,7 +125,7 @@ our @EXPORT_OK = qw(boru);
         my $url   = $self->{addr} . '/v1/' . $self->{mount} . '/data/' . $alias;
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url,
-            { 'X-Vault-Token' => $self->{token} } );
+            { 'X-Vault-Token' => $self->{token} }, undef, $self->{refuse} );
 
         return undef if 404 == $status;
 
@@ -165,7 +166,7 @@ sub boru {
             my ($spec) = @_;
 
             return Voxgig::Sekreto::Plugins::Boru::Wire->new( $spec->{addr},
-                $spec->{token}, $spec->{namespace}, $spec->{mount} )
+                $spec->{token}, $spec->{namespace}, $spec->{mount}, $spec->{refuse} )
               if $spec->{addr};
 
             return Voxgig::Sekreto::Plugins::Boru::Cli->new( $spec->{command},

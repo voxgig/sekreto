@@ -98,7 +98,7 @@ sub awscall {
     );
 
     return Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'POST', $url,
-        { %headers, %$signed }, $body );
+        { %headers, %$signed }, $body, $opts->{refuse} );
 }
 
 # Does this AWS error body name one of the not-found types? Those are a

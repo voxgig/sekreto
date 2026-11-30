@@ -59,7 +59,8 @@ class HashicorpProvider implements Provider
         ?string $mount = null,
         ?int $kv = null,
         private ?string $vaultnamespace = null,
-        private ?array $auth = null
+        private ?array $auth = null,
+        private mixed $refuse = null
     ) {
         $this->mount = $mount ?? 'secret';
         $this->kv = $kv ?: 2;
@@ -122,7 +123,13 @@ class HashicorpProvider implements Provider
             );
         }
 
-        [$status, $answer] = fetchjson('POST', $url, $this->baseheaders(), writejson($body));
+        [$status, $answer] = fetchjson(
+            'POST',
+            $url,
+            $this->baseheaders(),
+            writejson($body),
+            $this->refuse
+        );
 
         $got = $answer['auth']['client_token'] ?? null;
         if (200 !== $status || !$got) {
@@ -150,7 +157,7 @@ class HashicorpProvider implements Provider
         $headers = $this->baseheaders();
         $headers[] = 'X-Vault-Token: ' . $this->livetoken;
 
-        [$status, $body] = fetchjson('GET', $url, $headers);
+        [$status, $body] = fetchjson('GET', $url, $headers, null, $this->refuse);
 
         if (404 === $status) {
             return null;
@@ -186,6 +193,7 @@ function hashicorp(): array
         $spec['mount'] ?? null,
         isset($spec['kv']) ? (int) $spec['kv'] : null,
         $spec['vaultnamespace'] ?? null,
-        $spec['auth'] ?? null
+        $spec['auth'] ?? null,
+        $spec['refuse'] ?? null
     ));
 }

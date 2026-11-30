@@ -33,6 +33,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string clientsecret;
         private readonly string project;
         private readonly string environment;
+
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
         private readonly string path;
 
         // A configured token is kept forever; a universal-auth token
@@ -74,7 +77,8 @@ namespace Voxgig.Sekreto.Plugins
             var (status, body) = Http.FetchJson("POST",
                 useaddr + "/api/v1/auth/universal-auth/login",
                 new Dictionary<string, string> { ["content-type"] = "application/json" },
-                Json.Stringify(payload));
+                Json.Stringify(payload),
+                Refuse);
 
             object got = (body as Dictionary<string, object>)?.GetValueOrDefault("accessToken");
             string text = null == got ? null : Convert.ToString(got);
@@ -112,7 +116,7 @@ namespace Voxgig.Sekreto.Plugins
                 + "&secretPath=" + Url.Encode(string.IsNullOrEmpty(path) ? "/" : path);
 
             var (status, body) = Http.FetchJson("GET", url,
-                new Dictionary<string, string> { ["authorization"] = "Bearer " + livetoken });
+                new Dictionary<string, string> { ["authorization"] = "Bearer " + livetoken }, null, Refuse);
 
             if (404 == status)
             {
@@ -147,6 +151,9 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("clientsecret")),
                 Providers.Text(spec.GetValueOrDefault("project")),
                 Providers.Text(spec.GetValueOrDefault("environment")),
-                Providers.Text(spec.GetValueOrDefault("path"))));
+                Providers.Text(spec.GetValueOrDefault("path")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

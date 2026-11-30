@@ -27,7 +27,8 @@ is needed at all.
 The metadata call is plain http to a link-local host by platform design
 and carries no credential, so `checkaddr` guards the Secret Manager
 address instead. -/
-def gcpsecretsprovider (project token addr metadataaddr : String := "") : IO Provider := do
+def gcpsecretsprovider (project token addr metadataaddr : String := "")
+    (refuse : Option Refuse := none) : IO Provider := do
   let livetoken ← IO.mkRef (none : Option String)
   let renewat ← IO.mkRef NEVER
 
@@ -42,7 +43,7 @@ def gcpsecretsprovider (project token addr metadataaddr : String := "") : IO Pro
 
     let url := trimslash usemeta ++
       "/computeMetadata/v1/instance/service-accounts/default/token"
-    let res ← fetchjson "GET" url [("Metadata-Flavor", "Google")]
+    let res ← fetchjson "GET" url [("Metadata-Flavor", "Google")] (refuse := refuse)
 
     match OptJson.text (OptJson.dig res.body ["access_token"]) with
     | some value =>
@@ -66,6 +67,7 @@ def gcpsecretsprovider (project token addr metadataaddr : String := "") : IO Pro
         (← ofResult (flatname name "_")) ++ "/versions/latest:access"
 
       let res ← fetchjson "GET" url [("authorization", "Bearer " ++ ((← livetoken.get).getD ""))]
+        (refuse := refuse)
 
       if 404 == res.status then return none
       if 200 != res.status then
@@ -81,6 +83,6 @@ def gcpsecretsprovider (project token addr metadataaddr : String := "") : IO Pro
 
 /-- The `gcpsecrets` kind. -/
 def gcpsecrets : Plugin.Definition := providerplugin "gcpsecrets" (fun spec =>
-  gcpsecretsprovider spec.project spec.token spec.addr spec.metadataaddr)
+  gcpsecretsprovider spec.project spec.token spec.addr spec.metadataaddr (refuse := spec.refuse))
 
 end Sekreto

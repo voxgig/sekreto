@@ -20,6 +20,7 @@ class Infisical(
     project: Option[String] = None,
     environment: Option[String] = None,
     path: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   // A configured token is kept forever; a universal-auth token carries
@@ -43,6 +44,7 @@ class Infisical(
         s"$useaddr/api/v1/auth/universal-auth/login",
         Map("content-type" -> "application/json"),
         Some(Json.stringify(body)),
+        refuse,
       )
 
       val got = res.body.dig("accessToken").text
@@ -70,7 +72,8 @@ class Infisical(
       "&environment=" + uriescape(useenvironment) +
       "&secretPath=" + uriescape(first(path, Some("/")))
 
-    val res = fetchjson("GET", url, Map("authorization" -> s"Bearer ${livetoken.getOrElse("")}"))
+    val res =
+      fetchjson("GET", url, Map("authorization" -> s"Bearer ${livetoken.getOrElse("")}"), None, refuse)
 
     if 404 == res.status then None
     else if 200 != res.status then throw SekretoError(s"sekreto: infisical error: ${res.status}")
@@ -92,4 +95,5 @@ val infisical: Definition = providerplugin("infisical", spec =>
     spec.project,
     spec.environment,
     spec.path,
+    spec.refuse,
   ))

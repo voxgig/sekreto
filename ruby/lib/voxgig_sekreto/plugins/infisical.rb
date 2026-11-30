@@ -36,7 +36,8 @@ module VoxgigSekreto
       status, body = VoxgigSekreto.fetchjson(
         'POST', addr + '/api/v1/auth/universal-auth/login',
         { 'content-type' => 'application/json' },
-        JSON.generate('clientId' => @opts['clientid'], 'clientSecret' => @opts['clientsecret'])
+        JSON.generate('clientId' => @opts['clientid'], 'clientSecret' => @opts['clientsecret']),
+        @opts['refuse']
       )
 
       got = body.is_a?(Hash) ? body['accessToken'] : nil
@@ -68,7 +69,8 @@ module VoxgigSekreto
             '&secretPath=' + VoxgigSekreto.uriescape(@opts['path'] || '/')
 
       status, body = VoxgigSekreto.fetchjson('GET', url,
-                                             { 'authorization' => 'Bearer ' + @livetoken })
+                                             { 'authorization' => 'Bearer ' + @livetoken }, nil,
+                                             @opts['refuse'])
 
       return nil if 404 == status
 
@@ -88,7 +90,7 @@ module VoxgigSekreto
     # definition.
     INFISICAL = VoxgigSekreto.providerplugin('infisical', lambda { |spec|
       InfisicalProvider.new(spec.slice('addr', 'token', 'clientid', 'clientsecret',
-                                       'project', 'environment', 'path'))
+                                       'project', 'environment', 'path', 'refuse'))
     })
   end
 end

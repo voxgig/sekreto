@@ -395,6 +395,28 @@ for lang in $LANGS; do
     VAULT_ROLE_ID="$APPROLE_ID" \
     VAULT_SECRET_ID="$APPROLE_SECRET"
 
+  # 9a. The `refuse` option, end to end. SEKRETO_REFUSE lists the methods
+  #     the CLI's callback refuses. Naming neither method the provider
+  #     sends lets the login and the read go as before, so the callback
+  #     was asked and answered nothing; naming POST stops the login, and
+  #     the error is the callback's own, not a store error.
+  LABEL="$lang/hashicorp refuse lets it go" STORE= check "$lang" hashicorp ok \
+    SEKRETO_REFUSE=DELETE \
+    VAULT_ADDR="http://127.0.0.1:$VAULT2_PORT" \
+    VAULT_NAMESPACE=teamA \
+    VAULT_AUTH=approle \
+    VAULT_ROLE_ID="$APPROLE_ID" \
+    VAULT_SECRET_ID="$APPROLE_SECRET"
+
+  WHY="refused POST http://127.0.0.1:$VAULT2_PORT/v1/auth/approle/login" \
+    LABEL="$lang/hashicorp refuse refuses" STORE= check "$lang" hashicorp deny \
+    SEKRETO_REFUSE=POST \
+    VAULT_ADDR="http://127.0.0.1:$VAULT2_PORT" \
+    VAULT_NAMESPACE=teamA \
+    VAULT_AUTH=approle \
+    VAULT_ROLE_ID="$APPROLE_ID" \
+    VAULT_SECRET_ID="$APPROLE_SECRET"
+
   # 10. AWS, both stores. The mock re-derives the SigV4 signature of
   #     every request, so a port whose signing is off by a byte fails
   #     here the way it would against real AWS.

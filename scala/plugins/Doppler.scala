@@ -19,6 +19,7 @@ class Doppler(
     project: Option[String] = None,
     config: Option[String] = None,
     addr: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   private var values: Option[Map[String, String]] = None
@@ -38,6 +39,8 @@ class Doppler(
           "GET",
           url,
           Map("authorization" -> s"Bearer ${token.getOrElse("")}"),
+          None,
+          refuse,
         )
 
         val body = res.body.asobj
@@ -62,4 +65,4 @@ class Doppler(
   * `Sekreto` that cannot build a chain entry of that kind.
   */
 val doppler: Definition = providerplugin("doppler", spec =>
-  Doppler(spec.token, spec.project, spec.config, spec.addr))
+  Doppler(spec.token, spec.project, spec.config, spec.addr, spec.refuse))

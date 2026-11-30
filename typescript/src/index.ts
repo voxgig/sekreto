@@ -29,5 +29,5 @@ export { providerplugin, PROVIDER_EXPORT, ERROR_CODE } from './provider/support'
 // because callers validate an address before configuring a provider.
 export { checkaddr, safeaddr } from './provider/addr'
 
-export type { Provider, ProviderSpec } from './provider/support'
+export type { Provider, ProviderSpec, Refuse } from './provider/support'
 export type { Definition } from '@voxgig/plugin'

@@ -23,13 +23,25 @@ use Voxgig\Sekreto\SekretoError;
  * A 404 is a normal answer here, not a failure: it means the store does not
  * hold this secret. Network failure is always an error - an unreachable
  * store is a store that could not answer. Uses the stream wrapper so that
- * no extension beyond the default build is required.
+ * no extension beyond the default build is required. `$refuse` is asked
+ * first: a Throwable it returns is thrown as it is, before anything opens.
  *
  * @param array<int, string> $headers
+ * @param (callable(string, string): ?\Throwable)|null $refuse
  * @return array{0: int, 1: mixed}
  */
-function fetchjson(string $method, string $url, array $headers, ?string $body = null): array
-{
+function fetchjson(
+    string $method,
+    string $url,
+    array $headers,
+    ?string $body = null,
+    ?callable $refuse = null
+): array {
+    $refused = null === $refuse ? null : $refuse($method, $url);
+    if (null !== $refused) {
+        throw $refused;
+    }
+
     $options = [
         'method' => $method,
         'header' => implode("\r\n", $headers),
@@ -91,9 +103,9 @@ function fetchjson(string $method, string $url, array $headers, ?string $body = 
  * @param array<int, string> $headers
  * @return array{0: int, 1: mixed}
  */
-function httpget(string $url, array $headers): array
+function httpget(string $url, array $headers, ?callable $refuse = null): array
 {
-    return fetchjson('GET', $url, $headers);
+    return fetchjson('GET', $url, $headers, null, $refuse);
 }
 
 /**

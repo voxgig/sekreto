@@ -12,7 +12,7 @@ use voxgig_plugin::host::Inst;
 use voxgig_plugin::types::{details, PluginError};
 use voxgig_plugin::value::Value;
 
-use crate::sekreto::{envkey, Answer, SekretoError};
+use crate::sekreto::{envkey, Answer, Refuse, SekretoError};
 
 pub trait Provider {
     fn lookup(&self, name: &str) -> Answer<Option<String>>;
@@ -101,6 +101,10 @@ pub struct ProviderSpec {
     /// empty. This is how a custom provider that is not a plugin gets in.
     /// Never serialized: a live provider is not data.
     pub provider: Option<Rc<dyn Provider>>,
+
+    /// Set from `Options::refuse` for every provider built from a spec;
+    /// crosses the plugin boundary as an opaque value.
+    pub refuse: Option<Refuse>,
 }
 
 impl ProviderSpec {
@@ -391,6 +395,10 @@ pub fn specof(options: &Value) -> ProviderSpec {
         iterations: options.get("iterations").as_num().unwrap_or(0.0) as u32,
         create: matches!(options.get("create"), Value::Bool(true)),
         provider: None,
+        refuse: match options.get("refuse") {
+            Value::Opaque(held) => held.downcast_ref::<Refuse>().cloned(),
+            _ => None,
+        },
     }
 }
 
@@ -471,6 +479,10 @@ pub fn optionsof(spec: &ProviderSpec) -> Value {
 
     if spec.create {
         out.set("create", Value::Bool(true));
+    }
+
+    if let Some(refuse) = &spec.refuse {
+        out.set("refuse", Value::Opaque(Rc::new(refuse.clone())));
     }
 
     out

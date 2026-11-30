@@ -40,7 +40,7 @@ end
 --- provision API. A sekreto name is already a valid boru alias, and boru
 --- aliases keep their dots, so `api.token` is the single path segment
 --- `api.token` - not the `api`/`token` split a HashiCorp KV gets.
-local function boru(command, namespace, home, useaddr, token, mount)
+local function boru(command, namespace, home, useaddr, token, mount, refuse)
   local usecommand = nonempty(command) and command or 'boru'
   local address = (nil == useaddr) and '' or trimslash(useaddr)
   local usetoken = token or ''
@@ -52,7 +52,7 @@ local function boru(command, namespace, home, useaddr, token, mount)
     local alias = nonempty(namespace) and (namespace .. '/' .. secret) or secret
     local url = address .. '/v1/' .. usemount .. '/data/' .. alias
 
-    local res = fetchjson('GET', url, { { 'X-Vault-Token', usetoken } })
+    local res = fetchjson('GET', url, { { 'X-Vault-Token', usetoken } }, nil, refuse)
 
     if 404 == res.status then
       return nil
@@ -115,7 +115,7 @@ end
 --- The kind, as a voxgig/plugin definition.
 M.boru = providerplugin('boru', function(spec)
   return boru(spec.command, spec.namespace, spec.home, spec.addr,
-    spec.token, spec.mount)
+    spec.token, spec.mount, spec.refuse)
 end)
 
 return M

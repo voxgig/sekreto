@@ -56,7 +56,13 @@ dopplerprovider spec = do
                            else "&config=" ++ uriescape (specconfig spec)
                        )
 
-            res <- fetchjson "GET" url [("authorization", "Bearer " ++ spectoken spec)] Nothing
+            res <-
+              fetchjson
+                "GET"
+                url
+                [("authorization", "Bearer " ++ spectoken spec)]
+                Nothing
+                (specrefuse spec)
 
             entries <- case Json.asobj (ansbody res) of
               Just found | 200 == ansstatus res -> pure found

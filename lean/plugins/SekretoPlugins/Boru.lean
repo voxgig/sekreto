@@ -38,7 +38,8 @@ already a valid boru alias, and BORU ALIASES KEEP THEIR DOTS, so
 `api.token` is the single path segment `api.token` - not the `api`/`token`
 split a HashiCorp KV gets. A 404 is a miss; anything else the server
 refuses is an error. -/
-def boruprovider (command space home addrgiven token mount : String := "") : Provider :=
+def boruprovider (command space home addrgiven token mount : String := "")
+    (refuse : Option Refuse := none) : Provider :=
   let usecommand := if command.isEmpty then "boru" else command
   let addr := trimslash addrgiven
   let usemount := if mount.isEmpty then "secret" else mount
@@ -50,7 +51,7 @@ def boruprovider (command space home addrgiven token mount : String := "") : Pro
         ofResult (checkaddr addr)
         let alias := if space.isEmpty then name else space ++ "/" ++ name
         let url := addr ++ "/v1/" ++ usemount ++ "/data/" ++ alias
-        let res ← fetchjson "GET" url [("X-Vault-Token", token)]
+        let res ← fetchjson "GET" url [("X-Vault-Token", token)] (refuse := refuse)
         if 404 == res.status then return none
         if 200 != res.status then
           fail ("sekreto: boru serve error: " ++ toString res.status ++ ": " ++ url)
@@ -74,6 +75,7 @@ def boruprovider (command space home addrgiven token mount : String := "") : Pro
 
 /-- The `boru` kind. -/
 def boru : Plugin.Definition := providerplugin "boru" (fun spec =>
-  pure (boruprovider spec.command spec.«namespace» spec.home spec.addr spec.token spec.mount))
+  pure (boruprovider spec.command spec.«namespace» spec.home spec.addr spec.token spec.mount
+    (refuse := spec.refuse)))
 
 end Sekreto

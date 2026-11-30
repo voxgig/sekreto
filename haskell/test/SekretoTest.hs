@@ -18,11 +18,11 @@
 module Main (main) where
 
 import AllPlugins (allplugins)
-import Control.Exception (SomeException, throwIO, try)
+import Control.Exception (SomeException, throwIO, toException, try)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Maybe (fromMaybe)
 import Omni
-import Provider (forceall, forced)
+import Provider (Refuse, SekretoError (..), forceall, forced)
 import Providers (AuthSpec (..), ProviderSpec (..), emptyauth, emptyspec)
 import Sekreto
   ( Options (..),
@@ -158,8 +158,21 @@ chainof entry =
         -- exists beside it.
         optplugins = allplugins,
         optproviders = map specof (fromMaybe [] (aslist (jget entry "chain"))),
-        optcache = False
+        optcache = False,
+        optrefuse = refuser (jget entry "refuse")
       }
+
+-- | A case's @refuse@ lists the methods refused, each as
+-- @refused <method> <url>@.
+refuser :: Json -> Maybe Refuse
+refuser listed = ask . map text <$> aslist listed
+  where
+    ask methods method url =
+      pure
+        ( if method `elem` methods
+            then Just (toException (SekretoError ("refused " ++ method ++ " " ++ url)))
+            else Nothing
+        )
 
 -- | The name a group's entry asks about.
 namearg :: Json -> String

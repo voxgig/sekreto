@@ -14,6 +14,7 @@ import '../src/json.dart';
 import '../src/provider.dart';
 import '../src/providers.dart';
 import '../src/sekreto.dart';
+import '../src/spec.dart';
 import '../src/support.dart';
 
 import 'httpjson.dart';
@@ -34,13 +35,20 @@ class Gcpsecrets extends Provider {
   final String? token;
   final String? addr;
   final String? metadataaddr;
+  final Refuse? refuse;
 
   // A configured token is kept forever; a metadata-server token carries
   // expires_in and is renewed shortly before it runs out.
   String? _livetoken;
   int _renewat = NEVER;
 
-  Gcpsecrets({this.project, this.token, this.addr, this.metadataaddr});
+  Gcpsecrets({
+    this.project,
+    this.token,
+    this.addr,
+    this.metadataaddr,
+    this.refuse,
+  });
 
   String _metadataaddr() {
     if (null != metadataaddr && metadataaddr!.isNotEmpty) {
@@ -55,7 +63,7 @@ class Gcpsecrets extends Provider {
     return 'http://metadata.google.internal';
   }
 
-  Future<String> _login() async {
+  FutureOr<String> _login() {
     final configured = first([token, getenv('GOOGLE_OAUTH_ACCESS_TOKEN')]);
     if (configured.isNotEmpty) {
       return configured;
@@ -64,19 +72,19 @@ class Gcpsecrets extends Provider {
     final url = '${trimslash(_metadataaddr())}'
         '/computeMetadata/v1/instance/service-accounts/default/token';
 
-    final res =
-        await fetchjson('GET', url, headers: {'Metadata-Flavor': 'Google'});
+    return fetchjson('GET', url, headers: {'Metadata-Flavor': 'Google'}, refuse: refuse)
+        .then((res) {
+      final got = res.body.dig('access_token').text;
+      if (200 != res.status || null == got || got.isEmpty) {
+        throw SekretoError(
+          'sekreto: gcp: no token and metadata server did not answer',
+        );
+      }
 
-    final got = res.body.dig('access_token').text;
-    if (200 != res.status || null == got || got.isEmpty) {
-      throw SekretoError(
-        'sekreto: gcp: no token and metadata server did not answer',
-      );
-    }
+      _renewat = renewtime(res.body.dig('expires_in'));
 
-    _renewat = renewtime(res.body.dig('expires_in'));
-
-    return got;
+      return got;
+    });
   }
 
   @override
@@ -89,38 +97,42 @@ class Gcpsecrets extends Provider {
     final useaddr = first([addr, 'https://secretmanager.googleapis.com']);
     checkaddr(useaddr);
 
+    if (null == _livetoken || DateTime.now().millisecondsSinceEpoch >= _renewat) {
+      return andthen(_login(), (String got) {
+        _livetoken = got;
+        return _read(useproject, useaddr, name);
+      });
+    }
+
     return _read(useproject, useaddr, name);
   }
 
-  Future<String?> _read(String useproject, String useaddr, String name) async {
-    if (null == _livetoken || DateTime.now().millisecondsSinceEpoch >= _renewat) {
-      _livetoken = await _login();
-    }
-
+  Future<String?> _read(String useproject, String useaddr, String name) {
     final url = '${trimslash(useaddr)}/v1/projects/$useproject/secrets/'
         '${flatname(name, '_')}/versions/latest:access';
 
-    final res = await fetchjson('GET', url,
-        headers: {'authorization': 'Bearer ${_livetoken ?? ''}'});
+    return fetchjson('GET', url,
+        headers: {'authorization': 'Bearer ${_livetoken ?? ''}'}, refuse: refuse)
+        .then((res) {
+      if (404 == res.status) {
+        return null;
+      }
+      if (200 != res.status) {
+        throw SekretoError('sekreto: gcp error: ${res.status}: $url');
+      }
 
-    if (404 == res.status) {
-      return null;
-    }
-    if (200 != res.status) {
-      throw SekretoError('sekreto: gcp error: ${res.status}: $url');
-    }
+      final data = res.body.dig('payload', 'data').asstr;
+      if (null == data) {
+        return null;
+      }
 
-    final data = res.body.dig('payload', 'data').asstr;
-    if (null == data) {
-      return null;
-    }
+      final decoded = unbase64(data);
+      if (null == decoded) {
+        throw SekretoError('sekreto: gcp: undecodable secret');
+      }
 
-    final decoded = unbase64(data);
-    if (null == decoded) {
-      throw SekretoError('sekreto: gcp: undecodable secret');
-    }
-
-    return decoded;
+      return decoded;
+    });
   }
 
   @override
@@ -136,5 +148,6 @@ final Definition gcpsecrets = providerplugin(
     token: spec.token,
     addr: spec.addr,
     metadataaddr: spec.metadataaddr,
+    refuse: spec.refuse,
   ),
 );

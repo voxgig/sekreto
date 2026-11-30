@@ -18,7 +18,7 @@
 (def ^:private RESOURCE "https://vault.azure.net")
 
 (defrecord Azuresecrets [vault token tenant clientid clientsecret
-                         loginaddr imdsaddr apiversion state]
+                         loginaddr imdsaddr apiversion state refuse]
   provider/Provider
 
   ;; Azure Key Vault.
@@ -60,7 +60,8 @@
                                     "&scope=" (http/uriescape (str RESOURCE "/.default")))
                           res (http/fetchjson "POST" url
                                          {"content-type" "application/x-www-form-urlencoded"}
-                                         form)
+                                         form
+                                         refuse)
                           got (json/astext (json/dig (:body res) "access_token"))]
 
                       (when (or (not= 200 (:status res)) (nil? (core/notempty got)))
@@ -73,7 +74,7 @@
                     (let [imds (str (http/trimslash (http/firstof imdsaddr "http://169.254.169.254"))
                                     "/metadata/identity/oauth2/token?api-version=2018-02-01"
                                     "&resource=" (http/uriescape RESOURCE))
-                          res (http/fetchjson "GET" imds {"Metadata" "true"})
+                          res (http/fetchjson "GET" imds {"Metadata" "true"} nil refuse)
                           got (json/astext (json/dig (:body res) "access_token"))]
 
                       (when (or (not= 200 (:status res)) (nil? (core/notempty got)))
@@ -86,7 +87,7 @@
           live (http/withtoken state login)
           url (str (http/trimslash vaulturl) "/secrets/" (core/flatname name "-")
                    "?api-version=" (http/firstof apiversion "7.4"))
-          res (http/fetchjson "GET" url {"authorization" (str "Bearer " (or live ""))})]
+          res (http/fetchjson "GET" url {"authorization" (str "Bearer " (or live ""))} nil refuse)]
 
       (cond
         (= 404 (:status res)) nil
@@ -102,7 +103,8 @@
   "The `azuresecrets` provider kind."
   (providers/providerplugin
    "azuresecrets"
-   (fn [{:keys [vault token tenant clientid clientsecret loginaddr imdsaddr apiversion]}]
+   (fn [{:keys [vault token tenant clientid clientsecret loginaddr imdsaddr apiversion refuse]}]
      (->Azuresecrets vault token tenant clientid clientsecret
                      loginaddr imdsaddr apiversion
-                     (atom {:token nil :renewat Long/MAX_VALUE})))))
+                     (atom {:token nil :renewat Long/MAX_VALUE})
+                     refuse))))

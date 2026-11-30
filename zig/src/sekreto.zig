@@ -53,6 +53,7 @@ pub const ProviderSpec = provider.ProviderSpec;
 pub const KeyValue = provider.KeyValue;
 pub const Auth = provider.Auth;
 pub const Config = provider.Config;
+pub const Refuse = provider.Refuse;
 pub const Definition = provider.Definition;
 pub const providerplugin = provider.providerplugin;
 pub const provide = provider.provide;
@@ -434,6 +435,9 @@ pub const Options = struct {
     plugins: []const Definition = &.{},
     /// Cache resolved values (default: true).
     cache: bool = true,
+    /// Asked before every HTTP request a plugin sends; handed to every
+    /// provider this Sekreto builds from a spec.
+    refuse: ?Refuse = null,
 };
 
 /// A slice with nothing in it, for a closed chain: `[]Entry` cannot be
@@ -642,6 +646,9 @@ pub const Sekreto = struct {
         const host = plugin.host.makehost(.{ .catalog = catalog });
 
         var b = provider.Building{ .alloc = alloc, .config = config };
+        if (options.refuse) |refuse| {
+            b.config.refuse = refuse;
+        }
         provider.building = &b;
         defer provider.building = null;
         defer b.made.deinit(alloc);

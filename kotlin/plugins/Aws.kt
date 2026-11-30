@@ -9,6 +9,7 @@ import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.awsparam
 import com.voxgig.sekreto.providerplugin
@@ -75,6 +76,7 @@ internal fun awscall(
     service: String,
     target: String,
     payload: String,
+    refuse: Refuse? = null,
 ): Answer {
     val auth = awsauth(region, keyid, secret, session)
 
@@ -107,7 +109,7 @@ internal fun awscall(
         ),
     )
 
-    return fetchjson("POST", url, extras + signed, payload)
+    return fetchjson("POST", url, extras + signed, payload, refuse)
 }
 
 /**
@@ -134,6 +136,7 @@ class Awssecrets(
     private val secret: String? = null,
     private val session: String? = null,
     private val addr: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     override fun lookup(name: String): String? {
@@ -142,7 +145,7 @@ class Awssecrets(
         val res = awscall(
             region, keyid, secret, session, addr,
             "secretsmanager", "secretsmanager.GetSecretValue",
-            Json.stringify(Json.obj("SecretId" to Json.str(ref.path))),
+            Json.stringify(Json.obj("SecretId" to Json.str(ref.path))), refuse,
         )
 
         if (400 == res.status && awsmiss(res.body, "ResourceNotFoundException")) {
@@ -202,6 +205,7 @@ class Awsparams(
     private val session: String? = null,
     private val addr: String? = null,
     private val prefix: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     override fun lookup(name: String): String? {
@@ -212,7 +216,7 @@ class Awsparams(
 
         val res = awscall(
             region, keyid, secret, session, addr,
-            "ssm", "AmazonSSM.GetParameter", Json.stringify(payload),
+            "ssm", "AmazonSSM.GetParameter", Json.stringify(payload), refuse,
         )
 
         if (400 == res.status && awsmiss(res.body, "ParameterNotFound")) {
@@ -234,7 +238,7 @@ class Awsparams(
  * not is a `Sekreto` that cannot build a `awssecrets` chain entry. */
 val awssecrets: Definition = providerplugin("awssecrets") { spec ->
     Awssecrets(
-        spec.region, spec.keyid, spec.secret, spec.session, spec.addr,
+        spec.region, spec.keyid, spec.secret, spec.session, spec.addr, spec.refuse,
     )
 }
 
@@ -243,6 +247,6 @@ val awssecrets: Definition = providerplugin("awssecrets") { spec ->
  * not is a `Sekreto` that cannot build a `awsparams` chain entry. */
 val awsparams: Definition = providerplugin("awsparams") { spec ->
     Awsparams(
-        spec.region, spec.keyid, spec.secret, spec.session, spec.addr, spec.prefix,
+        spec.region, spec.keyid, spec.secret, spec.session, spec.addr, spec.prefix, spec.refuse,
     )
 }

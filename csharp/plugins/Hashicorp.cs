@@ -42,6 +42,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string vaultnamespace;
         private readonly Dictionary<string, object> auth;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
+
         // The working token: a configured token is kept forever, a logged-in
         // token is renewed shortly before its lease runs out - a
         // long-running process must not keep presenting a token the vault
@@ -136,7 +139,8 @@ namespace Voxgig.Sekreto.Plugins
                     "sekreto: hashicorp: unknown auth method: " + (method ?? ""));
             }
 
-            var (status, resbody) = Http.FetchJson("POST", url, BaseHeaders(), Json.Stringify(body));
+            var (status, resbody) = Http.FetchJson(
+                "POST", url, BaseHeaders(), Json.Stringify(body), Refuse);
 
             var authbody = (resbody as Dictionary<string, object>)?.GetValueOrDefault("auth")
                 as Dictionary<string, object>;
@@ -171,7 +175,7 @@ namespace Voxgig.Sekreto.Plugins
             var headers = BaseHeaders();
             headers["X-Vault-Token"] = livetoken;
 
-            var (status, body) = Http.FetchJson("GET", url, headers);
+            var (status, body) = Http.FetchJson("GET", url, headers, null, Refuse);
 
             if (404 == status)
             {
@@ -213,6 +217,9 @@ namespace Voxgig.Sekreto.Plugins
                     ? 0
                     : Convert.ToInt32(spec.GetValueOrDefault("kv"), CultureInfo.InvariantCulture),
                 Providers.Text(spec.GetValueOrDefault("vaultnamespace")),
-                spec.GetValueOrDefault("auth") as Dictionary<string, object>));
+                spec.GetValueOrDefault("auth") as Dictionary<string, object>)
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

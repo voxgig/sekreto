@@ -39,7 +39,7 @@ local M = {}
 --- auth (the pod's service-account JWT, from its conventional path) or
 --- AppRole. A failed login is an error, never a miss - it means this
 --- store could not answer at all.
-local function hashicorp(useaddr, token, mount, kv, vaultnamespace, auth)
+local function hashicorp(useaddr, token, mount, kv, vaultnamespace, auth, refuse)
   local address = useaddr or ''
   local usemount = nonempty(mount) and mount or 'secret'
   local usekv = kv or 2
@@ -93,7 +93,7 @@ local function hashicorp(useaddr, token, mount, kv, vaultnamespace, auth)
       fail('sekreto: hashicorp: unknown auth method: ' .. tostring(auth.method))
     end
 
-    local res = fetchjson('POST', url, baseheaders(), json.stringify(body))
+    local res = fetchjson('POST', url, baseheaders(), json.stringify(body), refuse)
     local got = json.text(json.dig(res.body, 'auth', 'client_token'))
 
     if 200 ~= res.status or nil == got or '' == got then
@@ -121,7 +121,7 @@ local function hashicorp(useaddr, token, mount, kv, vaultnamespace, auth)
       local headers = baseheaders()
       headers[#headers + 1] = { 'X-Vault-Token', livetoken or '' }
 
-      local res = fetchjson('GET', url, headers)
+      local res = fetchjson('GET', url, headers, nil, refuse)
 
       if 404 == res.status then
         return nil
@@ -145,7 +145,7 @@ end
 --- The kind, as a voxgig/plugin definition.
 M.hashicorp = providerplugin('hashicorp', function(spec)
   return hashicorp(spec.addr, spec.token, spec.mount, spec.kv,
-    spec.vaultnamespace, spec.auth)
+    spec.vaultnamespace, spec.auth, spec.refuse)
 end)
 
 return M

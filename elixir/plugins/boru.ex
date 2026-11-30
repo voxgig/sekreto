@@ -48,7 +48,7 @@ defmodule Sekreto.Plugins.Boru do
   `api.token` is the single path segment `api.token` - not the `api`/`token`
   split a HashiCorp KV gets. The value is the `value` field.
   """
-  def boru(commandgiven, namespace, home, addrgiven, token, mountgiven) do
+  def boru(commandgiven, namespace, home, addrgiven, token, mountgiven, refuse \\ nil) do
     command = Providers.first([commandgiven, "boru"])
     addr = Httpjson.trimslash(addrgiven)
     mount = Providers.first([mountgiven, "secret"])
@@ -64,7 +64,7 @@ defmodule Sekreto.Plugins.Boru do
           alias_ = if "" == namespace, do: name, else: namespace <> "/" <> name
           url = addr <> "/v1/" <> mount <> "/data/" <> alias_
 
-          res = Httpjson.fetchjson("GET", url, [{"X-Vault-Token", token}])
+          res = Httpjson.fetchjson("GET", url, [{"X-Vault-Token", token}], nil, refuse)
 
           cond do
             404 == res.status ->
@@ -120,5 +120,6 @@ defmodule Sekreto.Plugins.Boru do
   def borumiss(why), do: String.contains?(why, "no alias named")
 
   defp fromspec(%ProviderSpec{} = spec),
-    do: boru(spec.command, spec.namespace, spec.home, spec.addr, spec.token, spec.mount)
+    do:
+      boru(spec.command, spec.namespace, spec.home, spec.addr, spec.token, spec.mount, spec.refuse)
 end

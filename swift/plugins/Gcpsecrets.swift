@@ -30,6 +30,7 @@ public final class GcpsecretsProvider: Provider {
   private let token: String?
   private let addr: String?
   private let metadataaddr: String?
+  private let refuse: Refuse?
 
   private var livetoken: String?
   private var renewat: Double = Double.greatestFiniteMagnitude
@@ -38,12 +39,14 @@ public final class GcpsecretsProvider: Provider {
     project: String? = nil,
     token: String? = nil,
     addr: String? = nil,
-    metadataaddr: String? = nil
+    metadataaddr: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.project = project
     self.token = token
     self.addr = addr
     self.metadataaddr = metadataaddr
+    self.refuse = refuse
   }
 
   private func usemetadataaddr() -> String {
@@ -65,7 +68,7 @@ public final class GcpsecretsProvider: Provider {
     var headers = Ordered<String>()
     headers["Metadata-Flavor"] = "Google"
 
-    let res = try fetchjson("GET", url, headers)
+    let res = try fetchjson("GET", url, headers, nil, refuse)
 
     let got = res.body.dig("access_token").text
 
@@ -96,7 +99,7 @@ public final class GcpsecretsProvider: Provider {
     var headers = Ordered<String>()
     headers["authorization"] = "Bearer \(livetoken ?? "")"
 
-    let res = try fetchjson("GET", url, headers)
+    let res = try fetchjson("GET", url, headers, nil, refuse)
 
     if 404 == res.status { return nil }
 
@@ -122,5 +125,5 @@ public final class GcpsecretsProvider: Provider {
 public let gcpsecrets: Definition = providerplugin("gcpsecrets") { spec in
   GcpsecretsProvider(
     project: spec.project, token: spec.token, addr: spec.addr,
-    metadataaddr: spec.metadataaddr)
+    metadataaddr: spec.metadataaddr, refuse: spec.refuse)
 }

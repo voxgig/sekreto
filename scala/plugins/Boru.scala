@@ -36,6 +36,7 @@ class Boru(
     addrgiven: Option[String] = None,
     tokengiven: Option[String] = None,
     mountgiven: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   private val command: String = commandgiven.filter(_.nonEmpty).getOrElse("boru")
@@ -77,7 +78,7 @@ class Boru(
     val alias = namespace.filter(_.nonEmpty).map(space => s"$space/$name").getOrElse(name)
     val url = s"$addr/v1/$mount/data/$alias"
 
-    val res = fetchjson("GET", url, Map("X-Vault-Token" -> token))
+    val res = fetchjson("GET", url, Map("X-Vault-Token" -> token), None, refuse)
 
     if 404 == res.status then None
     else if 200 != res.status then
@@ -98,4 +99,4 @@ private[plugins] def borumiss(why: String): Boolean = why.contains("no alias nam
   * `Sekreto` that cannot build a chain entry of that kind.
   */
 val boru: Definition = providerplugin("boru", spec =>
-  Boru(spec.command, spec.namespace, spec.home, spec.addr, spec.token, spec.mount))
+  Boru(spec.command, spec.namespace, spec.home, spec.addr, spec.token, spec.mount, spec.refuse))

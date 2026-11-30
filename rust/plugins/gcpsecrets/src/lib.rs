@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{checkaddr, flatname, providerplugin, Answer, Provider, SekretoError};
+use voxgig_sekreto::{checkaddr, flatname, providerplugin, Answer, Provider, Refuse, SekretoError};
 use voxgig_sekreto_httpjson::json::Json;
 use voxgig_sekreto_httpjson::{
     expiryseconds, fetchjson, firstof, http, renewdue, renewtime, textat, trimslash,
@@ -22,6 +22,7 @@ pub struct GcpSecretsProvider {
     // expires_in and is renewed shortly before it runs out.
     livetoken: RefCell<Option<String>>,
     renewat: RefCell<Option<Instant>>,
+    pub refuse: Option<Refuse>,
 }
 
 impl GcpSecretsProvider {
@@ -46,7 +47,13 @@ impl GcpSecretsProvider {
             trimslash(&self.metadataaddr())
         );
 
-        let response = fetchjson("GET", &url, &[("Metadata-Flavor", "Google")], None)?;
+        let response = fetchjson(
+            "GET",
+            &url,
+            &[("Metadata-Flavor", "Google")],
+            None,
+            self.refuse.as_ref(),
+        )?;
 
         let got = textat(&response.body, &["access_token"]).unwrap_or_default();
 
@@ -89,7 +96,13 @@ impl Provider for GcpSecretsProvider {
         );
 
         let bearer = format!("Bearer {}", livetoken);
-        let response = fetchjson("GET", &url, &[("authorization", bearer.as_str())], None)?;
+        let response = fetchjson(
+            "GET",
+            &url,
+            &[("authorization", bearer.as_str())],
+            None,
+            self.refuse.as_ref(),
+        )?;
 
         if 404 == response.status {
             return Ok(None);
@@ -129,6 +142,7 @@ impl Provider for GcpSecretsProvider {
 pub fn plugin() -> Definition {
     providerplugin("gcpsecrets", |spec| {
         Ok(Rc::new(GcpSecretsProvider {
+            refuse: spec.refuse.clone(),
             project: spec.project.clone(),
             token: spec.token.clone(),
             addr: spec.addr.clone(),

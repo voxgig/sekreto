@@ -41,7 +41,7 @@ onepasswordprovider spec = do
         let want = specvault spec
         when (null want) $ fail' "sekreto: onepassword: no vault"
 
-        res <- fetchjson "GET" (useaddr ++ "/v1/vaults") auth Nothing
+        res <- fetchjson "GET" (useaddr ++ "/v1/vaults") auth Nothing (specrefuse spec)
 
         entries <- case Json.asarr (ansbody res) of
           Just found | 200 == ansstatus res -> pure found
@@ -75,7 +75,7 @@ onepasswordprovider spec = do
           let filterexp = uriescape ("title eq \"" ++ name ++ "\"")
               findurl = useaddr ++ "/v1/vaults/" ++ vid ++ "/items?filter=" ++ filterexp
 
-          found <- fetchjson "GET" findurl auth Nothing
+          found <- fetchjson "GET" findurl auth Nothing (specrefuse spec)
 
           items <- case Json.asarr (ansbody found) of
             Just entries | 200 == ansstatus found -> pure entries
@@ -89,7 +89,7 @@ onepasswordprovider spec = do
               let itemid = fromMaybe "" (Json.text (Json.dig (Just entry) ["id"]))
                   readurl = useaddr ++ "/v1/vaults/" ++ vid ++ "/items/" ++ itemid
 
-              item <- fetchjson "GET" readurl auth Nothing
+              item <- fetchjson "GET" readurl auth Nothing (specrefuse spec)
 
               when (200 /= ansstatus item) $
                 fail'

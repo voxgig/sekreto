@@ -34,6 +34,7 @@ function infisicalprovider(options) {
       addr + '/api/v1/auth/universal-auth/login',
       { 'content-type': 'application/json' },
       JSON.stringify({ clientId: opts.clientid, clientSecret: opts.clientsecret }),
+      opts.refuse,
     )
 
     const got = res.body && res.body.accessToken
@@ -73,7 +74,8 @@ function infisicalprovider(options) {
         '&secretPath=' +
         encodeURIComponent(opts.path || '/')
 
-      const res = await fetchjson('GET', url, { authorization: 'Bearer ' + livetoken })
+      const res = await fetchjson(
+        'GET', url, { authorization: 'Bearer ' + livetoken }, undefined, opts.refuse)
 
       if (404 === res.status) {
         return undefined

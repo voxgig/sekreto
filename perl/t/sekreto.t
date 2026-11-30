@@ -74,11 +74,29 @@ BEGIN { unshift @INC, File::Spec->catdir( omnihome(), 'perl', 'lib' ) }
 
 use Voxgig::Omni::Runner qw(makeRunner);
 
+# A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+sub refuser {
+    my ($methods) = @_;
+    return undef if !defined $methods;
+    return sub {
+        my ( $method, $url ) = @_;
+        return ( grep { $_ eq $method } @$methods )
+          ? Voxgig::Sekreto::SekretoError->new( 'refused ' . $method . ' ' . $url )
+          : undef;
+    };
+}
+
 # Build a Sekreto from the spec's declarative chain description.
 sub chainof {
     my ($spec) = @_;
     return Voxgig::Sekreto->new(
-        { plugins => $ALL, providers => $spec->{chain}, cache => 0 } );
+        {
+            plugins   => $ALL,
+            providers => $spec->{chain},
+            cache     => 0,
+            refuse    => refuser( $spec->{refuse} ),
+        }
+    );
 }
 
 my $R = makeRunner( specfile('sekreto.json') )->('sekreto');

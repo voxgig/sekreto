@@ -36,13 +36,15 @@ module VoxgigSekreto
   # credential. `vault serve` is the provision endpoint, built to hand
   # the value back - that is the one sekreto uses.
   class BoruProvider
-    def initialize(command = nil, namespace = nil, home = nil, addr = nil, token = nil, mount = nil)
+    def initialize(command = nil, namespace = nil, home = nil, addr = nil, token = nil, mount = nil,
+                   refuse = nil)
       @command = command || 'boru'
       @namespace = namespace
       @home = home
       @addr = VoxgigSekreto.given(addr) ? addr.sub(%r{/\z}, '') : nil
       @token = token
       @mount = mount || 'secret'
+      @refuse = refuse
     end
 
     def wirelookup(name)
@@ -52,7 +54,7 @@ module VoxgigSekreto
       alias_name = @namespace ? @namespace + '/' + name : name
       url = @addr + '/v1/' + @mount + '/data/' + alias_name
 
-      status, body = VoxgigSekreto.fetchjson('GET', url, { 'X-Vault-Token' => @token || '' })
+      status, body = VoxgigSekreto.fetchjson('GET', url, { 'X-Vault-Token' => @token || '' }, nil, @refuse)
 
       return nil if 404 == status
 
@@ -113,7 +115,7 @@ module VoxgigSekreto
     # The plugin: the `boru` provider kind, as a voxgig/plugin definition.
     BORU = VoxgigSekreto.providerplugin('boru', lambda { |spec|
       BoruProvider.new(spec['command'], spec['namespace'], spec['home'],
-                       spec['addr'], spec['token'], spec['mount'])
+                       spec['addr'], spec['token'], spec['mount'], spec['refuse'])
     })
   end
 end

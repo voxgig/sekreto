@@ -5,6 +5,7 @@ package com.voxgig.sekreto.plugins
 import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.flatname
 import com.voxgig.sekreto.providerplugin
@@ -30,6 +31,7 @@ class Gcpsecrets(
     private val token: String? = null,
     private val addr: String? = null,
     private val metadataaddr: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     // A configured token is kept forever; a metadata-server token carries
@@ -55,7 +57,7 @@ class Gcpsecrets(
         val url = trimslash(usemetadataaddr()) +
             "/computeMetadata/v1/instance/service-accounts/default/token"
 
-        val res = fetchjson("GET", url, mapOf("Metadata-Flavor" to "Google"))
+        val res = fetchjson("GET", url, mapOf("Metadata-Flavor" to "Google"), null, refuse)
 
         val got = res.body?.dig("access_token")?.text
         if (200 != res.status || got.isNullOrEmpty()) {
@@ -83,7 +85,7 @@ class Gcpsecrets(
         val url = trimslash(useaddr) + "/v1/projects/" + useproject + "/secrets/" +
             flatname(name, "_") + "/versions/latest:access"
 
-        val res = fetchjson("GET", url, mapOf("authorization" to "Bearer $livetoken"))
+        val res = fetchjson("GET", url, mapOf("authorization" to "Bearer $livetoken"), null, refuse)
 
         if (404 == res.status) {
             return null
@@ -111,6 +113,6 @@ class Gcpsecrets(
  * not is a `Sekreto` that cannot build a `gcpsecrets` chain entry. */
 val gcpsecrets: Definition = providerplugin("gcpsecrets") { spec ->
     Gcpsecrets(
-        spec.project, spec.token, spec.addr, spec.metadataaddr,
+        spec.project, spec.token, spec.addr, spec.metadataaddr, spec.refuse,
     )
 }

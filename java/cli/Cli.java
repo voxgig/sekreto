@@ -19,6 +19,7 @@
 package sekreto;
 
 import com.voxgig.sekreto.Json;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.plugins.Plugins;
 import java.io.PrintStream;
@@ -243,7 +244,8 @@ public final class Cli {
     // the plugins it configures, and javac links no more than those.
     Sekreto secrets = new Sekreto(new Sekreto.Options()
         .plugins(Plugins.ALL)
-        .providers(chainspecs(source)));
+        .providers(chainspecs(source))
+        .refuse(refusing(System.getenv("SEKRETO_REFUSE"))));
 
     String token;
     try {
@@ -293,6 +295,21 @@ public final class Cli {
                 "caller", caller)));
 
     return 0;
+  }
+
+  // SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+  // test/integration.sh drives the `refuse` option end to end.
+  static Refuse refusing(String listed) {
+    if (null == listed) {
+      return null;
+    }
+    List<String> methods = new ArrayList<>();
+    for (String method : listed.split(",")) {
+      methods.add(method.trim());
+    }
+    return (method, url) -> methods.contains(method)
+        ? new RuntimeException("refused " + method + " " + url)
+        : null;
   }
 
   public static void main(String[] args) {

@@ -20,7 +20,7 @@ open Httpjson
    The metadata call itself is plain http to a link-local host by platform
    design and carries no credential, so `checkaddr` guards the Secret
    Manager address instead. *)
-let gcpsecrets_provider (project : string) (token : string) (addr : string)
+let gcpsecrets_provider ?refuse (project : string) (token : string) (addr : string)
     (metadataaddr : string) : provider =
   let livetoken = ref None in
   let renewat = ref never in
@@ -40,7 +40,7 @@ let gcpsecrets_provider (project : string) (token : string) (addr : string)
         trimslash (usemetadataaddr ()) ^ "/computeMetadata/v1/instance/service-accounts/default/token"
       in
 
-      let res = fetchjson ~headers:[ ("Metadata-Flavor", "Google") ] "GET" url in
+      let res = fetchjson ?refuse ~headers:[ ("Metadata-Flavor", "Google") ] "GET" url in
       let got = digtext res.jbody [ "access_token" ] in
 
       if 200 <> res.status || not (isset got) then
@@ -67,7 +67,7 @@ let gcpsecrets_provider (project : string) (token : string) (addr : string)
         in
 
         let res =
-          fetchjson
+          fetchjson ?refuse
             ~headers:[ ("authorization", "Bearer " ^ Option.value ~default:"" !livetoken) ]
             "GET" url
         in
@@ -87,4 +87,4 @@ let gcpsecrets_provider (project : string) (token : string) (addr : string)
 
 let plugin () : Defs.definition =
   providerplugin "gcpsecrets" (fun spec ->
-      gcpsecrets_provider spec.project spec.token spec.addr spec.metadataaddr)
+      gcpsecrets_provider ?refuse:spec.refuse spec.project spec.token spec.addr spec.metadataaddr)

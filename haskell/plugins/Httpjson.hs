@@ -23,6 +23,7 @@ module Httpjson
   )
 where
 
+import Control.Exception (throwIO)
 import Control.Monad (when)
 import Data.IORef (IORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe, isNothing)
@@ -32,7 +33,7 @@ import qualified Http
 import Json (Json (..))
 import qualified Json
 import Names (Name, VaultRef (..), vaultref)
-import Provider (forced)
+import Provider (Refuse, forced)
 import Providers (fail')
 import System.Environment (lookupEnv)
 
@@ -72,9 +73,13 @@ renewtime expires =
 data Answer = Answer {ansstatus :: Int, ansbody :: Maybe Json}
 
 -- | One JSON round-trip. Network failure is always an error - an
--- unreachable store is a store that could not answer.
-fetchjson :: String -> String -> [(String, String)] -> Maybe String -> IO Answer
-fetchjson method url headers body = do
+-- unreachable store is a store that could not answer. @refuse@ is asked
+-- first, and its exception raised as it is.
+fetchjson :: String -> String -> [(String, String)] -> Maybe String -> Maybe Refuse -> IO Answer
+fetchjson method url headers body refuse = do
+  refused <- maybe (pure Nothing) (\ask -> ask method url) refuse
+  mapM_ throwIO refused
+
   res <- Http.request method url headers body
 
   let parsed = Json.parse (resbody res)

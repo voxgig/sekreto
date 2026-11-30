@@ -24,6 +24,7 @@ typedef struct {
   char *livetoken;
   long long renewat;
   char *described;
+  sek_refuse refuse;
 } infisicaldata;
 
 static sek_err infisical_login(infisicaldata *data, const char *addr, char **out) {
@@ -51,7 +52,7 @@ static sek_err infisical_login(infisicaldata *data, const char *addr, char **out
   sek_map_set(headers, "content-type", "application/json");
 
   err = sek_fetchjson(pool, "POST", sek_fmt(pool, "%s/api/v1/auth/universal-auth/login", addr),
-                      headers, sek_json_stringify(pool, payload), &res);
+                      headers, sek_json_stringify(pool, payload), &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -110,7 +111,7 @@ static sek_err infisical_lookup(sek_provider *self, const char *name, char **out
   headers = sek_map_new(pool);
   sek_map_set(headers, "authorization", sek_fmt(pool, "Bearer %s", sek_orempty(data->livetoken)));
 
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -140,6 +141,7 @@ static const char *infisical_describe(sek_provider *self) {
 static sek_err infisical_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   infisicaldata *data = (infisicaldata *)sek_alloc(pool, sizeof(infisicaldata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->addr = sek_own(pool, spec->addr);
   data->token = sek_own(pool, spec->token);
   data->clientid = sek_own(pool, spec->clientid);

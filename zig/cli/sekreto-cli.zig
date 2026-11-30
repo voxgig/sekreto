@@ -223,6 +223,25 @@ fn quote(alloc: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error![]c
     return out.items;
 }
 
+// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+// test/integration.sh drives the `refuse` option end to end. `ctx` is the
+// variable's value.
+fn refusing(
+    ctx: ?*anyopaque,
+    alloc: std.mem.Allocator,
+    method: []const u8,
+    url: []const u8,
+) std.mem.Allocator.Error!?[]const u8 {
+    const listed: *const []const u8 = @ptrCast(@alignCast(ctx.?));
+    var methods = std.mem.splitScalar(u8, listed.*, ',');
+    while (methods.next()) |one| {
+        if (std.mem.eql(u8, std.mem.trim(u8, one, " \t"), method)) {
+            return try std.fmt.allocPrint(alloc, "refused {s} {s}", .{ method, url });
+        }
+    }
+    return null;
+}
+
 fn complain(io: std.Io, message: []const u8) void {
     var buffer: [4096]u8 = undefined;
     var stderr = std.Io.File.stderr().writer(io, &buffer);
@@ -258,9 +277,12 @@ fn run(init: std.process.Init) !u8 {
 
     // The full set: this CLI is the one caller that may be asked for any
     // kind, so it links every plugin. An app links the ones it configures.
+    const refused = get(init.environ_map, "SEKRETO_REFUSE");
+
     var secrets = switch (try sekreto.Sekreto.init(alloc, config, .{
         .providers = specs,
         .plugins = &plugins.ALL,
+        .refuse = if (0 == refused.len) null else .{ .ctx = @ptrCast(@constCast(&refused)), .ask = refusing },
     })) {
         .err => |message| {
             complain(io, message);
@@ -288,7 +310,7 @@ fn run(init: std.process.Init) !u8 {
     const res = switch (try plugins.httpjson.fetchjson(alloc, io, .GET, url, &.{
         .{ .name = "authorization", .value = bearer },
         .{ .name = "x-sekreto-lang", .value = LANG },
-    }, null)) {
+    }, null, null)) {
         .err => |message| {
             complain(io, message);
             return 2;

@@ -20,6 +20,7 @@ type Provider struct {
 	Token        string
 	Addr         string
 	MetadataAddr string
+	Refuse       sekreto.Refuse
 	// A configured token is kept forever; a metadata-server token carries
 	// expires_in and is renewed shortly before it runs out.
 	livetoken string
@@ -50,7 +51,8 @@ func (provider *Provider) login() (string, error) {
 	target := strings.TrimSuffix(provider.metadataaddr(), "/") +
 		"/computeMetadata/v1/instance/service-accounts/default/token"
 
-	status, body, err := httpjson.Get(target, map[string]string{"Metadata-Flavor": "Google"})
+	status, body, err := httpjson.Get(target, map[string]string{"Metadata-Flavor": "Google"},
+		provider.Refuse)
 	if nil != err {
 		return "", err
 	}
@@ -101,7 +103,7 @@ func (provider *Provider) Lookup(name string) (string, bool, error) {
 		"/secrets/" + flat + "/versions/latest:access"
 
 	status, body, err := httpjson.Get(target,
-		map[string]string{"authorization": "Bearer " + provider.livetoken})
+		map[string]string{"authorization": "Bearer " + provider.livetoken}, provider.Refuse)
 	if nil != err {
 		return "", false, err
 	}
@@ -138,5 +140,6 @@ var Plugin = sekreto.ProviderPlugin("gcpsecrets", func(spec *sekreto.ProviderSpe
 		Token:        spec.Token,
 		Addr:         spec.Addr,
 		MetadataAddr: spec.MetadataAddr,
+		Refuse:       spec.Refuse,
 	}, nil
 })

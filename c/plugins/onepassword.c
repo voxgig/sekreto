@@ -19,6 +19,7 @@ typedef struct {
   const char *vault;
   char *vaultid;
   char *described;
+  sek_refuse refuse;
 } onepassworddata;
 
 static sek_map *opauth(onepassworddata *data) {
@@ -43,7 +44,7 @@ static sek_err opvault(onepassworddata *data, const char *addr, char **out) {
     return sek_strdup(pool, "sekreto: onepassword: no vault");
   }
 
-  err = sek_fetchjson(pool, "GET", sek_fmt(pool, "%s/v1/vaults", addr), opauth(data), NULL, &res);
+  err = sek_fetchjson(pool, "GET", sek_fmt(pool, "%s/v1/vaults", addr), opauth(data), NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -106,7 +107,7 @@ static sek_err onepassword_lookup(sek_provider *self, const char *name, char **o
       pool, "GET",
       sek_fmt(pool, "%s/v1/vaults/%s/items?filter=%s", addr, data->vaultid,
               sek_uriescape(pool, sek_fmt(pool, "title eq \"%s\"", name))),
-      opauth(data), NULL, &found);
+      opauth(data), NULL, &data->refuse, &found);
   if (NULL != err) {
     return err;
   }
@@ -125,7 +126,7 @@ static sek_err onepassword_lookup(sek_provider *self, const char *name, char **o
                       sek_fmt(pool, "%s/v1/vaults/%s/items/%s", addr, data->vaultid,
                               sek_orempty(sek_json_text(pool, sek_json_dig(items->items[0], "id",
                                                                           NULL)))),
-                      opauth(data), NULL, &item);
+                      opauth(data), NULL, &data->refuse, &item);
   if (NULL != err) {
     return err;
   }
@@ -175,6 +176,7 @@ static const char *onepassword_describe(sek_provider *self) {
 static sek_err onepassword_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   onepassworddata *data = (onepassworddata *)sek_alloc(pool, sizeof(onepassworddata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->addr = sek_own(pool, spec->addr);
   data->token = sek_own(pool, spec->token);
   data->vault = sek_own(pool, spec->vault);

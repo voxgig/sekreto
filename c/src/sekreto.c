@@ -450,6 +450,7 @@ struct sek_sekreto {
   entry *entries;
   size_t count;
   int docache;
+  sek_refuse refuse;
 
   cached *cache;
   size_t cachelen;
@@ -554,6 +555,7 @@ static sek_err declare(sek_sekreto *sek, const sek_spec *spec, entry *out) {
 
   memset(&declared, 0, sizeof(declared));
   declared.options = sek_optionsof(spec);
+  sek_build_refuse(NULL != sek->refuse.fn ? &sek->refuse : &spec->refuse);
 
   /* `load` runs the definition's `define`, which builds the provider from
    * the spec; `activate` takes the instance live. Nothing is contacted by
@@ -664,6 +666,10 @@ sek_err sek_new(sek_pool *pool, const sek_options *options, sek_sekreto **out) {
   sek->host = NULL;
   sek->count = 0;
   sek->docache = NULL == options || 0 == options->nocache;
+  memset(&sek->refuse, 0, sizeof(sek->refuse));
+  if (NULL != options) {
+    sek->refuse = options->refuse;
+  }
   sek->entries = (entry *)sek_alloc(
       pool, (NULL == options || 0 == options->count ? 1 : options->count) * sizeof(entry));
   sek->cachecap = 8;

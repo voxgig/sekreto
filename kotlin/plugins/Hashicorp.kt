@@ -7,6 +7,7 @@ import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.providerplugin
 import com.voxgig.sekreto.vaultref
@@ -39,6 +40,7 @@ class Hashicorp(
     kv: Int? = null,
     private val vaultnamespace: String? = null,
     private val auth: AuthSpec? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     private val addr: String = addr ?: ""
@@ -99,7 +101,7 @@ class Hashicorp(
             )
         }
 
-        val res = fetchjson("POST", url, baseheaders(), Json.stringify(body))
+        val res = fetchjson("POST", url, baseheaders(), Json.stringify(body), refuse)
 
         val got = res.body?.dig("auth", "client_token")?.text
         if (200 != res.status || got.isNullOrEmpty()) {
@@ -125,7 +127,7 @@ class Hashicorp(
         val headers = baseheaders()
         headers["X-Vault-Token"] = livetoken ?: ""
 
-        val res = fetchjson("GET", url, headers)
+        val res = fetchjson("GET", url, headers, null, refuse)
 
         if (404 == res.status) {
             return null
@@ -148,6 +150,6 @@ class Hashicorp(
  * not is a `Sekreto` that cannot build a `hashicorp` chain entry. */
 val hashicorp: Definition = providerplugin("hashicorp") { spec ->
     Hashicorp(
-        spec.addr, spec.token, spec.mount, spec.kv, spec.vaultnamespace, spec.auth,
+        spec.addr, spec.token, spec.mount, spec.kv, spec.vaultnamespace, spec.auth, spec.refuse,
     )
 }

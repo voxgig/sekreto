@@ -51,7 +51,7 @@ module VoxgigSekreto
                '&scope=' + VoxgigSekreto.uriescape(RESOURCE + '/.default')
 
         status, body = VoxgigSekreto.fetchjson(
-          'POST', url, { 'content-type' => 'application/x-www-form-urlencoded' }, form
+          'POST', url, { 'content-type' => 'application/x-www-form-urlencoded' }, form, @opts['refuse']
         )
 
         got = body.is_a?(Hash) ? body['access_token'] : nil
@@ -67,7 +67,7 @@ module VoxgigSekreto
              '/metadata/identity/oauth2/token?api-version=2018-02-01&resource=' +
              VoxgigSekreto.uriescape(RESOURCE)
 
-      status, body = VoxgigSekreto.fetchjson('GET', imds, { 'Metadata' => 'true' })
+      status, body = VoxgigSekreto.fetchjson('GET', imds, { 'Metadata' => 'true' }, nil, @opts['refuse'])
 
       got = body.is_a?(Hash) ? body['access_token'] : nil
       unless 200 == status && VoxgigSekreto.given(got)
@@ -98,7 +98,8 @@ module VoxgigSekreto
             '?api-version=' + (@opts['apiversion'] || '7.4')
 
       status, body = VoxgigSekreto.fetchjson('GET', url,
-                                             { 'authorization' => 'Bearer ' + @livetoken })
+                                             { 'authorization' => 'Bearer ' + @livetoken }, nil,
+                                             @opts['refuse'])
 
       return nil if 404 == status
 
@@ -121,7 +122,7 @@ module VoxgigSekreto
     AZURESECRETS = VoxgigSekreto.providerplugin('azuresecrets', lambda { |spec|
       AzuresecretsProvider.new(spec.slice('vault', 'token', 'tenant', 'clientid',
                                           'clientsecret', 'loginaddr', 'imdsaddr',
-                                          'apiversion'))
+                                          'apiversion', 'refuse'))
     })
   end
 end

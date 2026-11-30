@@ -32,6 +32,9 @@ namespace Voxgig.Sekreto.Plugins
         private readonly string token;
         private readonly string vault;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse { get; set; }
+
         private string vaultid;
 
         public OnePasswordProvider(string addr = null, string token = null, string vault = null)
@@ -57,7 +60,7 @@ namespace Voxgig.Sekreto.Plugins
                 throw new SekretoError("sekreto: onepassword: no vault");
             }
 
-            var (status, body) = Http.FetchJson("GET", useaddr + "/v1/vaults", Auth());
+            var (status, body) = Http.FetchJson("GET", useaddr + "/v1/vaults", Auth(), null, Refuse);
 
             if (200 != status || !(body is List<object> listing))
             {
@@ -98,7 +101,7 @@ namespace Voxgig.Sekreto.Plugins
             string filter = Url.Encode("title eq \"" + name + "\"");
 
             var (foundstatus, foundbody) = Http.FetchJson("GET",
-                useaddr + "/v1/vaults/" + vaultid + "/items?filter=" + filter, Auth());
+                useaddr + "/v1/vaults/" + vaultid + "/items?filter=" + filter, Auth(), null, Refuse);
 
             if (200 != foundstatus || !(foundbody is List<object> matches))
             {
@@ -115,7 +118,7 @@ namespace Voxgig.Sekreto.Plugins
                 (matches[0] as Dictionary<string, object>)?.GetValueOrDefault("id"));
 
             var (itemstatus, itembody) = Http.FetchJson("GET",
-                useaddr + "/v1/vaults/" + vaultid + "/items/" + itemid, Auth());
+                useaddr + "/v1/vaults/" + vaultid + "/items/" + itemid, Auth(), null, Refuse);
 
             if (200 != itemstatus)
             {
@@ -161,6 +164,9 @@ namespace Voxgig.Sekreto.Plugins
             "onepassword", spec => new OnePasswordProvider(
                 Providers.Text(spec.GetValueOrDefault("addr")),
                 Providers.Text(spec.GetValueOrDefault("token")),
-                Providers.Text(spec.GetValueOrDefault("vault"))));
+                Providers.Text(spec.GetValueOrDefault("vault")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

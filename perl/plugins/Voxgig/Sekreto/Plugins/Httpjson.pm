@@ -78,9 +78,15 @@ sub unbase64 {
 # One JSON round-trip, returning (status, decoded-json-or-undef). A 404 is
 # a normal answer here, not a failure: it means the store has no such
 # secret. Network failure is always an error - an unreachable store is a
-# store that could not answer.
+# store that could not answer. `$refuse` is asked first: what it returns is
+# died with, as it is, before anything is opened.
 sub fetchjson {
-    my ( $method, $url, $headers, $body ) = @_;
+    my ( $method, $url, $headers, $body, $refuse ) = @_;
+
+    if ( defined $refuse ) {
+        my $refused = $refuse->( $method, $url );
+        die $refused if defined $refused;
+    }
 
     my $options = { headers => $headers || {} };
     $options->{content} = $body if defined $body;

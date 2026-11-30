@@ -26,8 +26,10 @@ class HashicorpProvider(Provider):
     store could not answer at all.
     """
 
-    def __init__(self, addr, token, mount=None, kv=None, vaultnamespace=None, auth=None):
+    def __init__(self, addr, token, mount=None, kv=None, vaultnamespace=None, auth=None,
+                 refuse=None):
         self.addr = addr
+        self.refuse = refuse
         self.mount = mount or 'secret'
         self.kv = kv or 2
         self.vaultnamespace = vaultnamespace
@@ -85,7 +87,7 @@ class HashicorpProvider(Provider):
             )
 
         status, resbody = fetchjson(
-            'POST', url, self.baseheaders(), writejson(body)
+            'POST', url, self.baseheaders(), writejson(body), self.refuse
         )
 
         got = ((resbody or {}).get('auth') or {}).get('client_token')
@@ -112,7 +114,7 @@ class HashicorpProvider(Provider):
         headers = self.baseheaders()
         headers['X-Vault-Token'] = self.livetoken
 
-        status, body = fetchjson('GET', url, headers)
+        status, body = fetchjson('GET', url, headers, None, self.refuse)
 
         if 404 == status:
             return None
@@ -141,6 +143,7 @@ def _make(spec):
         spec.get('kv'),
         spec.get('vaultnamespace'),
         spec.get('auth'),
+        spec.get('refuse'),
     )
 
 

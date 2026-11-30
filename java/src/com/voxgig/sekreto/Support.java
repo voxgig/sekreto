@@ -80,6 +80,11 @@ public final class Support {
   }
 
   /** A spec field as text, or null when it is not there. */
+  /** A spec's `refuse`, or null when it holds none. */
+  public static Refuse refuse(Object value) {
+    return value instanceof Refuse ? (Refuse) value : null;
+  }
+
   public static String text(Object value) {
     return null == value ? null : String.valueOf(value);
   }

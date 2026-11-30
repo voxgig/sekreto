@@ -87,9 +87,17 @@ Network failure is ALWAYS an error - an unreachable store is a store
 that could not answer, and returning a miss there would fall through to
 a weaker store on an attacker's cue. So is an oversized body, and so is
 a 200 whose body does not parse. A non-200 with an unreadable body is
-fine: error statuses are decided on status alone. -/
+fine: error statuses are decided on status alone. `refuse` is asked
+first, and its error thrown as it is. -/
 def fetchjson (method url : String) (headers : Pairs String := [])
-    (body : Option String := none) : IO Answer := do
+    (body : Option String := none) (refuse : Option Refuse := none) : IO Answer := do
+  match refuse with
+  | some ask =>
+    match ← ask method url with
+    | some refused => throw refused
+    | none => pure ()
+  | none => pure ()
+
   let lines := String.intercalate "\n"
     (headers.map (fun kv => kv.1 ++ ": " ++ headervalue kv.2))
 

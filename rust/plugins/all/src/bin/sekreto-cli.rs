@@ -1,8 +1,9 @@
 
 use std::env;
 use std::process;
+use std::rc::Rc;
 
-use voxgig_sekreto::{AuthSpec, Options, ProviderSpec, Sekreto};
+use voxgig_sekreto::{AuthSpec, Options, ProviderSpec, Refuse, Sekreto, SekretoError};
 use voxgig_sekreto_httpjson::{http, json};
 use voxgig_sekreto_plugins::all;
 
@@ -13,6 +14,24 @@ fn envor(name: &str, fallback: &str) -> String {
         Ok(value) if !value.is_empty() => value,
         _ => fallback.to_string(),
     }
+}
+
+// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+// test/integration.sh drives the `refuse` option end to end.
+fn refusing() -> Option<Refuse> {
+    let listed = env::var("SEKRETO_REFUSE").ok()?;
+    let methods: Vec<String> = listed
+        .split(',')
+        .map(|one| one.trim().to_string())
+        .collect();
+
+    Some(Rc::new(move |method: &str, url: &str| {
+        if methods.iter().any(|one| one == method) {
+            Err(SekretoError::new(format!("refused {} {}", method, url)))
+        } else {
+            Ok(())
+        }
+    }))
 }
 
 fn chainfor(source: &str) -> Vec<ProviderSpec> {
@@ -193,6 +212,7 @@ fn run() -> i32 {
     let mut secrets = match Sekreto::new(Options {
         plugins: all(),
         providers: chainfor(&source),
+        refuse: refusing(),
         ..Default::default()
     }) {
         Ok(secrets) => secrets,

@@ -75,7 +75,7 @@ def awscall(opts, service, target, payload):
     allheaders = dict(headers)
     allheaders.update(signed)
 
-    return fetchjson('POST', url, allheaders, body)
+    return fetchjson('POST', url, allheaders, body, opts.get('refuse'))
 
 
 def awsmiss(body, types):

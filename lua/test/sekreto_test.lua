@@ -217,6 +217,23 @@ local function specof(entry)
   })
 end
 
+--- A case's `refuse` lists the methods refused, each as
+--- `refused <method> <url>`.
+local function refuser(methods)
+  if not u.islist(methods) then
+    return nil
+  end
+
+  return function(method, url)
+    for _, one in ipairs(methods) do
+      if one == method then
+        return 'refused ' .. method .. ' ' .. url
+      end
+    end
+    return nil
+  end
+end
+
 --- Build a Sekreto from the spec's declarative chain description.
 ---
 --- Built INSIDE each subject, never before it: four corpus entries expect
@@ -233,7 +250,9 @@ local function chainof(entry)
     end
   end
 
-  return sekreto.sekreto({ plugins = allplugins, providers = specs, cache = false })
+  return sekreto.sekreto({
+    plugins = allplugins, providers = specs, cache = false, refuse = refuser(u.get(entry, 'refuse')),
+  })
 end
 
 --- The name a group's entry asks about.

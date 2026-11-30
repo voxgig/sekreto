@@ -26,7 +26,7 @@ local M = {}
 --- The whole config is downloaded once - Doppler's own bulk endpoint -
 --- and answered from memory, like a remote .env: `api.token` is the
 --- `API_TOKEN` entry. A failed load caches nothing, so it retries.
-local function doppler(token, project, config, useaddr)
+local function doppler(token, project, config, useaddr, refuse)
   local values = nil
 
   local function load()
@@ -46,7 +46,7 @@ local function doppler(token, project, config, useaddr)
     end
 
     local res = fetchjson(
-      'GET', url, { { 'authorization', 'Bearer ' .. (token or '') } }
+      'GET', url, { { 'authorization', 'Bearer ' .. (token or '') } }, nil, refuse
     )
 
     local body = json.asobj(res.body)
@@ -80,7 +80,7 @@ end
 
 --- The kind, as a voxgig/plugin definition.
 M.doppler = providerplugin('doppler', function(spec)
-  return doppler(spec.token, spec.project, spec.config, spec.addr)
+  return doppler(spec.token, spec.project, spec.config, spec.addr, spec.refuse)
 end)
 
 return M

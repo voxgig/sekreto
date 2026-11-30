@@ -27,6 +27,7 @@ namespace Voxgig.Sekreto.Plugins
         public string Session;
         public string Addr;
         public string Prefix;
+        public Refuse Refuse;
     }
 
     internal static class Aws
@@ -138,7 +139,7 @@ namespace Voxgig.Sekreto.Plugins
                 all[entry.Key] = Convert.ToString(entry.Value);
             }
 
-            return Http.FetchJson("POST", url, all, body);
+            return Http.FetchJson("POST", url, all, body, opts.Refuse);
         }
 
         /// <summary>
@@ -165,6 +166,13 @@ namespace Voxgig.Sekreto.Plugins
     public class AwsSecretsProvider : IProvider
     {
         private readonly AwsOptions opts;
+
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse
+        {
+            get => opts.Refuse;
+            set => opts.Refuse = value;
+        }
 
         public AwsSecretsProvider(string region = null, string keyid = null, string secret = null,
             string session = null, string addr = null)
@@ -254,6 +262,13 @@ namespace Voxgig.Sekreto.Plugins
     {
         private readonly AwsOptions opts;
 
+        /// <summary>Asked before every request this provider sends; see <see cref="Refuse"/>.</summary>
+        public Refuse Refuse
+        {
+            get => opts.Refuse;
+            set => opts.Refuse = value;
+        }
+
         public AwsParamsProvider(string region = null, string keyid = null, string secret = null,
             string session = null, string addr = null, string prefix = null)
         {
@@ -308,7 +323,10 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("keyid")),
                 Providers.Text(spec.GetValueOrDefault("secret")),
                 Providers.Text(spec.GetValueOrDefault("session")),
-                Providers.Text(spec.GetValueOrDefault("addr"))));
+                Providers.Text(spec.GetValueOrDefault("addr")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
 
         public static readonly Definition Params = Providers.ProviderPlugin(
             "awsparams", spec => new AwsParamsProvider(
@@ -317,6 +335,9 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.Text(spec.GetValueOrDefault("secret")),
                 Providers.Text(spec.GetValueOrDefault("session")),
                 Providers.Text(spec.GetValueOrDefault("addr")),
-                Providers.Text(spec.GetValueOrDefault("prefix"))));
+                Providers.Text(spec.GetValueOrDefault("prefix")))
+            {
+                Refuse = Providers.RefuseOf(spec.GetValueOrDefault("refuse")),
+            });
     }
 }

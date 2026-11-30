@@ -89,6 +89,21 @@ func shown(_ value: String?) -> String {
   return value ?? "nil"
 }
 
+/// Asked before each HTTP request a plugin sends, with the method and the
+/// full URL. nil lets the request go; an error refuses it, and is thrown as
+/// it is before anything is opened.
+public typealias Refuse = (_ method: String, _ url: String) -> Error?
+
+/// A Refuse in the plugin model, which carries a host value only as an
+/// object.
+final class RefuseBox {
+  let refuse: Refuse
+
+  init(_ refuse: @escaping Refuse) {
+    self.refuse = refuse
+  }
+}
+
 /// The declarative form of a provider, as used in config and in the shared
 /// spec. `kind` picks the provider; everything else is that kind's own.
 public struct ProviderSpec: CustomStringConvertible {
@@ -153,6 +168,8 @@ public struct ProviderSpec: CustomStringConvertible {
   /// infisical: the environment slug and secret path.
   public var environment: String?
   public var path: String?
+  /// Set by `Sekreto` from its own `refuse`, for every request a plugin sends.
+  public var refuse: Refuse?
 
   public init(
     kind: String,
@@ -188,7 +205,8 @@ public struct ProviderSpec: CustomStringConvertible {
     apiversion: String? = nil,
     config: String? = nil,
     environment: String? = nil,
-    path: String? = nil
+    path: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.kind = kind
     self.name = name
@@ -224,6 +242,7 @@ public struct ProviderSpec: CustomStringConvertible {
     self.config = config
     self.environment = environment
     self.path = path
+    self.refuse = refuse
   }
 
   /// Printed without its credentials. See AuthSpec.description: a derived
@@ -576,6 +595,10 @@ public func optionsof(_ spec: ProviderSpec) -> Value {
     out["auth"] = .map(entries)
   }
 
+  if let refuse = spec.refuse {
+    out["refuse"] = .opaque(RefuseBox(refuse))
+  }
+
   return .map(out)
 }
 
@@ -645,8 +668,16 @@ public func specof(_ options: Value) -> ProviderSpec {
     apiversion: text("apiversion"),
     config: text("config"),
     environment: text("environment"),
-    path: text("path")
+    path: text("path"),
+    refuse: refusein(options.get("refuse"))
   )
+}
+
+private func refusein(_ value: Value?) -> Refuse? {
+  if case .opaque(let held)? = value, let box = held as? RefuseBox {
+    return box.refuse
+  }
+  return nil
 }
 
 /// THE BUILT-IN PROVIDER KINDS - the same four in every port.

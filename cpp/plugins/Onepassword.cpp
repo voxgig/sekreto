@@ -19,8 +19,8 @@ namespace {
 class OnepasswordProvider : public Provider {
  public:
   OnepasswordProvider(const std::string& addr, const std::string& token,
-                      const std::string& vault)
-      : addr_(addr), token_(token), vault_(vault) {}
+                      const std::string& vault, const Refuse& refuse)
+      : addr_(addr), token_(token), vault_(vault), refuse_(refuse) {}
 
   std::optional<std::string> lookup(const std::string& name) override {
     checkname(name);
@@ -35,7 +35,8 @@ class OnepasswordProvider : public Provider {
 
     std::string filter = uriescape("title eq \"" + name + "\"");
     Answer found =
-        fetchjson("GET", useaddr + "/v1/vaults/" + id + "/items?filter=" + filter, auth());
+        fetchjson("GET", useaddr + "/v1/vaults/" + id + "/items?filter=" + filter, auth(),
+                  std::nullopt, refuse_);
 
     if (200 != found.status || !found.body.isarr()) {
       throw SekretoError("sekreto: onepassword error: " + std::to_string(found.status) +
@@ -46,7 +47,7 @@ class OnepasswordProvider : public Provider {
 
     std::string itemid = textof(found.body.arrval[0].get("id")).value_or("");
     Answer item =
-        fetchjson("GET", useaddr + "/v1/vaults/" + id + "/items/" + itemid, auth());
+        fetchjson("GET", useaddr + "/v1/vaults/" + id + "/items/" + itemid, auth(), std::nullopt, refuse_);
 
     if (200 != item.status) {
       throw SekretoError("sekreto: onepassword error: " + std::to_string(item.status) +
@@ -87,7 +88,7 @@ class OnepasswordProvider : public Provider {
   std::string resolvevault(const std::string& useaddr) {
     if (vault_.empty()) throw SekretoError("sekreto: onepassword: no vault");
 
-    Answer res = fetchjson("GET", useaddr + "/v1/vaults", auth());
+    Answer res = fetchjson("GET", useaddr + "/v1/vaults", auth(), std::nullopt, refuse_);
 
     if (200 != res.status || !res.body.isarr()) {
       throw SekretoError("sekreto: onepassword error: " + std::to_string(res.status) +
@@ -107,6 +108,7 @@ class OnepasswordProvider : public Provider {
   std::string addr_;
   std::string token_;
   std::string vault_;
+  Refuse refuse_;
 
   std::optional<std::string> vaultid_;
 };
@@ -115,7 +117,8 @@ class OnepasswordProvider : public Provider {
 
 Definition onepassword() {
   return providerplugin("onepassword", [](const ProviderSpec& spec) -> std::shared_ptr<Provider> {
-    return std::make_shared<OnepasswordProvider>(spec.addr, spec.token, spec.vault);
+    return std::make_shared<OnepasswordProvider>(spec.addr, spec.token, spec.vault,
+                                                 spec.refuse);
   });
 }
 

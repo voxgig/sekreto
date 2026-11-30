@@ -51,9 +51,17 @@ function specfile(name) {
 // it (omni register 4.13). The other ports take a checkout; see AGENTS.md.
 const { makeRunner } = require('@voxgig/omni-js')
 
+// A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+function refuser(methods) {
+  return null == methods ? undefined : (method, url) =>
+    methods.includes(method) ? new Error('refused ' + method + ' ' + url) : undefined
+}
+
 // Build a Sekreto from the spec's declarative chain description.
 function chainof(spec) {
-  return new Sekreto({ plugins: allplugins, providers: spec.chain, cache: false })
+  return new Sekreto({
+    plugins: allplugins, providers: spec.chain, cache: false, refuse: refuser(spec.refuse),
+  })
 }
 
 describe('sekreto', () => {

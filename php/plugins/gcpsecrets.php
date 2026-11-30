@@ -68,7 +68,13 @@ class GcpSecretsProvider implements Provider
         $url = rtrim($this->metadataaddr(), '/')
             . '/computeMetadata/v1/instance/service-accounts/default/token';
 
-        [$status, $body] = fetchjson('GET', $url, ['Metadata-Flavor: Google']);
+        [$status, $body] = fetchjson(
+            'GET',
+            $url,
+            ['Metadata-Flavor: Google'],
+            null,
+            $this->opts['refuse'] ?? null
+        );
 
         $got = $body['access_token'] ?? null;
         if (200 !== $status || !$got) {
@@ -98,7 +104,13 @@ class GcpSecretsProvider implements Provider
         $url = rtrim($addr, '/') . '/v1/projects/' . $project . '/secrets/'
             . Name::flatname($name, '_') . '/versions/latest:access';
 
-        [$status, $body] = fetchjson('GET', $url, ['Authorization: Bearer ' . $this->livetoken]);
+        [$status, $body] = fetchjson(
+            'GET',
+            $url,
+            ['Authorization: Bearer ' . $this->livetoken],
+            null,
+            $this->opts['refuse'] ?? null
+        );
 
         if (404 === $status) {
             return null;

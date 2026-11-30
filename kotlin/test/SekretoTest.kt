@@ -18,6 +18,7 @@
 
 import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.ProviderSpec
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.Sekreto
 import com.voxgig.sekreto.awsparam
 import com.voxgig.sekreto.envkey
@@ -164,9 +165,17 @@ fun specof(entry: Json): ProviderSpec {
  * cannot see the seam: it can never notice a plugin a consumer failed to
  * pass. test/PluginsTest.kt is what pins that half.
  */
+// A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+fun refuser(listed: List<Json>?): Refuse? = listed?.let { methods ->
+    val names = methods.mapNotNull { it.asstr }
+    Refuse { method, url -> if (method in names) RuntimeException("refused $method $url") else null }
+}
+
 fun chainof(entry: Json): Sekreto {
     val chain = entry.get("chain").aslist ?: mutableListOf()
-    return sekreto(chain.map { specof(it) }, Plugins.ALL, cache = false)
+    return sekreto(
+        chain.map { specof(it) }, Plugins.ALL, cache = false, refuse = refuser(entry.get("refuse").aslist),
+    )
 }
 
 /** The name a group's entry asks about. */

@@ -280,6 +280,11 @@ definition naming one of the four built-in kinds replaces it.
 `Sekreto.make providers names cache` takes live `Provider` records
 instead, for a chain assembled without specs at all.
 
+`refuse := some fun method url => ...` is asked before every HTTP request a
+plugin sends: `none` lets it go, and `some err` refuses it, thrown as it is
+before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 `Sekreto` itself is unprintable, and deliberately so: most of its fields
 are `IO.Ref`, which has no `Repr` in Lean at all, so the hazard the other
 ports answer with a hand-written print hook — `print(sekreto)` emitting

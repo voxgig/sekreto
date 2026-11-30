@@ -224,7 +224,7 @@ testcase('the CLI passes the full set', function()
   contains(src, "local allplugins = require('sekreto.plugins').allplugins",
     'the CLI')
   contains(src,
-    'sekreto.sekreto({ plugins = allplugins, providers = chainfor(source) })',
+    'sekreto.sekreto({ plugins = allplugins, providers = chainfor(source), refuse = refusing() })',
     'the CLI call site')
 end)
 

@@ -58,7 +58,8 @@ class InfisicalProvider implements Provider
             'POST',
             $addr . '/api/v1/auth/universal-auth/login',
             ['Content-Type: application/json'],
-            writejson(['clientId' => $clientid, 'clientSecret' => $clientsecret])
+            writejson(['clientId' => $clientid, 'clientSecret' => $clientsecret]),
+            $this->opts['refuse'] ?? null
         );
 
         $got = $body['accessToken'] ?? null;
@@ -94,7 +95,13 @@ class InfisicalProvider implements Provider
             . '&environment=' . rawurlencode($environment)
             . '&secretPath=' . rawurlencode(($this->opts['path'] ?? null) ?: '/');
 
-        [$status, $body] = fetchjson('GET', $url, ['Authorization: Bearer ' . $this->livetoken]);
+        [$status, $body] = fetchjson(
+            'GET',
+            $url,
+            ['Authorization: Bearer ' . $this->livetoken],
+            null,
+            $this->opts['refuse'] ?? null
+        );
 
         if (404 === $status) {
             return null;

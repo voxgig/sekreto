@@ -109,7 +109,7 @@ function awscall(array $opts, string $service, string $target, array $payload): 
         $lines[] = $key . ': ' . $value;
     }
 
-    return fetchjson('POST', $url, $lines, $body);
+    return fetchjson('POST', $url, $lines, $body, $opts['refuse'] ?? null);
 }
 
 /**

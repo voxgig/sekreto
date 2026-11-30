@@ -55,7 +55,8 @@ our @EXPORT_OK = qw(infisical);
             { 'content-type' => 'application/json' },
             JSON::PP->new->canonical(1)->encode(
                 { clientId => $opts->{clientid}, clientSecret => $opts->{clientsecret} }
-            )
+            ),
+            $opts->{refuse}
         );
 
         my $got = 'HASH' eq ref( $body || '' ) ? $body->{accessToken} : undef;
@@ -96,7 +97,7 @@ our @EXPORT_OK = qw(infisical);
           . Voxgig::Sekreto::Plugins::Httpjson::urlenc( $opts->{path} || '/' );
 
         my ( $status, $body ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET', $url,
-            { 'authorization' => 'Bearer ' . $self->{livetoken} } );
+            { 'authorization' => 'Bearer ' . $self->{livetoken} }, undef, $opts->{refuse} );
 
         return undef if 404 == $status;
 

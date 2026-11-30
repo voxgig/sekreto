@@ -120,6 +120,8 @@ case class ProviderSpec(
     iterations: Option[Int] = None,
     /** minivault: make the vault file if it is not there. */
     create: Option[Boolean] = None,
+    /** Set by `Sekreto` from its own `refuse`, for every request a plugin sends. */
+    refuse: Option[Refuse] = None,
 ):
 
   /** Printed without its credentials. See AuthSpec.toString: the generated
@@ -129,3 +131,10 @@ case class ProviderSpec(
   override def toString: String =
     s"ProviderSpec(kind=$kind, name=$name, addr=$addr, token=${setornot(token)}, " +
       s"secret=${setornot(secret)}, clientsecret=${setornot(clientsecret)}, auth=$auth)"
+
+/** Asked before each HTTP request a plugin sends, with the method and the
+  * full URL. None lets the request go; Some refuses it, and its Throwable is
+  * thrown as it is before anything is opened.
+  */
+trait Refuse:
+  def apply(method: String, url: String): Option[Throwable]

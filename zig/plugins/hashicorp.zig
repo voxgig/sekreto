@@ -110,7 +110,7 @@ pub const HashicorpProvider = struct {
         var headers = try self.baseheaders(alloc);
         try headers.append(alloc, .{ .name = "content-type", .value = "application/json" });
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .POST, url, headers.items, body)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .POST, url, headers.items, body, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };
@@ -160,7 +160,7 @@ pub const HashicorpProvider = struct {
         var headers = try self.baseheaders(alloc);
         try headers.append(alloc, .{ .name = "X-Vault-Token", .value = self.livetoken.? });
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, headers.items, null)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, headers.items, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };

@@ -132,6 +132,14 @@ def specof (entry : Json) : ProviderSpec :=
     apiversion := field "apiversion", config := field "config",
     environment := field "environment", path := field "path" }
 
+/-- A case's `refuse` lists the methods refused, each as
+`refused <method> <url>`. -/
+def refuser (listed : Val) : Option Sekreto.Refuse :=
+  (aslist listed).map (fun methods =>
+    let names := methods.toList.map (fun method => textof (some method))
+    fun method url => pure (if names.contains method then
+      some (Sekreto.sekretoError ("refused " ++ method ++ " " ++ url)) else none))
+
 /-- Build a Sekreto from the spec's declarative chain description.
 
 Caching is OFF on every constructed chain, so no group can pass on a
@@ -142,7 +150,8 @@ def chainof (entry : Val) : IO Sekreto :=
   Sekreto.sekreto {
     plugins := Sekreto.allplugins,
     providers := ((aslist (jget entry "chain")).getD #[]).toList.map specof,
-    cache := false }
+    cache := false,
+    refuse := refuser (jget entry "refuse") }
 
 -- ----------------------------------------------------------- the subjects
 
@@ -298,7 +307,7 @@ def seamCli : IO Fault := do
   return firstfault [
     wants "cli imports the full set" "true" (toString (lines.contains "import SekretoPlugins")),
     wants "cli passes the full set" "true"
-      (toString (hasText source "{ plugins := allplugins, providers := ← chainfor source }"))]
+      (toString (hasText source "{ plugins := allplugins, providers := ← chainfor source,"))]
 
 -- One plugin is enough for a chain that names only it - and a kind that
 -- was not passed in is refused with a message that names the fix.

@@ -605,7 +605,13 @@ bool unbase64(const std::string& text, std::string& out) {
 // ----------------------------------------------------------------- json
 
 Answer fetchjson(const std::string& method, const std::string& url,
-                 const Ordered& headers, const std::optional<std::string>& body) {
+                 const Ordered& headers, const std::optional<std::string>& body,
+                 const Refuse& refuse) {
+  if (refuse) {
+    std::exception_ptr refused = refuse(method, url);
+    if (refused) std::rethrow_exception(refused);
+  }
+
   Response res = httprequest(method, url, headers, body);
 
   Answer out;

@@ -155,6 +155,11 @@ name and tag — `hashicorp` for a store named after its kind,
 instances in `providers` as well, for a provider of your own; `names` gives
 their store names positionally. A custom KIND is one call:
 
+`refuse = Refuse { method, url -> ... }` is asked before every HTTP
+request a plugin sends: `null` lets it go, and a `Throwable` refuses it,
+thrown as it is before a connection opens.
+See [Refusing a request](../DOCS.md#refusing-a-request).
+
 ```kotlin
 val mystore = providerplugin("mystore") { spec -> Mystore(spec.addr) }
 ```

@@ -5,6 +5,7 @@ package com.voxgig.sekreto.plugins
 import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.envkey
 import com.voxgig.sekreto.providerplugin
@@ -22,6 +23,7 @@ class Doppler(
     private val project: String? = null,
     private val config: String? = null,
     private val addr: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     private var values: Map<String, String>? = null
@@ -44,6 +46,8 @@ class Doppler(
             "GET",
             url,
             mapOf("authorization" to "Bearer ${token ?: ""}"),
+            null,
+            refuse,
         )
 
         val body = res.body?.asobj
@@ -70,5 +74,5 @@ class Doppler(
  * consumer imports this and hands it to `Sekreto`; a consumer that does
  * not is a `Sekreto` that cannot build a `doppler` chain entry. */
 val doppler: Definition = providerplugin("doppler") { spec ->
-    Doppler(spec.token, spec.project, spec.config, spec.addr)
+    Doppler(spec.token, spec.project, spec.config, spec.addr, spec.refuse)
 }

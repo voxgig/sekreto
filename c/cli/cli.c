@@ -262,6 +262,31 @@ static sek_err callapi(sek_pool *pool, const char *url, const char *token, int *
   return sek_fetch(pool, "GET", url, headers, NULL, status, body);
 }
 
+/* SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+ * test/integration.sh drives the `refuse` option end to end. `ctx` is the
+ * variable's value. */
+static sek_err refusing(void *ctx, sek_pool *pool, const char *method, const char *url) {
+  const char *at = (const char *)ctx;
+  size_t want = strlen(method);
+
+  while ('\0' != *at) {
+    const char *end = strchr(at, ',');
+    const char *stop = NULL == end ? at + strlen(at) : end;
+
+    while (at < stop && (' ' == *at || '\t' == *at)) at++;
+    while (stop > at && (' ' == stop[-1] || '\t' == stop[-1])) stop--;
+
+    if ((size_t)(stop - at) == want && 0 == strncmp(at, method, want)) {
+      return sek_fmt(pool, "refused %s %s", method, url);
+    }
+
+    if (NULL == end) break;
+    at = end + 1;
+  }
+
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   sek_pool *pool = sek_pool_new();
   const char *url = 1 < argc && '-' != argv[1][0] ? argv[1] : "http://127.0.0.1:8099/whoami";
@@ -289,6 +314,10 @@ int main(int argc, char **argv) {
   options.providers = specs;
   options.count = count;
   options.plugincount = sek_allplugins(&options.plugins);
+  if (NULL != getenv("SEKRETO_REFUSE")) {
+    options.refuse.fn = refusing;
+    options.refuse.ctx = (void *)getenv("SEKRETO_REFUSE");
+  }
 
   err = sek_new(pool, &options, &secrets);
   if (NULL != err) {

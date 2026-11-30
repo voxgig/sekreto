@@ -272,6 +272,8 @@ class Sekreto @JvmOverloads constructor(
     plugins: List<Definition> = emptyList(),
     names: List<String?> = emptyList(),
     private val docache: Boolean = true,
+    /** Asked before every HTTP request a plugin sends; handed to every provider built from a spec. */
+    private val refuse: Refuse? = null,
 ) {
 
     /**
@@ -353,7 +355,7 @@ class Sekreto @JvmOverloads constructor(
         if (taken) {
             declaration["tag"] = "?"
         }
-        declaration["options"] = optionsof(spec)
+        declaration["options"] = optionsof(if (null == refuse) spec else spec.copy(refuse = refuse))
 
         // `load` runs the definition's `define`, which builds the provider
         // from the spec; `activate` takes the instance live. Nothing is
@@ -519,4 +521,5 @@ fun sekreto(
     specs: List<ProviderSpec>,
     plugins: List<Definition> = emptyList(),
     cache: Boolean = true,
-): Sekreto = Sekreto(providers = specs, plugins = plugins, docache = cache)
+    refuse: Refuse? = null,
+): Sekreto = Sekreto(providers = specs, plugins = plugins, docache = cache, refuse = refuse)

@@ -177,6 +177,17 @@ function chainfor(source) {
   return [envspec, dotenvspec, hashicorpspec, boruspec]
 }
 
+// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+// test/integration.sh drives the `refuse` option end to end.
+function refusing(listed) {
+  if (undefined === listed) {
+    return undefined
+  }
+  const methods = listed.split(',').map((method) => method.trim())
+  return (method, url) =>
+    methods.includes(method) ? new Error('refused ' + method + ' ' + url) : undefined
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const url = args[0] || 'http://127.0.0.1:8099/whoami'
@@ -189,7 +200,11 @@ async function main() {
   const storeflag = args.indexOf('--store')
   const store = -1 === storeflag ? '' : args[storeflag + 1]
 
-  const secrets = new Sekreto({ plugins: allplugins, providers: chainfor(source) })
+  const secrets = new Sekreto({
+    plugins: allplugins,
+    providers: chainfor(source),
+    refuse: refusing(process.env.SEKRETO_REFUSE),
+  })
 
   let token
   try {

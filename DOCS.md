@@ -128,7 +128,10 @@ new Sekreto({
   providers: (Provider | ProviderSpec)[],  // resolution order
   plugins?: Definition[],                  // the kinds beyond the built-ins that providers may name
   cache?: boolean,                         // default true
+  refuse?: Refuse,                         // asked before every HTTP request a plugin sends
 })
+
+type Refuse = (method: string, url: string) => Error | null | undefined | void
 ```
 
 A `providers` entry is either a live provider or its declarative form —
@@ -182,6 +185,61 @@ one never alias.
 
 `get` and `try` raise `sekreto: invalid name: <name>` before asking any
 provider, so a typo fails the same way whether or not a vault is reachable.
+
+### Refusing a request
+
+`refuse(method, url)` is asked before every HTTP request a plugin sends,
+whether a read, a login or a metadata-server call, with the request's
+method and its full URL. Answering nothing lets the request go. Answering
+an error refuses it: the plugin opens no connection, and the read raises
+that error exactly as the callback returned it, never wrapped as
+`sekreto: cannot reach <url>`.
+
+- A refusal is a failure, not a miss. The chain stops there rather than
+  asking a weaker store, and `get`, `try`, `getfrom` and `tryfrom` all
+  raise it.
+- An error the callback raises itself surfaces the same way, unwrapped.
+- `Sekreto` hands `refuse` to every provider it builds from a spec. A
+  plugin provider that speaks HTTP also takes `refuse` in its own options,
+  for one built by hand.
+- The kinds that send no HTTP request never ask it: the four built-ins,
+  `boru` through its CLI, `secretspec` and `minivault`.
+
+It lets a host hold sekreto's own traffic to a rule of the host's, such as
+a client that may send only `GET`, without sekreto reading the host's
+configuration. The shared spec pins a refusal for every kind that speaks
+HTTP, each at its first request.
+
+| port | set as | the callback | lets it go | refuses with |
+|---|---|---|---|---|
+| typescript, javascript | `refuse` | `(method, url) => Error \| undefined` | nothing | the error, thrown |
+| python | `'refuse'` | `refuse(method, url)` | `None` | the exception, raised |
+| ruby | `'refuse'` | a callable, `call(method, url)` | `nil` | the exception, raised |
+| php | `'refuse'` | a callable, `($method, $url)` | `null` | the `Throwable`, thrown |
+| perl | `refuse` | a code reference, `($method, $url)` | `undef` | anything else, passed to `die` |
+| go | `Options.Refuse` | `func(method, url string) error` | `nil` | the `error`, returned |
+| rust | `Options::refuse` | `Rc<dyn Fn(&str, &str) -> Answer<()>>` | `Ok(())` | the `Err`, returned |
+| java | `Options.refuse(...)` | `Refuse`: `RuntimeException refuse(String method, String url)` | `null` | the exception, thrown |
+| csharp | `SekretoOptions.Refuse` | `delegate Exception Refuse(string method, string url)` | `null` | the exception, thrown |
+| kotlin | `refuse =` | `fun interface Refuse`: `refuse(method, url): Throwable?` | `null` | the `Throwable`, thrown |
+| scala | `refuse = Some(...)` | `trait Refuse`: `apply(method, url): Option[Throwable]` | `None` | the `Throwable`, thrown |
+| clojure | `:refuse` | `(fn [method url] ...)` | `nil` | the exception, thrown |
+| swift | `refuse:` | `(String, String) -> Error?` | `nil` | the error, thrown |
+| dart | `refuse:` | `Object? Function(String method, String url)` | `null` | the value, thrown |
+| elixir | `refuse:` | `fn method, url -> ... end` | `nil` | the value, raised |
+| cpp | `SekretoOptions::refuse` | `std::function<std::exception_ptr(method, url)>` | a null `exception_ptr` | the exception, thrown |
+| c | `sek_options.refuse` | `sek_refuse {fn, ctx}`, `sek_err fn(ctx, pool, method, url)` | `NULL` | the message, returned |
+| lua | `refuse =` | `function(method, url)` | `nil` | the value, raised with `error(value, 0)` |
+| ocaml | `?refuse` | `string -> string -> exn option` | `None` | the exception, raised |
+| haskell | `optrefuse` | `String -> String -> IO (Maybe SomeException)` | `Nothing` | the exception, thrown |
+| lean | `Options.refuse` | `String → String → IO (Option IO.Error)` | `none` | the error, thrown |
+| zig | `Options.refuse` | `Refuse {ctx, ask}`, `ask(ctx, alloc, method, url)` | `null` | the message, answered as `.err` |
+
+Perl's `die` appends a location to a string that does not end in a
+newline, so a Perl refusal is an exception object, or a string that ends
+in one. C and Zig have nothing to throw, so a refusal there is a message,
+and the read answers that message as its own; having no closures either,
+both pass a context pointer that comes back on every call.
 
 ### Per-language names
 
@@ -240,7 +298,10 @@ the shared suite at all. A chain of local stores completes without
 yielding and hands back a plain value; the first provider that opens a
 socket returns a future and the chain returns one in turn. `await` reads
 either. It also keeps every pre-I/O refusal — `checkaddr`, an unsupported
-`kv` version, missing AWS credentials — synchronous at the call.
+`kv` version, missing AWS credentials — synchronous at the call. A request
+`refuse` refuses is one of those: the first request a provider sends is
+built without yielding, so its refusal is thrown at the call, and a later
+one, such as the read after a login, refuses through the future.
 
 ---
 
@@ -995,6 +1056,10 @@ every port:
 Those messages are pinned by `spec/sekreto.json`, so they cannot drift
 between ports without a test going red.
 
+One failure carries no `sekreto:` message: a request that
+[`refuse`](#refusing-a-request) refused raises the error the callback
+answered, as it answered it.
+
 ---
 
 ## The shared spec
@@ -1038,8 +1103,9 @@ The groups:
 The chain groups use `memory` (and pathless `file`) providers so the spec
 stays hermetic — it runs the same on a machine with no network. The
 networked providers appear in it only where nothing has to be contacted:
-their `describe()` strings, the name mappings, the SigV4 signatures, and
-the plaintext-address guard, which raises before a socket is opened.
+their `describe()` strings, the name mappings, the SigV4 signatures, the
+plaintext-address guard, which raises before a socket is opened, and
+`refuse`, which answers before one is.
 
 Actually *fetching* from them is proved instead by `test/integration.sh`,
 which talks to stand-ins for every published wire protocol over real

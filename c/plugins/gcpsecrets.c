@@ -23,6 +23,7 @@ typedef struct {
   char *livetoken;
   long long renewat;
   char *described;
+  sek_refuse refuse;
 } gcpdata;
 
 static sek_err gcp_login(gcpdata *data, char **out) {
@@ -56,7 +57,7 @@ static sek_err gcp_login(gcpdata *data, char **out) {
   /* The metadata call is plain http to a link-local host by platform
    * design and carries no credential, so it is deliberately NOT
    * checkaddr-guarded; the Secret Manager address is. */
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -115,7 +116,7 @@ static sek_err gcp_lookup(sek_provider *self, const char *name, char **out) {
   headers = sek_map_new(pool);
   sek_map_set(headers, "authorization", sek_fmt(pool, "Bearer %s", sek_orempty(data->livetoken)));
 
-  err = sek_fetchjson(pool, "GET", url, headers, NULL, &res);
+  err = sek_fetchjson(pool, "GET", url, headers, NULL, &data->refuse, &res);
   if (NULL != err) {
     return err;
   }
@@ -156,6 +157,7 @@ static const char *gcp_describe(sek_provider *self) {
 static sek_err gcpsecrets_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   gcpdata *data = (gcpdata *)sek_alloc(pool, sizeof(gcpdata));
   data->pool = pool;
+  data->refuse = spec->refuse;
   data->project = sek_own(pool, spec->project);
   data->token = sek_own(pool, spec->token);
   data->addr = sek_own(pool, spec->addr);

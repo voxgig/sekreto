@@ -5,6 +5,7 @@ package com.voxgig.sekreto.plugins
 import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.flatname
 import com.voxgig.sekreto.providerplugin
@@ -31,6 +32,7 @@ class Azuresecrets(
     private val loginaddr: String? = null,
     private val imdsaddr: String? = null,
     private val apiversion: String? = null,
+    private val refuse: Refuse? = null,
 ) : Provider {
 
     // A configured token is kept forever; logged-in and IMDS tokens carry
@@ -60,6 +62,7 @@ class Azuresecrets(
                 url,
                 mapOf("content-type" to "application/x-www-form-urlencoded"),
                 form,
+                refuse,
             )
 
             val got = res.body?.dig("access_token")?.text
@@ -75,7 +78,7 @@ class Azuresecrets(
             "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=" +
             uriescape(RESOURCE)
 
-        val res = fetchjson("GET", imds, mapOf("Metadata" to "true"))
+        val res = fetchjson("GET", imds, mapOf("Metadata" to "true"), null, refuse)
 
         val got = res.body?.dig("access_token")?.text
         if (200 != res.status || got.isNullOrEmpty()) {
@@ -111,7 +114,7 @@ class Azuresecrets(
         val url = trimslash(vaulturl) + "/secrets/" + flatname(name, "-") +
             "?api-version=" + first(apiversion, "7.4")
 
-        val res = fetchjson("GET", url, mapOf("authorization" to "Bearer $livetoken"))
+        val res = fetchjson("GET", url, mapOf("authorization" to "Bearer $livetoken"), null, refuse)
 
         if (404 == res.status) {
             return null
@@ -137,6 +140,6 @@ class Azuresecrets(
 val azuresecrets: Definition = providerplugin("azuresecrets") { spec ->
     Azuresecrets(
         spec.vault, spec.token, spec.tenant, spec.clientid, spec.clientsecret,
-        spec.loginaddr, spec.imdsaddr, spec.apiversion,
+        spec.loginaddr, spec.imdsaddr, spec.apiversion, spec.refuse,
     )
 }

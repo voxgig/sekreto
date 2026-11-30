@@ -11,6 +11,7 @@
 package com.voxgig.sekreto.plugins
 
 import com.voxgig.sekreto.Json
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 
 import java.io.ByteArrayOutputStream
@@ -124,7 +125,10 @@ internal fun fetchjson(
     url: String,
     headers: Map<String, String> = emptyMap(),
     body: String? = null,
+    refuse: Refuse? = null,
 ): Answer {
+    refuse?.refuse(method, url)?.let { throw it }
+
     val builder = HttpRequest.newBuilder()
         .uri(URI.create(url))
         .timeout(TIMEOUT)

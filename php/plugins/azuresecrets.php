@@ -80,7 +80,8 @@ class AzureSecretsProvider implements Provider
                 'POST',
                 $url,
                 ['Content-Type: application/x-www-form-urlencoded'],
-                $form
+                $form,
+                $opts['refuse'] ?? null
             );
 
             $got = $body['access_token'] ?? null;
@@ -97,7 +98,7 @@ class AzureSecretsProvider implements Provider
             . '/metadata/identity/oauth2/token?api-version=2018-02-01&resource='
             . rawurlencode(self::RESOURCE);
 
-        [$status, $body] = fetchjson('GET', $imds, ['Metadata: true']);
+        [$status, $body] = fetchjson('GET', $imds, ['Metadata: true'], null, $opts['refuse'] ?? null);
 
         $got = $body['access_token'] ?? null;
         if (200 !== $status || !$got) {
@@ -132,7 +133,13 @@ class AzureSecretsProvider implements Provider
         $url = rtrim($vaulturl, '/') . '/secrets/' . Name::flatname($name, '-')
             . '?api-version=' . (($this->opts['apiversion'] ?? null) ?: '7.4');
 
-        [$status, $body] = fetchjson('GET', $url, ['Authorization: Bearer ' . $this->livetoken]);
+        [$status, $body] = fetchjson(
+            'GET',
+            $url,
+            ['Authorization: Bearer ' . $this->livetoken],
+            null,
+            $this->opts['refuse'] ?? null
+        );
 
         if (404 === $status) {
             return null;

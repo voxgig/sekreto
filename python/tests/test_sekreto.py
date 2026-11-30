@@ -70,9 +70,24 @@ sys.path.insert(0, os.path.join(omnihome(), 'python'))
 from voxgig_omni import makeRunner  # noqa: E402
 
 
+def refuser(methods):
+    """A case's `refuse` lists the methods refused, each as
+    `refused <method> <url>`."""
+    if methods is None:
+        return None
+
+    def refuse(method, url):
+        return Exception('refused ' + method + ' ' + url) if method in methods else None
+
+    return refuse
+
+
 def chainof(spec):
     """Build a Sekreto from the spec's declarative chain description."""
-    return Sekreto({'plugins': ALL, 'providers': spec['chain'], 'cache': False})
+    return Sekreto({
+        'plugins': ALL, 'providers': spec['chain'], 'cache': False,
+        'refuse': refuser(spec.get('refuse')),
+    })
 
 
 R = makeRunner(specfile('sekreto.json'))('sekreto')

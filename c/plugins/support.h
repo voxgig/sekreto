@@ -89,8 +89,10 @@ typedef struct {
   sek_json *body;
 } sek_answer;
 
+/* `refuse`, when it holds a function, is asked first; its message is
+ * returned as it is, before anything is opened. */
 sek_err sek_fetchjson(sek_pool *pool, const char *method, const char *url, const sek_map *headers,
-                      const char *body, sek_answer *out);
+                      const char *body, const sek_refuse *refuse, sek_answer *out);
 
 /* ---- tls ----------------------------------------------------------- */
 

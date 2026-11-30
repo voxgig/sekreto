@@ -33,6 +33,7 @@ import java.io.PrintStream
 import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.ProviderSpec
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.plugins.Plugins
 import com.voxgig.sekreto.sekreto
 import java.net.URI
@@ -207,6 +208,13 @@ private fun flag(args: Array<String>, name: String): String {
     return if (-1 == at || at + 1 >= args.size) "" else args[at + 1]
 }
 
+// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+// test/integration.sh drives the `refuse` option end to end.
+private fun refusing(listed: String?): Refuse? = listed?.let { given ->
+    val methods = given.split(",").map { it.trim() }
+    Refuse { method, url -> if (method in methods) RuntimeException("refused $method $url") else null }
+}
+
 private fun run(args: Array<String>): Int {
     val url = if (args.isNotEmpty()) args[0] else "http://127.0.0.1:8099/whoami"
 
@@ -216,7 +224,7 @@ private fun run(args: Array<String>): Int {
     // from whichever provider happens to answer first.
     val store = flag(args, "--store")
 
-    val secrets = sekreto(chainfor(source), Plugins.ALL)
+    val secrets = sekreto(chainfor(source), Plugins.ALL, refuse = refusing(System.getenv("SEKRETO_REFUSE")))
 
     val token = try {
         if (store.isEmpty()) secrets.get("api.token") else secrets.getfrom(store, "api.token")

@@ -223,6 +223,8 @@ type Options struct {
 	// and a kind it did not pass is unknown to this Sekreto.
 	Plugins []plugin.Definition
 	NoCache bool
+	// Refuse is handed to every provider built from a spec.
+	Refuse Refuse
 }
 
 // entry is one provider in the chain, under the store name it answers to,
@@ -285,6 +287,7 @@ type Sekreto struct {
 
 	entries []entry
 	docache bool
+	refuse  Refuse
 	mu      sync.Mutex
 	cache   []cached
 	// Every value ever resolved, for Redact. Kept independently of the
@@ -315,6 +318,7 @@ func New(options *Options) (*Sekreto, error) {
 		catalog: catalog,
 		entries: []entry{},
 		docache: !opts.NoCache,
+		refuse:  opts.Refuse,
 	}
 
 	for _, spec := range opts.Providers {
@@ -376,6 +380,9 @@ func (sek *Sekreto) declare(spec *ProviderSpec) (entry, error) {
 	options, err := OptionsOf(spec)
 	if nil != err {
 		return entry{}, err
+	}
+	if nil != sek.refuse {
+		options[RefuseOption] = sek.refuse
 	}
 
 	// Load runs the definition's Define, which builds the provider from

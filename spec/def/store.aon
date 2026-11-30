@@ -200,6 +200,100 @@ getfrom: set: [
     }
     err: 'sekreto: not a valid http(s) address: http://[::1'
   }
+
+  # Every request a plugin sends asks `refuse` first: token logins as
+  # well as reads. One case per kind that speaks HTTP, each refused at
+  # its first request; see the resolve group for what `refuse` means.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', auth: { method: 'approle', roleid: 'r', secretid: 's' } } ]
+      refuse: [ 'POST' ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://127[.]0[.]0[.]1:1/v1/auth/approle/login$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'boru', addr: 'http://127.0.0.1:1', token: 't' } ]
+      refuse: [ 'GET' ]
+      store: 'boru'
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api[.]token$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'awssecrets', addr: 'http://127.0.0.1:1', region: 'us-east-1', keyid: 'k', secret: 's' } ]
+      refuse: [ 'POST' ]
+      store: 'awssecrets'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://127[.]0[.]0[.]1:1/$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'awsparams', addr: 'http://127.0.0.1:1', region: 'us-east-1', keyid: 'k', secret: 's' } ]
+      refuse: [ 'POST' ]
+      store: 'awsparams'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://127[.]0[.]0[.]1:1/$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'gcpsecrets', addr: 'http://127.0.0.1:1', project: 'p', token: 't' } ]
+      refuse: [ 'GET' ]
+      store: 'gcpsecrets'
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/projects/p/secrets/api_token/versions/latest:access$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'azuresecrets', vault: 'http://127.0.0.1:1', token: 't' } ]
+      refuse: [ 'GET' ]
+      store: 'azuresecrets'
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/secrets/api-token[?]api-version=7[.]4$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'azuresecrets', vault: 'http://127.0.0.1:1', loginaddr: 'http://127.0.0.1:1', tenant: 'tn', clientid: 'c', clientsecret: 's' } ]
+      refuse: [ 'POST' ]
+      store: 'azuresecrets'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://127[.]0[.]0[.]1:1/tn/oauth2/v2[.]0/token$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'onepassword', addr: 'http://127.0.0.1:1', token: 't', vault: 'v' } ]
+      refuse: [ 'GET' ]
+      store: 'onepassword'
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/vaults$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'doppler', addr: 'http://127.0.0.1:1', token: 't' } ]
+      refuse: [ 'GET' ]
+      store: 'doppler'
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v3/configs/config/secrets/download[?]format=json$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'infisical', addr: 'http://127.0.0.1:1', clientid: 'c', clientsecret: 's', project: 'w', environment: 'dev' } ]
+      refuse: [ 'POST' ]
+      store: 'infisical'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://127[.]0[.]0[.]1:1/api/v1/auth/universal-auth/login$/'
+  }
 ]
 
 
@@ -244,5 +338,16 @@ tryfrom: set: [
       name: 'api.token'
     }
     err: 'sekreto: unknown store: nosuch'
+  }
+
+  # A refused request raises here too: the store could not answer.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't' } ]
+      refuse: [ 'GET' ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
   }
 ]

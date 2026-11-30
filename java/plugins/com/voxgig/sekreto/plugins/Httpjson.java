@@ -8,6 +8,7 @@
 package com.voxgig.sekreto.plugins;
 
 import com.voxgig.sekreto.Json;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import java.io.IOException;
 import java.net.URI;
@@ -70,6 +71,19 @@ public final class Httpjson {
    * unreachable store is a store that could not answer.
    */
   public static Answer fetchjson(String method, String url, Map<String, String> headers, String body) {
+    return fetchjson(method, url, headers, body, null);
+  }
+
+  /** The same, asking `refuse` first: its exception is thrown as it is, before anything opens. */
+  public static Answer fetchjson(
+      String method, String url, Map<String, String> headers, String body, Refuse refuse) {
+    if (null != refuse) {
+      RuntimeException refused = refuse.refuse(method, url);
+      if (null != refused) {
+        throw refused;
+      }
+    }
+
     HttpRequest.Builder builder = HttpRequest.newBuilder()
         .uri(URI.create(url))
         .timeout(Duration.ofSeconds(10))

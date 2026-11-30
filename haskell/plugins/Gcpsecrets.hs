@@ -62,7 +62,7 @@ gcpsecretsprovider spec = do
                   trimslash base
                     ++ "/computeMetadata/v1/instance/service-accounts/default/token"
 
-            res <- fetchjson "GET" url [("Metadata-Flavor", "Google")] Nothing
+            res <- fetchjson "GET" url [("Metadata-Flavor", "Google")] Nothing (specrefuse spec)
 
             let got = Json.text (Json.dig (ansbody res) ["access_token"])
 
@@ -93,7 +93,13 @@ gcpsecretsprovider spec = do
                   ++ flat
                   ++ "/versions/latest:access"
 
-          res <- fetchjson "GET" url [("authorization", "Bearer " ++ token)] Nothing
+          res <-
+            fetchjson
+              "GET"
+              url
+              [("authorization", "Bearer " ++ token)]
+              Nothing
+              (specrefuse spec)
 
           if 404 == ansstatus res
             then pure Nothing

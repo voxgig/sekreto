@@ -21,7 +21,8 @@ namespace Sekreto
 The whole config is downloaded once - Doppler's own bulk endpoint - and
 answered from memory, like a remote .env: `api.token` is the `API_TOKEN`
 entry. A FAILED LOAD CACHES NOTHING, so it is retried. -/
-def dopplerprovider (token project config addr : String := "") : IO Provider := do
+def dopplerprovider (token project config addr : String := "")
+    (refuse : Option Refuse := none) : IO Provider := do
   let cell ← IO.mkRef (none : Option (Pairs String))
 
   let load : IO (Pairs String) := do
@@ -35,7 +36,7 @@ def dopplerprovider (token project config addr : String := "") : IO Provider := 
         (if project.isEmpty then "" else "&project=" ++ uriescape project) ++
         (if config.isEmpty then "" else "&config=" ++ uriescape config)
 
-      let res ← fetchjson "GET" url [("authorization", "Bearer " ++ token)]
+      let res ← fetchjson "GET" url [("authorization", "Bearer " ++ token)] (refuse := refuse)
 
       match OptJson.asobj res.body with
       | none => fail ("sekreto: doppler error: " ++ toString res.status)
@@ -56,6 +57,6 @@ def dopplerprovider (token project config addr : String := "") : IO Provider := 
 
 /-- The `doppler` kind. -/
 def doppler : Plugin.Definition := providerplugin "doppler" (fun spec =>
-  dopplerprovider spec.token spec.project spec.config spec.addr)
+  dopplerprovider spec.token spec.project spec.config spec.addr (refuse := spec.refuse))
 
 end Sekreto

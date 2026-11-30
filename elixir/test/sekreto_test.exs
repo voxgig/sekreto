@@ -159,8 +159,17 @@ defmodule SekretoTest do
         _other -> []
       end
 
-    Sekreto.new(chain, plugins: Plugins.all(), cache: false)
+    Sekreto.new(chain, plugins: Plugins.all(), cache: false, refuse: refuser(U.get(entry, "refuse")))
   end
+
+  @doc "A case's `refuse` lists the methods refused, each as `refused <method> <url>`."
+  def refuser(methods) when is_list(methods) do
+    fn method, url ->
+      if method in methods, do: %RuntimeError{message: "refused " <> method <> " " <> url}
+    end
+  end
+
+  def refuser(_none), do: nil
 
   @doc "The name a group's entry asks about."
   def namearg(entry), do: str(entry, "name")
