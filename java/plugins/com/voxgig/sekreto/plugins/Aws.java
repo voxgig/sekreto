@@ -16,6 +16,7 @@ import static com.voxgig.sekreto.plugins.Httpjson.trimslash;
 
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Provider;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.Support;
@@ -38,14 +39,15 @@ public final class Aws {
       new Secrets(
           Support.text(spec.get("region")), Support.text(spec.get("keyid")),
           Support.text(spec.get("secret")), Support.text(spec.get("session")),
-          Support.text(spec.get("addr"))));
+          Support.text(spec.get("addr"))).refuse(Support.refuse(spec.get("refuse"))));
 
   /** The `awsparams` kind: what `plugins` hands to Sekreto. */
   public static final Definition PARAMS = Support.providerplugin("awsparams", spec ->
       new Params(
           Support.text(spec.get("region")), Support.text(spec.get("keyid")),
           Support.text(spec.get("secret")), Support.text(spec.get("session")),
-          Support.text(spec.get("addr")), Support.text(spec.get("prefix"))));
+          Support.text(spec.get("addr")), Support.text(spec.get("prefix")))
+          .refuse(Support.refuse(spec.get("refuse"))));
 
   /** The `YYYYMMDDTHHMMSSZ` timestamp SigV4 wants, for now. */
   static String awsnow() {
@@ -97,7 +99,7 @@ public final class Aws {
 
   /** One signed call to an AWS JSON-1.1 API. */
   static Answer awscall(String region, String keyid, String secret, String session,
-      String addr, String service, String target, String payload) {
+      String addr, String service, String target, String payload, Refuse refuse) {
     Awsauth auth = awsauth(region, keyid, secret, session);
     // The China partition lives under its own suffix; every other
     // commercial region is plain amazonaws.com.
@@ -135,7 +137,7 @@ public final class Aws {
       send.put(entry.getKey(), String.valueOf(entry.getValue()));
     }
 
-    return fetchjson("POST", url, send, payload);
+    return fetchjson("POST", url, send, payload, refuse);
   }
 
   /**
@@ -170,6 +172,13 @@ public final class Aws {
     private final String secret;
     private final String session;
     private final String addr;
+    private Refuse refuse;
+
+    /** Asked before every request this provider sends; see {@link Refuse}. */
+    public Secrets refuse(Refuse refuse) {
+      this.refuse = refuse;
+      return this;
+    }
 
     public Secrets(String region, String keyid, String secret, String session, String addr) {
       this.region = region;
@@ -188,7 +197,7 @@ public final class Aws {
       payload.put("SecretId", ref.get("path"));
 
       Answer res = awscall(region, keyid, secret, session, addr,
-          "secretsmanager", "secretsmanager.GetSecretValue", Json.stringify(payload));
+          "secretsmanager", "secretsmanager.GetSecretValue", Json.stringify(payload), refuse);
 
       if (400 == res.status && awsmiss(res.body, "ResourceNotFoundException")) {
         return null;
@@ -251,6 +260,13 @@ public final class Aws {
     private final String session;
     private final String addr;
     private final String prefix;
+    private Refuse refuse;
+
+    /** Asked before every request this provider sends; see {@link Refuse}. */
+    public Params refuse(Refuse refuse) {
+      this.refuse = refuse;
+      return this;
+    }
 
     public Params(String region, String keyid, String secret, String session,
         String addr, String prefix) {
@@ -269,7 +285,7 @@ public final class Aws {
       payload.put("WithDecryption", Boolean.TRUE);
 
       Answer res = awscall(region, keyid, secret, session, addr,
-          "ssm", "AmazonSSM.GetParameter", Json.stringify(payload));
+          "ssm", "AmazonSSM.GetParameter", Json.stringify(payload), refuse);
 
       if (400 == res.status && awsmiss(res.body, "ParameterNotFound")) {
         return null;

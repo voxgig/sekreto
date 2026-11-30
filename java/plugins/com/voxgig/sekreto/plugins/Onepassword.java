@@ -15,6 +15,7 @@ import static com.voxgig.sekreto.plugins.Httpjson.headers;
 import static com.voxgig.sekreto.plugins.Httpjson.trimslash;
 
 import com.voxgig.sekreto.Provider;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.Support;
@@ -38,10 +39,18 @@ public final class Onepassword implements Provider {
   public static final Definition PLUGIN = Support.providerplugin("onepassword", spec ->
       new Onepassword(
           Support.text(spec.get("addr")), Support.text(spec.get("token")),
-          Support.text(spec.get("vault"))));
+          Support.text(spec.get("vault"))).refuse(Support.refuse(spec.get("refuse"))));
   private final String addr;
   private final String token;
   private final String vault;
+
+  private Refuse refuse;
+
+  /** Asked before every request this provider sends; see {@link Refuse}. */
+  public Onepassword refuse(Refuse refuse) {
+    this.refuse = refuse;
+    return this;
+  }
 
   private String vaultid;
 
@@ -61,7 +70,7 @@ public final class Onepassword implements Provider {
       throw new SekretoError("sekreto: onepassword: no vault");
     }
 
-    Answer res = fetchjson("GET", useaddr + "/v1/vaults", auth(), null);
+    Answer res = fetchjson("GET", useaddr + "/v1/vaults", auth(), null, refuse);
 
     if (200 != res.status || !(res.body instanceof List)) {
       throw new SekretoError("sekreto: onepassword error: " + res.status + ": listing vaults");
@@ -93,7 +102,8 @@ public final class Onepassword implements Provider {
 
     String filter = Sigv4.uriescape("title eq \"" + name + "\"");
     Answer found = fetchjson(
-        "GET", useaddr + "/v1/vaults/" + vaultid + "/items?filter=" + filter, auth(), null);
+        "GET", useaddr + "/v1/vaults/" + vaultid + "/items?filter=" + filter, auth(), null,
+        refuse);
 
     if (200 != found.status || !(found.body instanceof List)) {
       throw new SekretoError(
@@ -107,7 +117,7 @@ public final class Onepassword implements Provider {
 
     Answer item = fetchjson(
         "GET", useaddr + "/v1/vaults/" + vaultid + "/items/" + dig(items.get(0), "id"),
-        auth(), null);
+        auth(), null, refuse);
 
     if (200 != item.status) {
       throw new SekretoError(

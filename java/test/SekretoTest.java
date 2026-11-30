@@ -11,6 +11,7 @@
 import com.voxgig.omni.Runner;
 import com.voxgig.omni.Runner.RunPack;
 import com.voxgig.omni.Runner.Subject;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 // `sigv4` lives with the aws plugin - it is the crypto edge, and the core
 // of no port imports a hash function - so the suite reaches it there.
@@ -57,7 +58,19 @@ public final class SekretoTest {
     return new Sekreto(new Sekreto.Options()
         .plugins(Plugins.ALL)
         .providers(entry.get("chain"))
-        .cache(false));
+        .cache(false)
+        .refuse(refuser(entry.get("refuse"))));
+  }
+
+  // A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+  static Refuse refuser(Object methods) {
+    if (!(methods instanceof List)) {
+      return null;
+    }
+    List<?> listed = (List<?>) methods;
+    return (method, url) -> listed.contains(method)
+        ? new RuntimeException("refused " + method + " " + url)
+        : null;
   }
 
   @SuppressWarnings("unchecked")

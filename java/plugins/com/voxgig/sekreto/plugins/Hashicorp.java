@@ -19,6 +19,7 @@ import static com.voxgig.sekreto.plugins.Httpjson.trimslash;
 
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Provider;
+import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.Support;
@@ -58,13 +59,21 @@ public final class Hashicorp implements Provider {
         Support.text(spec.get("mount")),
         kv instanceof Number ? ((Number) kv).intValue() : 0,
         Support.text(spec.get("vaultnamespace")),
-        Support.map(spec.get("auth")));
+        Support.map(spec.get("auth"))).refuse(Support.refuse(spec.get("refuse")));
   });
   private final String addr;
   private final String mount;
   private final int kv;
   private final String vaultnamespace;
   private final Map<String, Object> auth;
+
+  private Refuse refuse;
+
+  /** Asked before every request this provider sends; see {@link Refuse}. */
+  public Hashicorp refuse(Refuse refuse) {
+    this.refuse = refuse;
+    return this;
+  }
 
   // The working token: a configured token is kept forever, a logged-in
   // token is renewed shortly before its lease runs out - a long-running
@@ -132,7 +141,7 @@ public final class Hashicorp implements Provider {
           "sekreto: hashicorp: unknown auth method: " + (null == method ? "" : method));
     }
 
-    Answer res = fetchjson("POST", url, baseheaders(), Json.stringify(body));
+    Answer res = fetchjson("POST", url, baseheaders(), Json.stringify(body), refuse);
 
     Object got = dig(res.body, "auth", "client_token");
     if (200 != res.status || null == got || String.valueOf(got).isEmpty()) {
@@ -160,7 +169,7 @@ public final class Hashicorp implements Provider {
     Map<String, String> requestheaders = baseheaders();
     requestheaders.put("X-Vault-Token", livetoken);
 
-    Answer res = fetchjson("GET", url, requestheaders, null);
+    Answer res = fetchjson("GET", url, requestheaders, null, refuse);
 
     if (404 == res.status) {
       return null;
