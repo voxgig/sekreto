@@ -159,6 +159,7 @@ def optionsof(spec: ProviderSpec): Value =
       "vaultkey" -> str(spec.vaultkey),
       "iterations" -> spec.iterations.map(value => VNum(value.toDouble)),
       "create" -> spec.create.map(VBool.apply),
+      "refuse" -> spec.refuse.map(VOpaque(_)),
     ),
   )
 
@@ -219,4 +220,5 @@ def specof(options: Value): ProviderSpec =
     vaultkey = optstr(options, "vaultkey"),
     iterations = options.get("iterations").flatMap(_.asDouble).map(_.toInt),
     create = options.get("create").collect { case VBool(value) => value },
+    refuse = options.get("refuse").collect { case VOpaque(found: Refuse) => found },
   )

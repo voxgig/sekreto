@@ -66,6 +66,7 @@ private[plugins] def awscall(
     service: String,
     target: String,
     payload: String,
+    refuse: Option[Refuse] = None,
 ): Answer =
   val auth = awsauth(region, keyid, secret, session)
 
@@ -97,7 +98,7 @@ private[plugins] def awscall(
     ),
   )
 
-  fetchjson("POST", url, extras ++ signed, Some(payload))
+  fetchjson("POST", url, extras ++ signed, Some(payload), refuse)
 
 /** Does this AWS error body name one of the not-found types? Those are a
   * miss; every other failure is a store that could not answer.
@@ -121,6 +122,7 @@ class Awssecrets(
     secret: Option[String] = None,
     session: Option[String] = None,
     addr: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   override def lookup(name: String): Option[String] =
@@ -135,6 +137,7 @@ class Awssecrets(
       "secretsmanager",
       "secretsmanager.GetSecretValue",
       Json.stringify(Json.obj("SecretId" -> Json.str(ref.path))),
+      refuse,
     )
 
     if 400 == res.status && awsmiss(res.body, "ResourceNotFoundException") then None
@@ -181,6 +184,7 @@ class Awsparams(
     session: Option[String] = None,
     addr: Option[String] = None,
     prefix: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   override def lookup(name: String): Option[String] =
@@ -198,6 +202,7 @@ class Awsparams(
       "ssm",
       "AmazonSSM.GetParameter",
       Json.stringify(payload),
+      refuse,
     )
 
     if 400 == res.status && awsmiss(res.body, "ParameterNotFound") then None
@@ -212,11 +217,11 @@ class Awsparams(
   * `Sekreto` that cannot build a chain entry of that kind.
   */
 val awssecrets: Definition = providerplugin("awssecrets", spec =>
-  Awssecrets(spec.region, spec.keyid, spec.secret, spec.session, spec.addr))
+  Awssecrets(spec.region, spec.keyid, spec.secret, spec.session, spec.addr, spec.refuse))
 
 /** The `awsparams` provider kind, as a voxgig/plugin definition. A consumer
   * imports this and hands it to `Sekreto`; a consumer that does not gets a
   * `Sekreto` that cannot build a chain entry of that kind.
   */
 val awsparams: Definition = providerplugin("awsparams", spec =>
-  Awsparams(spec.region, spec.keyid, spec.secret, spec.session, spec.addr, spec.prefix))
+  Awsparams(spec.region, spec.keyid, spec.secret, spec.session, spec.addr, spec.prefix, spec.refuse))

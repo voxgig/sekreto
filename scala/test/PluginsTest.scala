@@ -38,6 +38,7 @@ import com.voxgig.sekreto.BUILTINS
 import com.voxgig.sekreto.KINDS
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.ProviderSpec
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.Sekreto
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.optionsof
@@ -465,6 +466,7 @@ object PluginsTest:
     // would be lost in silence, and only for the kinds no conformance case
     // exercises.
     testcase("a provider spec survives the plugin boundary"):
+      val refusing: Refuse = (_, _) => None
       val full = ProviderSpec(
         kind = "hashicorp",
         name = Some("prod"),
@@ -514,6 +516,7 @@ object PluginsTest:
         vaultkey = Some("vk"),
         iterations = Some(1000),
         create = Some(true),
+        refuse = Some(refusing),
       )
 
       eq(full, specof(optionsof(full)), "the round trip")

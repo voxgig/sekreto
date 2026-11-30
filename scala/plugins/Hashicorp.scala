@@ -33,6 +33,7 @@ class Hashicorp(
     kvgiven: Option[Int] = None,
     vaultnamespace: Option[String] = None,
     auth: Option[AuthSpec] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   private val mount: String = mountgiven.filter(_.nonEmpty).getOrElse("secret")
@@ -81,7 +82,7 @@ class Hashicorp(
 
       case other => throw SekretoError(s"sekreto: hashicorp: unknown auth method: $other")
 
-    val res = fetchjson("POST", url, baseheaders(), Some(Json.stringify(body)))
+    val res = fetchjson("POST", url, baseheaders(), Some(Json.stringify(body)), refuse)
 
     val got = res.body.dig("auth", "client_token").text
     if 200 != res.status || !got.exists(_.nonEmpty) then
@@ -102,7 +103,7 @@ class Hashicorp(
 
     val headers = baseheaders().updated("X-Vault-Token", livetoken.getOrElse(""))
 
-    val res = fetchjson("GET", url, headers)
+    val res = fetchjson("GET", url, headers, None, refuse)
 
     if 404 == res.status then None
     else if 200 != res.status then
@@ -125,4 +126,5 @@ val hashicorp: Definition = providerplugin("hashicorp", spec =>
     spec.kv,
     spec.vaultnamespace,
     spec.auth,
+    spec.refuse,
   ))

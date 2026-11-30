@@ -23,6 +23,7 @@ import voxgig.omni.{Flags, Json, OmniError, Provider, RunPack, Runner, Subject, 
 import com.voxgig.sekreto.{
   AuthSpec,
   ProviderSpec,
+  Refuse,
   Sekreto,
   awsparam,
   envkey,
@@ -152,11 +153,19 @@ object SekretoTest:
     )
 
   /** Build a Sekreto from the spec's declarative chain description. */
+  /** A case's `refuse` lists the methods refused, each as `refused <method> <url>`. */
+  def refuser(listed: Option[List[Json]]): Option[Refuse] =
+    listed.map: methods =>
+      val names = methods.flatMap(_.asstr)
+      (method, url) =>
+        if names.contains(method) then Some(RuntimeException(s"refused $method $url")) else None
+
   def chainof(entry: Json): Sekreto =
     makesekreto(
       entry.get("chain").aslist.getOrElse(List.empty).map(specof),
       Plugins.ALL,
       cache = false,
+      refuse = refuser(entry.get("refuse").aslist),
     )
 
   /** The name a group's entry asks about. */

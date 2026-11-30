@@ -29,6 +29,7 @@ class Azuresecrets(
     loginaddr: Option[String] = None,
     imdsaddr: Option[String] = None,
     apiversion: Option[String] = None,
+    refuse: Option[Refuse] = None,
 ) extends Provider:
 
   // A configured token is kept forever; logged-in and IMDS tokens carry
@@ -55,6 +56,7 @@ class Azuresecrets(
         url,
         Map("content-type" -> "application/x-www-form-urlencoded"),
         Some(form),
+        refuse,
       )
 
       val got = res.body.dig("access_token").text
@@ -68,7 +70,7 @@ class Azuresecrets(
         "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=" +
         uriescape(RESOURCE)
 
-      val res = fetchjson("GET", imds, Map("Metadata" -> "true"))
+      val res = fetchjson("GET", imds, Map("Metadata" -> "true"), None, refuse)
 
       val got = res.body.dig("access_token").text
       if 200 != res.status || !got.exists(_.nonEmpty) then
@@ -95,7 +97,8 @@ class Azuresecrets(
     val url = trimslash(vaulturl) + "/secrets/" + flatname(name, "-") +
       "?api-version=" + first(apiversion, Some("7.4"))
 
-    val res = fetchjson("GET", url, Map("authorization" -> s"Bearer ${livetoken.getOrElse("")}"))
+    val res =
+      fetchjson("GET", url, Map("authorization" -> s"Bearer ${livetoken.getOrElse("")}"), None, refuse)
 
     if 404 == res.status then None
     else if 200 != res.status then
@@ -118,4 +121,5 @@ val azuresecrets: Definition = providerplugin("azuresecrets", spec =>
     spec.loginaddr,
     spec.imdsaddr,
     spec.apiversion,
+    spec.refuse,
   ))

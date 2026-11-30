@@ -27,6 +27,7 @@ import com.voxgig.sekreto.BUILTINS
 import com.voxgig.sekreto.KINDS
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.ProviderSpec
+import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.Sekreto
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.optionsof
@@ -404,7 +405,7 @@ fun main(args: Array<String>) {
             session = "se", project = "pj", vault = "v", tenant = "tn",
             clientid = "ci", clientsecret = "cs", loginaddr = "la", imdsaddr = "ia",
             metadataaddr = "ma", apiversion = "7.4", config = "cf",
-            environment = "dev", path = "/p",
+            environment = "dev", path = "/p", refuse = Refuse { _, _ -> null },
         )
 
         eq(full, specof(optionsof(full)), "the round trip")
@@ -412,7 +413,7 @@ fun main(args: Array<String>) {
         // Every field is set above, so nothing may be missing from the
         // options either - a field dropped from BOTH sides would round
         // trip and still be gone.
-        eq(34, optionsof(full).size, "every ProviderSpec field crossed")
+        eq(35, optionsof(full).size, "every ProviderSpec field crossed")
         eq(7, (optionsof(full)["auth"] as Map<*, *>).size, "every AuthSpec field crossed")
     }
 
