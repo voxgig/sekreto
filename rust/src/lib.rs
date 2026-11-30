@@ -11,7 +11,7 @@ pub use crate::providers::{
 };
 pub use crate::sekreto::{
     awsparam, checkname, envkey, flatname, parsedotenv, redact, storename, validname, vaultref,
-    Answer, ChainError, Options, Sekreto, SekretoError, VaultRef,
+    Answer, ChainError, Options, Refuse, Sekreto, SekretoError, VaultRef,
 };
 
 /// voxgig/plugin, re-exported: a consumer builds a custom kind with

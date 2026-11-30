@@ -11,7 +11,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{checkaddr, providerplugin, vaultref, Answer, AuthSpec, Provider, SekretoError};
+use voxgig_sekreto::{
+    checkaddr, providerplugin, vaultref, Answer, AuthSpec, Provider, Refuse, SekretoError,
+};
 use voxgig_sekreto_httpjson::json::{self, Json};
 use voxgig_sekreto_httpjson::{
     expiryseconds, fetchjson, headerrefs, renewdue, renewtime, textat, trimslash,
@@ -31,6 +33,7 @@ pub struct HashicorpProvider {
     // process must not keep presenting a token the vault already expired.
     livetoken: RefCell<Option<String>>,
     renewat: RefCell<Option<Instant>>,
+    pub refuse: Option<Refuse>,
 }
 
 impl HashicorpProvider {
@@ -109,6 +112,7 @@ impl HashicorpProvider {
             &url,
             &headerrefs(&headers),
             Some(&json::stringify(&body)),
+            self.refuse.as_ref(),
         )?;
 
         let got = textat(&response.body, &["auth", "client_token"]).unwrap_or_default();
@@ -152,7 +156,7 @@ impl Provider for HashicorpProvider {
         let mut headers = self.baseheaders();
         headers.push(("X-Vault-Token".to_string(), livetoken));
 
-        let response = fetchjson("GET", &url, &headerrefs(&headers), None)?;
+        let response = fetchjson("GET", &url, &headerrefs(&headers), None, self.refuse.as_ref())?;
 
         if 404 == response.status {
             return Ok(None);
@@ -195,6 +199,7 @@ pub fn plugin() -> Definition {
         }
 
         Ok(Rc::new(HashicorpProvider {
+            refuse: spec.refuse.clone(),
             addr: spec.addr.clone(),
             token: spec.token.clone(),
             mount: if spec.mount.is_empty() {

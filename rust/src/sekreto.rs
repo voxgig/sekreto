@@ -44,6 +44,9 @@ impl From<String> for SekretoError {
 
 pub type Answer<T> = Result<T, SekretoError>;
 
+/// Asked before each HTTP request a plugin sends; an `Err` refuses it.
+pub type Refuse = Rc<dyn Fn(&str, &str) -> Answer<()>>;
+
 pub fn validname(name: &str) -> bool {
     if name.is_empty() {
         return false;
@@ -286,6 +289,8 @@ pub struct Options {
     pub plugins: Vec<Definition>,
     pub providers: Vec<ProviderSpec>,
     pub nocache: bool,
+    /// Handed to every provider built from a spec.
+    pub refuse: Option<Refuse>,
 }
 
 struct Entry {
@@ -310,6 +315,7 @@ pub struct Sekreto {
     // an uncached Sekreto would silently disable redact() and leak secrets
     // to logs.
     seen: Vec<String>,
+    refuse: Option<Refuse>,
 }
 
 impl Sekreto {
@@ -325,6 +331,7 @@ impl Sekreto {
             docache: !options.nocache,
             cache: Vec::new(),
             seen: Vec::new(),
+            refuse: options.refuse.clone(),
         };
 
         for spec in &options.providers {
@@ -376,7 +383,16 @@ impl Sekreto {
         // A repeat keeps its STORE name and takes a numbered tag: `?` is
         // the host's own request for the lowest unused one.
         let mut declaration = Value::map();
-        declaration.set("options", optionsof(spec));
+        match &self.refuse {
+            Some(refuse) => declaration.set(
+                "options",
+                optionsof(&ProviderSpec {
+                    refuse: Some(refuse.clone()),
+                    ..spec.clone()
+                }),
+            ),
+            None => declaration.set("options", optionsof(spec)),
+        }
         if self.host.instance(&Value::str(&wanted))?.is_some() {
             declaration.set("definition", Value::str(kind));
             declaration.set("tag", Value::str("?"));

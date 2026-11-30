@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{checkaddr, envkey, providerplugin, Answer, Provider, SekretoError};
+use voxgig_sekreto::{checkaddr, envkey, providerplugin, Answer, Provider, Refuse, SekretoError};
 use voxgig_sekreto_httpjson::json::Json;
 use voxgig_sekreto_httpjson::{fetchjson, http, trimslash};
 
@@ -16,6 +16,7 @@ pub struct DopplerProvider {
     pub config: String,
     pub addr: String,
     values: RefCell<Option<BTreeMap<String, String>>>,
+    pub refuse: Option<Refuse>,
 }
 
 impl DopplerProvider {
@@ -41,7 +42,13 @@ impl DopplerProvider {
         }
 
         let bearer = format!("Bearer {}", self.token);
-        let response = fetchjson("GET", &url, &[("authorization", bearer.as_str())], None)?;
+        let response = fetchjson(
+            "GET",
+            &url,
+            &[("authorization", bearer.as_str())],
+            None,
+            self.refuse.as_ref(),
+        )?;
 
         let entries = match (response.status, &response.body) {
             (200, Some(Json::Map(entries))) => entries.clone(),
@@ -83,6 +90,7 @@ impl Provider for DopplerProvider {
 pub fn plugin() -> Definition {
     providerplugin("doppler", |spec| {
         Ok(Rc::new(DopplerProvider {
+            refuse: spec.refuse.clone(),
             token: spec.token.clone(),
             project: spec.project.clone(),
             config: spec.config.clone(),

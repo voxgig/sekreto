@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{checkaddr, envkey, providerplugin, Answer, Provider, SekretoError};
+use voxgig_sekreto::{checkaddr, envkey, providerplugin, Answer, Provider, Refuse, SekretoError};
 use voxgig_sekreto_httpjson::json::{self, Json};
 use voxgig_sekreto_httpjson::{
     expiryseconds, fetchjson, http, renewdue, renewtime, textat, trimslash,
@@ -25,6 +25,7 @@ pub struct InfisicalProvider {
     // expiresIn and is renewed shortly before it runs out.
     livetoken: RefCell<Option<String>>,
     renewat: RefCell<Option<Instant>>,
+    pub refuse: Option<Refuse>,
 }
 
 impl InfisicalProvider {
@@ -52,6 +53,7 @@ impl InfisicalProvider {
             &format!("{}/api/v1/auth/universal-auth/login", addr),
             &[("content-type", "application/json")],
             Some(&body),
+            self.refuse.as_ref(),
         )?;
 
         let got = textat(&response.body, &["accessToken"]).unwrap_or_default();
@@ -101,7 +103,13 @@ impl Provider for InfisicalProvider {
         );
 
         let bearer = format!("Bearer {}", livetoken);
-        let response = fetchjson("GET", &url, &[("authorization", bearer.as_str())], None)?;
+        let response = fetchjson(
+            "GET",
+            &url,
+            &[("authorization", bearer.as_str())],
+            None,
+            self.refuse.as_ref(),
+        )?;
 
         if 404 == response.status {
             return Ok(None);
@@ -126,6 +134,7 @@ impl Provider for InfisicalProvider {
 pub fn plugin() -> Definition {
     providerplugin("infisical", |spec| {
         Ok(Rc::new(InfisicalProvider {
+            refuse: spec.refuse.clone(),
             addr: spec.addr.clone(),
             token: spec.token.clone(),
             clientid: spec.clientid.clone(),

@@ -7,8 +7,8 @@ use voxgig_omni::{
     make_runner, Flags, Json as OmniJson, Provider as OmniProvider, RunPack, Subject,
 };
 use voxgig_sekreto::{
-    awsparam, envkey, flatname, parsedotenv, redact, validname, vaultref, Options, ProviderSpec,
-    Sekreto,
+    awsparam, envkey, flatname, parsedotenv, redact, validname, vaultref, AuthSpec, Options,
+    ProviderSpec, Refuse, Sekreto, SekretoError,
 };
 // sigv4 moved out of the core with the aws plugin: the core of no port
 // imports a hash function.
@@ -63,6 +63,25 @@ fn specof(value: &OmniJson) -> ProviderSpec {
         _ => 0,
     };
 
+    let auth = match field(value, "auth") {
+        OmniJson::Map(_) => {
+            let auth = field(value, "auth");
+            Some(AuthSpec {
+                method: text(&field(&auth, "method")),
+                mount: text(&field(&auth, "mount")),
+                role: text(&field(&auth, "role")),
+                jwt: match field(&auth, "jwt") {
+                    OmniJson::Str(jwt) => Some(jwt),
+                    _ => None,
+                },
+                jwtfile: text(&field(&auth, "jwtfile")),
+                roleid: text(&field(&auth, "roleid")),
+                secretid: text(&field(&auth, "secretid")),
+            })
+        }
+        _ => None,
+    };
+
     ProviderSpec {
         kind: text(&field(value, "kind")),
         name: text(&field(value, "name")),
@@ -85,8 +104,37 @@ fn specof(value: &OmniJson) -> ProviderSpec {
         vault: text(&field(value, "vault")),
         config: text(&field(value, "config")),
         environment: text(&field(value, "environment")),
+        auth,
+        vaultnamespace: text(&field(value, "vaultnamespace")),
+        keyid: text(&field(value, "keyid")),
+        secret: text(&field(value, "secret")),
+        session: text(&field(value, "session")),
+        tenant: text(&field(value, "tenant")),
+        clientid: text(&field(value, "clientid")),
+        clientsecret: text(&field(value, "clientsecret")),
+        loginaddr: text(&field(value, "loginaddr")),
+        imdsaddr: text(&field(value, "imdsaddr")),
+        metadataaddr: text(&field(value, "metadataaddr")),
+        apiversion: text(&field(value, "apiversion")),
+        path: text(&field(value, "path")),
         ..Default::default()
     }
+}
+
+// A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+fn refuser(value: &OmniJson) -> Option<Refuse> {
+    let methods: Vec<String> = match field(value, "refuse") {
+        OmniJson::List(entries) => entries.iter().map(text).collect(),
+        _ => return None,
+    };
+
+    Some(Rc::new(move |method: &str, url: &str| {
+        if methods.iter().any(|one| one == method) {
+            Err(SekretoError::new(format!("refused {} {}", method, url)))
+        } else {
+            Ok(())
+        }
+    }))
 }
 
 fn chainof(value: &OmniJson) -> Result<Sekreto, String> {
@@ -99,6 +147,7 @@ fn chainof(value: &OmniJson) -> Result<Sekreto, String> {
         plugins: all(),
         providers: specs,
         nocache: true,
+        refuse: refuser(value),
     })
     .map_err(|err| err.message())
 }

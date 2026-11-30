@@ -701,6 +701,7 @@ fn thechain(providers: Vec<ProviderSpec>) -> Result<Sekreto, voxgig_sekreto::Cha
         plugins: vec![minivault()],
         providers,
         nocache: true,
+        ..Default::default()
     })
 }
 

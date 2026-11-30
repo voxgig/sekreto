@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::env;
 use std::time::{Duration, Instant};
 
-use voxgig_sekreto::{Answer, SekretoError};
+use voxgig_sekreto::{Answer, Refuse, SekretoError};
 
 pub use crate::json::Json;
 
@@ -44,12 +44,19 @@ pub struct JsonResponse {
 
 /// One JSON round-trip. Network failure is always an error - an
 /// unreachable store is a store that could not answer.
+/// `refuse` is asked first; its error is answered as it is, before
+/// anything is opened.
 pub fn fetchjson(
     method: &str,
     url: &str,
     headers: &[(&str, &str)],
     body: Option<&str>,
+    refuse: Option<&Refuse>,
 ) -> Answer<JsonResponse> {
+    if let Some(refuse) = refuse {
+        refuse(method, url)?;
+    }
+
     let response = crate::http::request(method, url, headers, body)?;
 
     let parsed = crate::json::parse(&response.body);

@@ -7,7 +7,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use voxgig_plugin::catalog::Definition;
-use voxgig_sekreto::{checkaddr, checkname, providerplugin, Answer, Provider, SekretoError};
+use voxgig_sekreto::{checkaddr, checkname, providerplugin, Answer, Provider, Refuse, SekretoError};
 use voxgig_sekreto_httpjson::{fetchjson, textat, trimslash};
 
 pub struct BoruProvider {
@@ -18,6 +18,7 @@ pub struct BoruProvider {
     pub addr: String,
     pub token: String,
     pub mount: String,
+    pub refuse: Option<Refuse>,
 }
 
 impl Provider for BoruProvider {
@@ -44,6 +45,7 @@ impl Provider for BoruProvider {
                 &url,
                 &[("X-Vault-Token", self.token.as_str())],
                 None,
+                self.refuse.as_ref(),
             )?;
 
             if 404 == response.status {
@@ -128,6 +130,7 @@ fn borumiss(why: &str) -> bool {
 pub fn plugin() -> Definition {
     providerplugin("boru", |spec| {
         Ok(Rc::new(BoruProvider {
+            refuse: spec.refuse.clone(),
             command: if spec.command.is_empty() {
                 "boru".to_string()
             } else {
