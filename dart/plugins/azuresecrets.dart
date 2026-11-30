@@ -13,6 +13,7 @@ import '../src/addr.dart';
 import '../src/json.dart';
 import '../src/provider.dart';
 import '../src/sekreto.dart';
+import '../src/spec.dart';
 import '../src/support.dart';
 
 import 'httpjson.dart';
@@ -40,6 +41,7 @@ class Azuresecrets extends Provider {
   final String? loginaddr;
   final String? imdsaddr;
   final String? apiversion;
+  final Refuse? refuse;
 
   // A configured token is kept forever; logged-in and IMDS tokens carry
   // expires_in and are renewed shortly before they run out.
@@ -55,6 +57,7 @@ class Azuresecrets extends Provider {
     this.loginaddr,
     this.imdsaddr,
     this.apiversion,
+    this.refuse,
   });
 
   bool get _hasclient =>
@@ -65,7 +68,7 @@ class Azuresecrets extends Provider {
       null != clientsecret &&
       clientsecret!.isNotEmpty;
 
-  Future<String> _login() async {
+  FutureOr<String> _login() {
     if (null != token && token!.isNotEmpty) {
       return token!;
     }
@@ -81,38 +84,40 @@ class Azuresecrets extends Provider {
           '&client_secret=${uriescape(clientsecret!)}'
           '&scope=${uriescape('$RESOURCE/.default')}';
 
-      final res = await fetchjson(
+      return fetchjson(
         'POST',
         url,
         headers: {'content-type': 'application/x-www-form-urlencoded'},
         body: form,
-      );
+        refuse: refuse,
+      ).then((res) {
+        final got = res.body.dig('access_token').text;
+        if (200 != res.status || null == got || got.isEmpty) {
+          throw SekretoError('sekreto: azure login failed: ${res.status}');
+        }
 
-      final got = res.body.dig('access_token').text;
-      if (200 != res.status || null == got || got.isEmpty) {
-        throw SekretoError('sekreto: azure login failed: ${res.status}');
-      }
-
-      _renewat = renewtime(res.body.dig('expires_in'));
-      return got;
+        _renewat = renewtime(res.body.dig('expires_in'));
+        return got;
+      });
     }
 
     final imds = '${trimslash(first([imdsaddr, 'http://169.254.169.254']))}'
         '/metadata/identity/oauth2/token?api-version=2018-02-01'
         '&resource=${uriescape(RESOURCE)}';
 
-    final res = await fetchjson('GET', imds, headers: {'Metadata': 'true'});
+    return fetchjson('GET', imds, headers: {'Metadata': 'true'}, refuse: refuse)
+        .then((res) {
+      final got = res.body.dig('access_token').text;
+      if (200 != res.status || null == got || got.isEmpty) {
+        throw SekretoError(
+          'sekreto: azure: no token, no client credentials, and IMDS did not answer',
+        );
+      }
 
-    final got = res.body.dig('access_token').text;
-    if (200 != res.status || null == got || got.isEmpty) {
-      throw SekretoError(
-        'sekreto: azure: no token, no client credentials, and IMDS did not answer',
-      );
-    }
-
-    // IMDS sends expires_in as a STRING, where everyone else sends a number.
-    _renewat = renewtime(res.body.dig('expires_in'));
-    return got;
+      // IMDS sends expires_in as a STRING, where everyone else sends a number.
+      _renewat = renewtime(res.body.dig('expires_in'));
+      return got;
+    });
   }
 
   @override
@@ -130,28 +135,32 @@ class Azuresecrets extends Provider {
             : 'https://$usevault.vault.azure.net';
     checkaddr(vaulturl);
 
+    if (null == _livetoken || DateTime.now().millisecondsSinceEpoch >= _renewat) {
+      return andthen(_login(), (String got) {
+        _livetoken = got;
+        return _read(vaulturl, name);
+      });
+    }
+
     return _read(vaulturl, name);
   }
 
-  Future<String?> _read(String vaulturl, String name) async {
-    if (null == _livetoken || DateTime.now().millisecondsSinceEpoch >= _renewat) {
-      _livetoken = await _login();
-    }
-
+  Future<String?> _read(String vaulturl, String name) {
     final url = '${trimslash(vaulturl)}/secrets/${flatname(name, '-')}'
         '?api-version=${first([apiversion, '7.4'])}';
 
-    final res = await fetchjson('GET', url,
-        headers: {'authorization': 'Bearer ${_livetoken ?? ''}'});
+    return fetchjson('GET', url,
+        headers: {'authorization': 'Bearer ${_livetoken ?? ''}'}, refuse: refuse)
+        .then((res) {
+      if (404 == res.status) {
+        return null;
+      }
+      if (200 != res.status) {
+        throw SekretoError('sekreto: azure error: ${res.status}: ${bare(url)}');
+      }
 
-    if (404 == res.status) {
-      return null;
-    }
-    if (200 != res.status) {
-      throw SekretoError('sekreto: azure error: ${res.status}: ${bare(url)}');
-    }
-
-    return res.body.dig('value').text;
+      return res.body.dig('value').text;
+    });
   }
 
   @override
@@ -171,5 +180,6 @@ final Definition azuresecrets = providerplugin(
     loginaddr: spec.loginaddr,
     imdsaddr: spec.imdsaddr,
     apiversion: spec.apiversion,
+    refuse: spec.refuse,
   ),
 );

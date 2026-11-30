@@ -17,6 +17,7 @@ import '../src/json.dart';
 import '../src/provider.dart';
 import '../src/providers.dart';
 import '../src/sekreto.dart';
+import '../src/spec.dart';
 import '../src/support.dart';
 
 import 'httpjson.dart';
@@ -130,8 +131,16 @@ class Awssecrets extends Provider {
   final String? secret;
   final String? session;
   final String? addr;
+  final Refuse? refuse;
 
-  Awssecrets({this.region, this.keyid, this.secret, this.session, this.addr});
+  Awssecrets({
+    this.region,
+    this.keyid,
+    this.secret,
+    this.session,
+    this.addr,
+    this.refuse,
+  });
 
   @override
   FutureOr<String?> lookup(String name) {
@@ -151,44 +160,45 @@ class Awssecrets extends Provider {
     return _read(call, ref);
   }
 
-  Future<String?> _read(_Awscall call, VaultRef ref) async {
-    final res = await fetchjson('POST', call.url,
-        headers: call.headers, body: call.payload);
-
-    if (400 == res.status && awsmiss(res.body, 'ResourceNotFoundException')) {
-      return null;
-    }
-    if (200 != res.status) {
-      throw SekretoError('sekreto: aws secretsmanager error: ${res.status}');
-    }
-
-    final text = res.body.dig('SecretString').asstr;
-
-    if (null == text) {
-      // A binary secret has no fields to address; only the conventional
-      // `value` field can mean "the bytes themselves".
-      final binary = res.body.dig('SecretBinary').asstr;
-
-      if (null == binary || 'value' != ref.field) {
+  Future<String?> _read(_Awscall call, VaultRef ref) {
+    return fetchjson('POST', call.url,
+        headers: call.headers, body: call.payload, refuse: refuse)
+        .then((res) {
+      if (400 == res.status && awsmiss(res.body, 'ResourceNotFoundException')) {
         return null;
       }
-
-      final decoded = unbase64(binary);
-      if (null == decoded) {
-        throw SekretoError('sekreto: aws secretsmanager: undecodable secret');
+      if (200 != res.status) {
+        throw SekretoError('sekreto: aws secretsmanager error: ${res.status}');
       }
-      return decoded;
-    }
 
-    final parsed = jsonparse(text);
-    final fields = parsed.asobj;
+      final text = res.body.dig('SecretString').asstr;
 
-    if (null != fields) {
-      return fields[ref.field].text;
-    }
+      if (null == text) {
+        // A binary secret has no fields to address; only the conventional
+        // `value` field can mean "the bytes themselves".
+        final binary = res.body.dig('SecretBinary').asstr;
 
-    // A plain-string secret is the whole value; it has no named fields.
-    return 'value' == ref.field ? text : null;
+        if (null == binary || 'value' != ref.field) {
+          return null;
+        }
+
+        final decoded = unbase64(binary);
+        if (null == decoded) {
+          throw SekretoError('sekreto: aws secretsmanager: undecodable secret');
+        }
+        return decoded;
+      }
+
+      final parsed = jsonparse(text);
+      final fields = parsed.asobj;
+
+      if (null != fields) {
+        return fields[ref.field].text;
+      }
+
+      // A plain-string secret is the whole value; it has no named fields.
+      return 'value' == ref.field ? text : null;
+    });
   }
 
   // Config only, never the environment: describe() feeds the spec's sources
@@ -209,6 +219,7 @@ class Awsparams extends Provider {
   final String? session;
   final String? addr;
   final String? prefix;
+  final Refuse? refuse;
 
   Awsparams({
     this.region,
@@ -217,6 +228,7 @@ class Awsparams extends Provider {
     this.session,
     this.addr,
     this.prefix,
+    this.refuse,
   });
 
   @override
@@ -238,18 +250,19 @@ class Awsparams extends Provider {
     return _read(call);
   }
 
-  Future<String?> _read(_Awscall call) async {
-    final res = await fetchjson('POST', call.url,
-        headers: call.headers, body: call.payload);
+  Future<String?> _read(_Awscall call) {
+    return fetchjson('POST', call.url,
+        headers: call.headers, body: call.payload, refuse: refuse)
+        .then((res) {
+      if (400 == res.status && awsmiss(res.body, 'ParameterNotFound')) {
+        return null;
+      }
+      if (200 != res.status) {
+        throw SekretoError('sekreto: aws ssm error: ${res.status}');
+      }
 
-    if (400 == res.status && awsmiss(res.body, 'ParameterNotFound')) {
-      return null;
-    }
-    if (200 != res.status) {
-      throw SekretoError('sekreto: aws ssm error: ${res.status}');
-    }
-
-    return res.body.dig('Parameter', 'Value').text;
+      return res.body.dig('Parameter', 'Value').text;
+    });
   }
 
   @override
@@ -265,6 +278,7 @@ final Definition awssecrets = providerplugin(
     secret: spec.secret,
     session: spec.session,
     addr: spec.addr,
+    refuse: spec.refuse,
   ),
 );
 
@@ -278,5 +292,6 @@ final Definition awsparams = providerplugin(
     session: spec.session,
     addr: spec.addr,
     prefix: spec.prefix,
+    refuse: spec.refuse,
   ),
 );

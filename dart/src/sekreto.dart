@@ -375,6 +375,8 @@ class Sekreto {
 
   final bool _docache;
 
+  final Refuse? _refuse;
+
   /// A factory rather than a generative constructor, because the catalog is
   /// built ONCE and both fields hold the same one: an initializer list
   /// cannot share a value between two fields, and building it twice would
@@ -385,10 +387,11 @@ class Sekreto {
     List<Object?> plugins = const [],
     List<String?> names = const [],
     bool cache = true,
+    Refuse? refuse,
   }) {
     final catalog = plugin.makeCatalog(_definitions(plugins));
-    final made =
-        Sekreto._(catalog, plugin.makeHost({'catalog': catalog}), cache);
+    final made = Sekreto._(
+        catalog, plugin.makeHost({'catalog': catalog}), cache, refuse);
 
     for (var at = 0; at < providers.length; at++) {
       final given = providers[at];
@@ -410,7 +413,7 @@ class Sekreto {
     return made;
   }
 
-  Sekreto._(this.catalog, this.host, this._docache);
+  Sekreto._(this.catalog, this.host, this._docache, this._refuse);
 
   /// The catalog contents: the built-ins first, then what the caller passed.
   ///
@@ -487,7 +490,11 @@ class Sekreto {
     if (taken) {
       declaration['tag'] = '?';
     }
-    declaration['options'] = optionsof(spec);
+    final options = optionsof(spec);
+    if (null != _refuse) {
+      options['refuse'] = _refuse;
+    }
+    declaration['options'] = options;
 
     final String ref;
 
@@ -723,5 +730,6 @@ Sekreto sekreto(
   List<ProviderSpec> specs, {
   List<Object?> plugins = const [],
   bool cache = true,
+  Refuse? refuse,
 }) =>
-    Sekreto(providers: specs, plugins: plugins, cache: cache);
+    Sekreto(providers: specs, plugins: plugins, cache: cache, refuse: refuse);

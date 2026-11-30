@@ -160,7 +160,17 @@ Sekreto chainof(dynamic entry) {
     }
   }
 
-  return sekreto(specs, plugins: allplugins, cache: false);
+  return sekreto(specs,
+      plugins: allplugins, cache: false, refuse: refuser(source['refuse']));
+}
+
+/// A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+Refuse? refuser(dynamic methods) {
+  if (methods is! List) {
+    return null;
+  }
+  return (String method, String url) =>
+      methods.contains(method) ? SekretoError('refused $method $url') : null;
 }
 
 String nameof(dynamic entry) =>

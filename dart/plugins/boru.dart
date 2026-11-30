@@ -13,6 +13,7 @@ import '../src/addr.dart';
 import '../src/json.dart';
 import '../src/provider.dart';
 import '../src/sekreto.dart';
+import '../src/spec.dart';
 import '../src/support.dart';
 
 import 'httpjson.dart';
@@ -45,6 +46,7 @@ class Boru extends Provider {
   final String addr;
   final String token;
   final String mount;
+  final Refuse? refuse;
 
   Boru({
     String? command,
@@ -53,6 +55,7 @@ class Boru extends Provider {
     String? addr,
     String? token,
     String? mount,
+    this.refuse,
   })  : command = (null == command || command.isEmpty) ? 'boru' : command,
         addr = null == addr ? '' : trimslash(addr),
         token = token ?? '',
@@ -100,23 +103,24 @@ class Boru extends Provider {
     );
   }
 
-  Future<String?> _wire(String name) async {
+  Future<String?> _wire(String name) {
     // The dotted name stays one path segment: boru aliases keep dots.
     final space = namespace;
     final alias =
         (null != space && space.isNotEmpty) ? '$space/$name' : name;
     final url = '$addr/v1/$mount/data/$alias';
 
-    final res = await fetchjson('GET', url, headers: {'X-Vault-Token': token});
+    return fetchjson('GET', url, headers: {'X-Vault-Token': token}, refuse: refuse)
+        .then((res) {
+      if (404 == res.status) {
+        return null;
+      }
+      if (200 != res.status) {
+        throw SekretoError('sekreto: boru serve error: ${res.status}: $url');
+      }
 
-    if (404 == res.status) {
-      return null;
-    }
-    if (200 != res.status) {
-      throw SekretoError('sekreto: boru serve error: ${res.status}: $url');
-    }
-
-    return res.body.dig('data', 'data', 'value').text;
+      return res.body.dig('data', 'data', 'value').text;
+    });
   }
 
   @override
@@ -138,5 +142,6 @@ final Definition boru = providerplugin(
     addr: spec.addr,
     token: spec.token,
     mount: spec.mount,
+    refuse: spec.refuse,
   ),
 );

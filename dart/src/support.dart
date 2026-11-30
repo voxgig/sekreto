@@ -142,6 +142,7 @@ Map<String, dynamic> optionsof(ProviderSpec spec) {
   _put(out, 'config', spec.config);
   _put(out, 'environment', spec.environment);
   _put(out, 'path', spec.path);
+  _put(out, 'refuse', spec.refuse);
 
   return out;
 }
@@ -210,5 +211,6 @@ ProviderSpec specof(Map<String, dynamic> options) {
     config: _str(options, 'config'),
     environment: _str(options, 'environment'),
     path: _str(options, 'path'),
+    refuse: options['refuse'] is Refuse ? options['refuse'] as Refuse : null,
   );
 }
