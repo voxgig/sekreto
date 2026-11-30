@@ -146,23 +146,16 @@ lean: build
 # The suite links the libraries `build` just made, so they are compiled
 # once however many times the tests are run.
 #
-# SwiftPM leaves omni as loose object files rather than an archive, and a
-# bare `.o` on a swiftc command line is not passed to the linker, so they
-# are gathered into an archive here. Nothing is written inside the omni
-# checkout.
+# Omni's library is compiled here the way this port compiles its own, from
+# its sources, into build/: SwiftPM would link its manifest, and omni's
+# own executable, with the default linker. Nothing is written inside the
+# omni checkout.
 test: build check-core lean
 	@test -n "$(OMNI)" || { echo "sekreto: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
-	@# The library target alone: omni's own executable would need a link.
-	swift build --package-path $(OMNI)/swift --target Omni
 	rm -f build/libOmni.a
-	ar rcs build/libOmni.a $(OMNI)/swift/.build/debug/Omni.build/*.o
-	@# BOTH module paths: SwiftPM used to leave Omni.swiftmodule directly in
-	@# .build/debug and now writes it to .build/debug/Modules. Passing only
-	@# one makes the port depend on which SwiftPM the machine happens to
-	@# have, and it fails as `no such module 'Omni'` - which reads like a
-	@# missing checkout rather than a moved file.
-	$(SWIFTC) $(SWIFTLD) -I build -I $(OMNI)/swift/.build/debug \
-	  -I $(OMNI)/swift/.build/debug/Modules -L build \
+	$(SWIFTC) -emit-module -emit-library -static -module-name Omni \
+	  -emit-module-path build/Omni.swiftmodule -o build/libOmni.a $(OMNI)/swift/Sources/Omni/*.swift
+	$(SWIFTC) $(SWIFTLD) -I build -L build \
 	  -lSekretoPlugins -lSekreto -lVoxgigPlugin -lOmni -lm \
 	  -o build/sekreto-test test/SekretoTest.swift
 	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
