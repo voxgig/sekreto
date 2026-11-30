@@ -223,7 +223,7 @@ tlscheck: build/tlsprobe
 # CLI links beside it.
 coreproof: build/coreonly build/sekreto-cli build/plugintest
 	@echo "== the compilation units in build/coreonly"
-	@nm build/coreonly | sed -n 's/.* T caml\([A-Za-z0-9_]*\)__entry$$/\1/p' | sort
+	@nm build/coreonly | sed -n -E 's/.* T caml([A-Za-z0-9_]*)(__|[.$$])entry$$/\1/p' | sort
 	@echo "== what each binary links beside the C runtime"
 	@ldd build/coreonly | sed 's/^/  coreonly    /'
 	@ldd build/sekreto-cli | sed 's/^/  sekreto-cli /'

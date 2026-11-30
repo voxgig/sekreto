@@ -386,24 +386,24 @@ let pluginunits : string list =
          else None)
        (Array.to_list (Sys.readdir "plugins")))
 
-(* Every compilation unit linked into a native binary has exactly one
-   `caml<Unit>__entry` symbol. Read them back by exact name. *)
+(* Every compilation unit linked into a native binary has exactly one entry
+   symbol: `caml<Unit>__entry` up to OCaml 5.0, `caml<Unit>.entry` from 5.1
+   (`$entry` on macOS and Windows). Read them back by exact name. *)
 let unitsof (binary : string) : string list =
-  let wanted = "__entry" in
+  let entryof symbol =
+    List.find_map
+      (fun wanted ->
+        if String.starts_with ~prefix:"caml" symbol && String.ends_with ~suffix:wanted symbol
+        then Some (String.sub symbol 4 (String.length symbol - 4 - String.length wanted))
+        else None)
+      [ "__entry"; ".entry"; "$entry" ]
+  in
   sorted
     (List.filter_map
        (fun line ->
          match String.rindex_opt line ' ' with
          | None -> None
-         | Some at ->
-           let symbol = String.sub line (at + 1) (String.length line - at - 1) in
-           if
-             String.starts_with ~prefix:"caml" symbol
-             && String.ends_with ~suffix:wanted symbol
-           then
-             Some
-               (String.sub symbol 4 (String.length symbol - 4 - String.length wanted))
-           else None)
+         | Some at -> entryof (String.sub line (at + 1) (String.length line - at - 1)))
        (lines ("nm " ^ Filename.quote binary)))
 
 let () =
