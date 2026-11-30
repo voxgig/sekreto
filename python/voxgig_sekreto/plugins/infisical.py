@@ -39,6 +39,7 @@ class InfisicalProvider(Provider):
             writejson(
                 {'clientId': self.opts['clientid'], 'clientSecret': self.opts['clientsecret']}
             ),
+            self.opts.get('refuse'),
         )
 
         got = (body or {}).get('accessToken')
@@ -67,7 +68,10 @@ class InfisicalProvider(Provider):
                + '&environment=' + urlpart(environment)
                + '&secretPath=' + urlpart(self.opts.get('path') or '/'))
 
-        status, body = fetchjson('GET', url, {'authorization': 'Bearer ' + self.livetoken})
+        status, body = fetchjson(
+            'GET', url, {'authorization': 'Bearer ' + self.livetoken}, None,
+            self.opts.get('refuse'),
+        )
 
         if 404 == status:
             return None

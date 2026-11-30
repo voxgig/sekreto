@@ -466,6 +466,192 @@
               "name": "api.token",
               "store": "hashicorp"
             }
+          },
+          {
+            "err": "/^refused POST http://127[.]0[.]0[.]1:1/v1/auth/approle/login$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "auth": {
+                    "method": "approle",
+                    "roleid": "r",
+                    "secretid": "s"
+                  },
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api[.]token$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "boru",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ],
+              "store": "boru"
+            }
+          },
+          {
+            "err": "/^refused POST http://127[.]0[.]0[.]1:1/$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "keyid": "k",
+                  "kind": "awssecrets",
+                  "region": "us-east-1",
+                  "secret": "s"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "awssecrets"
+            }
+          },
+          {
+            "err": "/^refused POST http://127[.]0[.]0[.]1:1/$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "keyid": "k",
+                  "kind": "awsparams",
+                  "region": "us-east-1",
+                  "secret": "s"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "awsparams"
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/projects/p/secrets/api_token/versions/latest:access$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "gcpsecrets",
+                  "project": "p",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ],
+              "store": "gcpsecrets"
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/secrets/api-token[?]api-version=7[.]4$/",
+            "in": {
+              "chain": [
+                {
+                  "kind": "azuresecrets",
+                  "token": "t",
+                  "vault": "http://127.0.0.1:1"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ],
+              "store": "azuresecrets"
+            }
+          },
+          {
+            "err": "/^refused POST http://127[.]0[.]0[.]1:1/tn/oauth2/v2[.]0/token$/",
+            "in": {
+              "chain": [
+                {
+                  "clientid": "c",
+                  "clientsecret": "s",
+                  "kind": "azuresecrets",
+                  "loginaddr": "http://127.0.0.1:1",
+                  "tenant": "tn",
+                  "vault": "http://127.0.0.1:1"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "azuresecrets"
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/vaults$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "onepassword",
+                  "token": "t",
+                  "vault": "v"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ],
+              "store": "onepassword"
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v3/configs/config/secrets/download[?]format=json$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "doppler",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ],
+              "store": "doppler"
+            }
+          },
+          {
+            "err": "/^refused POST http://127[.]0[.]0[.]1:1/api/v1/auth/universal-auth/login$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "clientid": "c",
+                  "clientsecret": "s",
+                  "environment": "dev",
+                  "kind": "infisical",
+                  "project": "w"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "infisical"
+            }
           }
         ]
       },
@@ -831,6 +1017,28 @@
                 }
               ],
               "name": "api.token"
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "token": "t"
+                },
+                {
+                  "kind": "memory",
+                  "values": {
+                    "API_TOKEN": "T"
+                  }
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
             }
           }
         ]
@@ -1268,6 +1476,23 @@
               "name": "api.token",
               "store": "nosuch"
             }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ],
+              "store": "hashicorp"
+            }
           }
         ]
       },
@@ -1300,6 +1525,28 @@
               "name": "api.token"
             },
             "out": "__NULL__"
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "token": "t"
+                },
+                {
+                  "kind": "memory",
+                  "values": {
+                    "API_TOKEN": "T"
+                  }
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
           }
         ]
       },

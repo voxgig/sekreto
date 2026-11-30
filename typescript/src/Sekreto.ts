@@ -2,7 +2,7 @@
 import { checktag, formatref, makecatalog, makehost } from '@voxgig/plugin'
 import type { Catalog, Definition, Host } from '@voxgig/plugin'
 
-import { ERROR_CODE, PROVIDER_EXPORT, Provider, ProviderSpec } from './provider/support'
+import { ERROR_CODE, PROVIDER_EXPORT, Provider, ProviderSpec, Refuse } from './provider/support'
 import { BUILTINS, KINDS } from './provider/builtin'
 
 export type Name = string
@@ -15,6 +15,9 @@ export type SekretoOptions = {
    * kind it did not pass is unknown to this Sekreto. */
   plugins?: Definition[]
   cache?: boolean
+  /** Asked before every HTTP request a plugin sends; handed to every
+   * provider this Sekreto builds from a spec. */
+  refuse?: Refuse
 }
 
 export class SekretoError extends Error {
@@ -205,6 +208,7 @@ export class Sekreto {
 
   private entries: Entry[]
   private docache: boolean
+  private refuse?: Refuse
   private cache: Cached[]
   // Every value ever resolved, for redact(). Kept independently of the
   // read cache so that redaction still works when cache is off - otherwise
@@ -216,6 +220,7 @@ export class Sekreto {
 
     this.catalog = makecatalog(BUILTINS.concat(opts.plugins || []))
     this.host = makehost({ catalog: this.catalog })
+    this.refuse = opts.refuse
 
     this.entries = (opts.providers || []).map((entry) => {
       if ('function' === typeof (entry as Provider).lookup) {
@@ -253,7 +258,9 @@ export class Sekreto {
       // from the spec; `activate` takes the instance live. Nothing is
       // contacted by either: a provider opens nothing until its first
       // lookup.
-      this.host.load(ref, { options: spec })
+      this.host.load(ref, {
+        options: null == this.refuse ? spec : { ...spec, refuse: this.refuse },
+      })
       this.host.activate(ref)
     } catch (err: any) {
       throw unwrap(err)

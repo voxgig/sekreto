@@ -48,13 +48,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
-def fetchjson(method, url, headers, body=None):
+def fetchjson(method, url, headers, body=None, refuse=None):
     """One JSON round-trip, returning (status, parsed-json-or-None).
 
     A 404 is a normal answer here, not an exception: callers decide on
     status. Network failure is always an error - an unreachable store is a
     store that could not answer.
+
+    `refuse(method, url)` is asked first: an exception it returns is raised
+    as it is, before anything is opened, and None lets the request go.
     """
+    refused = None if refuse is None else refuse(method, url)
+    if refused is not None:
+        raise refused
+
     data = None if body is None else body.encode('utf8')
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
 

@@ -1,7 +1,7 @@
 /* Copyright (c) 2025 Voxgig Ltd, MIT License */
 
 import {
-  ProviderSpec, Provider, SekretoError, nodemod, providerplugin, vaultref,
+  ProviderSpec, Provider, Refuse, SekretoError, nodemod, providerplugin, vaultref,
 } from '../src/provider/support'
 import { checkaddr } from '../src/provider/addr'
 import { fetchjson } from './httpjson'
@@ -14,6 +14,7 @@ export function hashicorpprovider(
     kv?: number
     vaultnamespace?: string
     auth?: ProviderSpec['auth']
+    refuse?: Refuse
   },
 ): Provider {
   const opts = options || {}
@@ -68,7 +69,7 @@ export function hashicorpprovider(
       throw new SekretoError('sekreto: hashicorp: unknown auth method: ' + String(auth.method))
     }
 
-    const res = await fetchjson('POST', url, baseheaders(), JSON.stringify(body))
+    const res = await fetchjson('POST', url, baseheaders(), JSON.stringify(body), opts.refuse)
 
     const got = res.body && res.body.auth && res.body.auth.client_token
     if (200 !== res.status || !got) {
@@ -96,7 +97,7 @@ export function hashicorpprovider(
       const headers = baseheaders()
       headers['X-Vault-Token'] = livetoken
 
-      const res = await fetchjson('GET', url, headers)
+      const res = await fetchjson('GET', url, headers, undefined, opts.refuse)
 
       if (404 === res.status) {
         return undefined
@@ -124,5 +125,6 @@ export const hashicorp = providerplugin('hashicorp', (spec: ProviderSpec) =>
     kv: spec.kv,
     vaultnamespace: spec.vaultnamespace,
     auth: spec.auth,
+    refuse: spec.refuse,
   }),
 )

@@ -1,7 +1,7 @@
 /* Copyright (c) 2025 Voxgig Ltd, MIT License */
 
 import {
-  ProviderSpec, Provider, SekretoError, checkname, providerplugin,
+  ProviderSpec, Provider, Refuse, SekretoError, checkname, providerplugin,
 } from '../src/provider/support'
 import { checkaddr } from '../src/provider/addr'
 import { fetchjson } from './httpjson'
@@ -10,6 +10,7 @@ export function onepasswordprovider(options?: {
   addr?: string
   token?: string
   vault?: string
+  refuse?: Refuse
 }): Provider {
   const opts = options || {}
 
@@ -25,7 +26,7 @@ export function onepasswordprovider(options?: {
       throw new SekretoError('sekreto: onepassword: no vault')
     }
 
-    const res = await fetchjson('GET', addr + '/v1/vaults', auth())
+    const res = await fetchjson('GET', addr + '/v1/vaults', auth(), undefined, opts.refuse)
 
     if (200 !== res.status || !Array.isArray(res.body)) {
       throw new SekretoError('sekreto: onepassword error: ' + res.status + ': listing vaults')
@@ -59,6 +60,8 @@ export function onepasswordprovider(options?: {
         'GET',
         addr + '/v1/vaults/' + vaultid + '/items?filter=' + filter,
         auth(),
+        undefined,
+        opts.refuse,
       )
 
       if (200 !== found.status || !Array.isArray(found.body)) {
@@ -73,6 +76,8 @@ export function onepasswordprovider(options?: {
         'GET',
         addr + '/v1/vaults/' + vaultid + '/items/' + found.body[0].id,
         auth(),
+        undefined,
+        opts.refuse,
       )
 
       if (200 !== item.status) {

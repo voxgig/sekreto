@@ -46,7 +46,9 @@ class GcpsecretsProvider(Provider):
         url = (self.metadataaddr().rstrip('/')
                + '/computeMetadata/v1/instance/service-accounts/default/token')
 
-        status, body = fetchjson('GET', url, {'Metadata-Flavor': 'Google'})
+        status, body = fetchjson(
+            'GET', url, {'Metadata-Flavor': 'Google'}, None, self.opts.get('refuse')
+        )
 
         got = (body or {}).get('access_token')
         if 200 != status or not got:
@@ -71,7 +73,10 @@ class GcpsecretsProvider(Provider):
         url = (addr.rstrip('/') + '/v1/projects/' + project + '/secrets/'
                + flatname(name, '_') + '/versions/latest:access')
 
-        status, body = fetchjson('GET', url, {'authorization': 'Bearer ' + self.livetoken})
+        status, body = fetchjson(
+            'GET', url, {'authorization': 'Bearer ' + self.livetoken}, None,
+            self.opts.get('refuse'),
+        )
 
         if 404 == status:
             return None

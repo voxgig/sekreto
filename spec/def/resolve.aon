@@ -96,6 +96,21 @@ resolve: set: [
     }
     err: 'unsupported kv version'
   }
+
+  # So is a refused request, which raises the caller's own error. `refuse`
+  # lists the methods refused, as `refused <method> <url>`, before any
+  # connection: no server is needed.
+  {
+    in: {
+      chain: [
+        { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't' }
+        { kind: 'memory', values: { API_TOKEN: 'T' } }
+      ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
+  }
 ]
 
 
@@ -115,5 +130,17 @@ trysecret: set: [
       name: 'api.token'
     }
     out: '__NULL__'
+  }
+
+  {
+    in: {
+      chain: [
+        { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't' }
+        { kind: 'memory', values: { API_TOKEN: 'T' } }
+      ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
   }
 ]

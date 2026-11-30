@@ -1,6 +1,6 @@
 /* Copyright (c) 2025 Voxgig Ltd, MIT License */
 
-import { ProviderSpec, Provider, SekretoError, envkey, providerplugin } from '../src/provider/support'
+import { ProviderSpec, Provider, Refuse, SekretoError, envkey, providerplugin } from '../src/provider/support'
 import { checkaddr } from '../src/provider/addr'
 import { fetchjson } from './httpjson'
 
@@ -9,6 +9,7 @@ export function dopplerprovider(options?: {
   project?: string
   config?: string
   addr?: string
+  refuse?: Refuse
 }): Provider {
   const opts = options || {}
 
@@ -30,9 +31,8 @@ export function dopplerprovider(options?: {
       url += '&config=' + encodeURIComponent(opts.config)
     }
 
-    const res = await fetchjson('GET', url, {
-      authorization: 'Bearer ' + (opts.token || ''),
-    })
+    const res = await fetchjson(
+      'GET', url, { authorization: 'Bearer ' + (opts.token || '') }, undefined, opts.refuse)
 
     if (200 !== res.status || !res.body || 'object' !== typeof res.body) {
       throw new SekretoError('sekreto: doppler error: ' + res.status)

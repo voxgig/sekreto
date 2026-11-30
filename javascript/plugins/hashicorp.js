@@ -75,7 +75,7 @@ function hashicorpprovider(addr, token, options) {
       throw new SekretoError('sekreto: hashicorp: unknown auth method: ' + String(auth.method))
     }
 
-    const res = await fetchjson('POST', url, baseheaders(), JSON.stringify(body))
+    const res = await fetchjson('POST', url, baseheaders(), JSON.stringify(body), opts.refuse)
 
     const got = res.body && res.body.auth && res.body.auth.client_token
     if (200 !== res.status || !got) {
@@ -103,7 +103,7 @@ function hashicorpprovider(addr, token, options) {
       const headers = baseheaders()
       headers['X-Vault-Token'] = livetoken
 
-      const res = await fetchjson('GET', url, headers)
+      const res = await fetchjson('GET', url, headers, undefined, opts.refuse)
 
       if (404 === res.status) {
         return undefined
@@ -130,6 +130,7 @@ const hashicorp = providerplugin('hashicorp', (spec) =>
     kv: spec.kv,
     vaultnamespace: spec.vaultnamespace,
     auth: spec.auth,
+    refuse: spec.refuse,
   }),
 )
 

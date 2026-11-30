@@ -48,7 +48,8 @@ function boruprovider(options) {
         const alias = opts.namespace ? opts.namespace + '/' + name : name
         const url = addr + '/v1/' + mount + '/data/' + alias
 
-        const res = await fetchjson('GET', url, { 'X-Vault-Token': opts.token || '' })
+        const res = await fetchjson(
+          'GET', url, { 'X-Vault-Token': opts.token || '' }, undefined, opts.refuse)
 
         if (404 === res.status) {
           return undefined
@@ -119,6 +120,7 @@ const boru = providerplugin('boru', (spec) =>
     addr: spec.addr,
     token: spec.token,
     mount: spec.mount,
+    refuse: spec.refuse,
   }),
 )
 

@@ -33,9 +33,8 @@ function dopplerprovider(options) {
       url += '&config=' + encodeURIComponent(opts.config)
     }
 
-    const res = await fetchjson('GET', url, {
-      authorization: 'Bearer ' + (opts.token || ''),
-    })
+    const res = await fetchjson(
+      'GET', url, { authorization: 'Bearer ' + (opts.token || '') }, undefined, opts.refuse)
 
     if (200 !== res.status || !res.body || 'object' !== typeof res.body) {
       throw new SekretoError('sekreto: doppler error: ' + res.status)

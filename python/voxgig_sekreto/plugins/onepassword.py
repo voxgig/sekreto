@@ -27,7 +27,9 @@ class OnepasswordProvider(Provider):
         if '' == want:
             raise SekretoError('sekreto: onepassword: no vault')
 
-        status, body = fetchjson('GET', addr + '/v1/vaults', self.authheaders())
+        status, body = fetchjson(
+            'GET', addr + '/v1/vaults', self.authheaders(), None, self.opts.get('refuse')
+        )
 
         if 200 != status or not isinstance(body, list):
             raise SekretoError(
@@ -56,6 +58,8 @@ class OnepasswordProvider(Provider):
             'GET',
             addr + '/v1/vaults/' + self.vaultid + '/items?filter=' + filterpart,
             self.authheaders(),
+            None,
+            self.opts.get('refuse'),
         )
 
         if 200 != status or not isinstance(found, list):
@@ -70,6 +74,8 @@ class OnepasswordProvider(Provider):
             'GET',
             addr + '/v1/vaults/' + self.vaultid + '/items/' + str(found[0].get('id')),
             self.authheaders(),
+            None,
+            self.opts.get('refuse'),
         )
 
         if 200 != status:

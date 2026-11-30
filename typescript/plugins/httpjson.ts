@@ -1,6 +1,6 @@
 /* Copyright (c) 2025 Voxgig Ltd, MIT License */
 
-import { SekretoError } from '../src/provider/support'
+import { Refuse, SekretoError } from '../src/provider/support'
 
 const HTTP_TIMEOUT_MS = 10000
 
@@ -11,7 +11,15 @@ export async function fetchjson(
   url: string,
   headers: Record<string, string>,
   body?: string,
+  refuse?: Refuse,
 ): Promise<{ status: number; body: any }> {
+  // Outside the try below: a refusal is the caller's error, never a
+  // "cannot reach".
+  const refused = null == refuse ? undefined : refuse(method, url)
+  if (null != refused) {
+    throw refused
+  }
+
   let res: Response
   try {
     res = await fetch(url, {

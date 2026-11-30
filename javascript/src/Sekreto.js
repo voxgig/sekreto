@@ -335,6 +335,10 @@ class Sekreto {
     )
     this.host = makehost({ catalog: this.catalog })
 
+    // Asked before every HTTP request a plugin sends; handed to every
+    // provider built from a spec.
+    this.refuse = opts.refuse
+
     this.entries = (opts.providers || []).map((entry) => {
       if (entry && 'function' === typeof entry.lookup) {
         return { store: storename(entry), ref: '', provider: entry }
@@ -384,7 +388,9 @@ class Sekreto {
       // from the spec; `activate` takes the instance live. Nothing is
       // contacted by either: a provider opens nothing until its first
       // lookup.
-      this.host.load(ref, { options: spec })
+      this.host.load(ref, {
+        options: null == this.refuse ? spec : { ...spec, refuse: this.refuse },
+      })
       this.host.activate(ref)
     } catch (err) {
       throw unwrap(err)

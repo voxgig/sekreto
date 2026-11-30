@@ -33,7 +33,8 @@ class DopplerProvider(Provider):
             url += '&config=' + urlpart(self.opts['config'])
 
         status, body = fetchjson(
-            'GET', url, {'authorization': 'Bearer ' + (self.opts.get('token') or '')}
+            'GET', url, {'authorization': 'Bearer ' + (self.opts.get('token') or '')}, None,
+            self.opts.get('refuse'),
         )
 
         if 200 != status or not isinstance(body, dict):
