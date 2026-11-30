@@ -30,9 +30,10 @@ PLUGIN = $(shell \
 SWIFTC ?= swiftc
 
 # Swift 5.10 links with gold by default, and gold left binutils in 2.44:
-# Ubuntu 26.04 has none. The toolchain carries its own lld, so every link
-# here names it and the system's linkers stop mattering.
-SWIFTLD ?= -use-ld=lld
+# Ubuntu 26.04 has none, and the lld the toolchain carries loads a
+# libxml2.so.2 that 26.04 does not have either. GNU ld comes with every C
+# toolchain, so every link here names it.
+SWIFTLD ?= -use-ld=bfd
 
 # ../.plugin is SHARED with the other ports whose `deps` clones plugin's
 # main when they find nothing, and the integration job builds every port on
