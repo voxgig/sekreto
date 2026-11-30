@@ -131,8 +131,13 @@ func fetchjson(
   _ method: String,
   _ url: String,
   _ headers: Ordered<String> = Ordered<String>(),
-  _ body: String? = nil
+  _ body: String? = nil,
+  _ refuse: Refuse? = nil
 ) throws -> Answer {
+  if let refused = refuse?(method, url) {
+    throw refused
+  }
+
   guard let target = URL(string: url) else {
     throw SekretoError("sekreto: cannot reach \(bare(url)): not a usable address")
   }

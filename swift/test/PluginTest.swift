@@ -442,8 +442,8 @@ let WHOLESPEC = [
   "addr", "apiversion", "auth", "backend", "clientid", "clientsecret",
   "command", "config", "dir", "environment", "file", "home", "imdsaddr",
   "keyid", "kind", "kv", "loginaddr", "metadataaddr", "mount", "name",
-  "namespace", "path", "prefix", "profile", "project", "reason", "region",
-  "secret", "session", "tenant", "token", "values", "vault",
+  "namespace", "path", "prefix", "profile", "project", "reason", "refuse",
+  "region", "secret", "session", "tenant", "token", "values", "vault",
   "vaultnamespace",
 ].sorted()
 
@@ -463,7 +463,7 @@ func everyspecfieldsurvivestheroundtrip() throws {
     home: "h", region: "rg", keyid: "ki", secret: "sc", session: "ss",
     project: "pj", vault: "vl", tenant: "tn", clientid: "ci", clientsecret: "cs",
     loginaddr: "la", imdsaddr: "ia", metadataaddr: "ma", apiversion: "av",
-    config: "cf", environment: "ev", path: "p")
+    config: "cf", environment: "ev", path: "p", refuse: { _, _ in nil })
 
   let there = optionsof(spec)
 

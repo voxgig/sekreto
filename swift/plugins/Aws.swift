@@ -73,7 +73,8 @@ func awscall(
   _ addr: String?,
   _ service: String,
   _ target: String,
-  _ payload: String
+  _ payload: String,
+  _ refuse: Refuse? = nil
 ) throws -> Answer {
   let auth = try awsauth(region, keyid, secret, session)
 
@@ -108,7 +109,7 @@ func awscall(
     headers[key] = value
   }
 
-  return try fetchjson("POST", url, headers, payload)
+  return try fetchjson("POST", url, headers, payload, refuse)
 }
 
 /// Does this AWS error body name one of the not-found types? Those are a
@@ -137,19 +138,22 @@ public final class AwssecretsProvider: Provider {
   private let secret: String?
   private let session: String?
   private let addr: String?
+  private let refuse: Refuse?
 
   public init(
     region: String? = nil,
     keyid: String? = nil,
     secret: String? = nil,
     session: String? = nil,
-    addr: String? = nil
+    addr: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.region = region
     self.keyid = keyid
     self.secret = secret
     self.session = session
     self.addr = addr
+    self.refuse = refuse
   }
 
   public func lookup(_ name: String) throws -> String? {
@@ -159,7 +163,8 @@ public final class AwssecretsProvider: Provider {
       region, keyid, secret, session, addr,
       "secretsmanager",
       "secretsmanager.GetSecretValue",
-      Json.stringify(Json.obj([("SecretId", .str(ref.path))]))
+      Json.stringify(Json.obj([("SecretId", .str(ref.path))])),
+      refuse
     )
 
     if 400 == res.status && awsmiss(res.body, ["ResourceNotFoundException"]) { return nil }
@@ -210,6 +215,7 @@ public final class AwsparamsProvider: Provider {
   private let session: String?
   private let addr: String?
   private let prefix: String?
+  private let refuse: Refuse?
 
   public init(
     region: String? = nil,
@@ -217,7 +223,8 @@ public final class AwsparamsProvider: Provider {
     secret: String? = nil,
     session: String? = nil,
     addr: String? = nil,
-    prefix: String? = nil
+    prefix: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.region = region
     self.keyid = keyid
@@ -225,6 +232,7 @@ public final class AwsparamsProvider: Provider {
     self.session = session
     self.addr = addr
     self.prefix = prefix
+    self.refuse = refuse
   }
 
   public func lookup(_ name: String) throws -> String? {
@@ -237,7 +245,8 @@ public final class AwsparamsProvider: Provider {
       region, keyid, secret, session, addr,
       "ssm",
       "AmazonSSM.GetParameter",
-      Json.stringify(payload)
+      Json.stringify(payload),
+      refuse
     )
 
     if 400 == res.status && awsmiss(res.body, ["ParameterNotFound"]) { return nil }
@@ -258,11 +267,11 @@ public final class AwsparamsProvider: Provider {
 public let awssecrets: Definition = providerplugin("awssecrets") { spec in
   AwssecretsProvider(
     region: spec.region, keyid: spec.keyid, secret: spec.secret,
-    session: spec.session, addr: spec.addr)
+    session: spec.session, addr: spec.addr, refuse: spec.refuse)
 }
 
 public let awsparams: Definition = providerplugin("awsparams") { spec in
   AwsparamsProvider(
     region: spec.region, keyid: spec.keyid, secret: spec.secret,
-    session: spec.session, addr: spec.addr, prefix: spec.prefix)
+    session: spec.session, addr: spec.addr, prefix: spec.prefix, refuse: spec.refuse)
 }

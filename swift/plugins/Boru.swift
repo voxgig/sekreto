@@ -38,6 +38,7 @@ public final class BoruProvider: Provider {
   private let addr: String
   private let token: String
   private let mount: String
+  private let refuse: Refuse?
 
   public init(
     command: String? = nil,
@@ -45,7 +46,8 @@ public final class BoruProvider: Provider {
     home: String? = nil,
     addr: String? = nil,
     token: String? = nil,
-    mount: String? = nil
+    mount: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.command = first(command, "boru")
     self.namespace = namespace
@@ -53,6 +55,7 @@ public final class BoruProvider: Provider {
     self.addr = trimslash(addr ?? "")
     self.token = token ?? ""
     self.mount = first(mount, "secret")
+    self.refuse = refuse
   }
 
   public func lookup(_ name: String) throws -> String? {
@@ -98,7 +101,7 @@ public final class BoruProvider: Provider {
     var headers = Ordered<String>()
     headers["X-Vault-Token"] = token
 
-    let res = try fetchjson("GET", url, headers)
+    let res = try fetchjson("GET", url, headers, nil, refuse)
 
     if 404 == res.status { return nil }
 
@@ -131,6 +134,7 @@ public let boru: Definition = providerplugin("boru") { spec in
     home: spec.home,
     addr: spec.addr,
     token: spec.token,
-    mount: spec.mount
+    mount: spec.mount,
+    refuse: spec.refuse
   )
 }

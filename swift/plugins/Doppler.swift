@@ -24,16 +24,19 @@ public final class DopplerProvider: Provider {
   private let project: String?
   private let config: String?
   private let addr: String?
+  private let refuse: Refuse?
 
   private var values: Ordered<String>?
 
   public init(
-    token: String? = nil, project: String? = nil, config: String? = nil, addr: String? = nil
+    token: String? = nil, project: String? = nil, config: String? = nil, addr: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.token = token
     self.project = project
     self.config = config
     self.addr = addr
+    self.refuse = refuse
   }
 
   private func load() throws -> Ordered<String> {
@@ -49,7 +52,7 @@ public final class DopplerProvider: Provider {
     var headers = Ordered<String>()
     headers["authorization"] = "Bearer \(token ?? "")"
 
-    let res = try fetchjson("GET", url, headers)
+    let res = try fetchjson("GET", url, headers, nil, refuse)
 
     guard 200 == res.status, let body = res.body.asmap else {
       throw SekretoError("sekreto: doppler error: \(res.status)")
@@ -79,5 +82,6 @@ public final class DopplerProvider: Provider {
 /// The kind, as a voxgig/plugin definition.
 public let doppler: Definition = providerplugin("doppler") { spec in
   DopplerProvider(
-    token: spec.token, project: spec.project, config: spec.config, addr: spec.addr)
+    token: spec.token, project: spec.project, config: spec.config, addr: spec.addr,
+    refuse: spec.refuse)
 }

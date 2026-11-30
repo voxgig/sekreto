@@ -224,6 +224,16 @@ func callapi(_ url: String, _ token: String) throws -> (Int, String) {
   return (status, body)
 }
 
+/// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+/// test/integration.sh drives the `refuse` option end to end.
+func refusing(_ listed: String?) -> Refuse? {
+  guard let listed = listed else { return nil }
+  let methods = listed.split(separator: ",", omittingEmptySubsequences: false).map {
+    $0.trimmingCharacters(in: .whitespaces)
+  }
+  return { method, url in methods.contains(method) ? SekretoError("refused \(method) \(url)") : nil }
+}
+
 func run(_ args: [String]) -> Int32 {
   let url = args.isEmpty ? "http://127.0.0.1:8099/whoami" : args[0]
 
@@ -237,7 +247,9 @@ func run(_ args: [String]) -> Int32 {
   let secrets: Sekreto
 
   do {
-    secrets = try makesekreto(chainfor(source), plugins: allplugins)
+    secrets = try makesekreto(
+      chainfor(source), plugins: allplugins,
+      refuse: refusing(ProcessInfo.processInfo.environment["SEKRETO_REFUSE"]))
   } catch {
     // Nothing has been resolved yet, so there is nothing to redact.
     FileHandle.standardError.write(Data("sekreto-cli: \(error)\n".utf8))

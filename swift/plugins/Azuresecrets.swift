@@ -37,6 +37,7 @@ public final class AzuresecretsProvider: Provider {
   private let loginaddr: String?
   private let imdsaddr: String?
   private let apiversion: String?
+  private let refuse: Refuse?
 
   private var livetoken: String?
   private var renewat: Double = Double.greatestFiniteMagnitude
@@ -49,7 +50,8 @@ public final class AzuresecretsProvider: Provider {
     clientsecret: String? = nil,
     loginaddr: String? = nil,
     imdsaddr: String? = nil,
-    apiversion: String? = nil
+    apiversion: String? = nil,
+    refuse: Refuse? = nil
   ) {
     self.vault = vault
     self.token = token
@@ -59,6 +61,7 @@ public final class AzuresecretsProvider: Provider {
     self.loginaddr = loginaddr
     self.imdsaddr = imdsaddr
     self.apiversion = apiversion
+    self.refuse = refuse
   }
 
   private func login() throws -> String {
@@ -81,7 +84,7 @@ public final class AzuresecretsProvider: Provider {
       var headers = Ordered<String>()
       headers["content-type"] = "application/x-www-form-urlencoded"
 
-      let res = try fetchjson("POST", url, headers, form)
+      let res = try fetchjson("POST", url, headers, form, refuse)
 
       let got = res.body.dig("access_token").text
 
@@ -102,7 +105,7 @@ public final class AzuresecretsProvider: Provider {
     var headers = Ordered<String>()
     headers["Metadata"] = "true"
 
-    let res = try fetchjson("GET", imds, headers)
+    let res = try fetchjson("GET", imds, headers, nil, refuse)
 
     let got = res.body.dig("access_token").text
 
@@ -139,7 +142,7 @@ public final class AzuresecretsProvider: Provider {
     var headers = Ordered<String>()
     headers["authorization"] = "Bearer \(livetoken ?? "")"
 
-    let res = try fetchjson("GET", url, headers)
+    let res = try fetchjson("GET", url, headers, nil, refuse)
 
     if 404 == res.status { return nil }
 
@@ -165,6 +168,7 @@ public let azuresecrets: Definition = providerplugin("azuresecrets") { spec in
     clientsecret: spec.clientsecret,
     loginaddr: spec.loginaddr,
     imdsaddr: spec.imdsaddr,
-    apiversion: spec.apiversion
+    apiversion: spec.apiversion,
+    refuse: spec.refuse
   )
 }
