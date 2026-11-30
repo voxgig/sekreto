@@ -29,6 +29,11 @@ PLUGIN = $(shell \
 
 SWIFTC ?= swiftc
 
+# Swift 5.10 links with gold by default, and gold left binutils in 2.44:
+# Ubuntu 26.04 has none. The toolchain carries its own lld, so every link
+# here names it and the system's linkers stop mattering.
+SWIFTLD ?= -use-ld=lld
+
 # ../.plugin is SHARED with the other ports whose `deps` clones plugin's
 # main when they find nothing, and the integration job builds every port on
 # one runner. A clone that is already there is used as it is; a checkout the
@@ -85,7 +90,7 @@ build: deps
 	$(SWIFTC) -I build -emit-module -emit-library -static -module-name SekretoPlugins \
 	  -emit-module-path build/SekretoPlugins.swiftmodule -o build/libSekretoPlugins.a \
 	  plugins/*.swift
-	$(SWIFTC) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
+	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
 	  -o build/sekreto-cli cli/Cli.swift
 
 # The core reaches no plugin.
@@ -146,7 +151,8 @@ lean: build
 # checkout.
 test: build check-core lean
 	@test -n "$(OMNI)" || { echo "sekreto: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
-	$(MAKE) -C $(OMNI)/swift build
+	@# The library target alone: omni's own executable would need a link.
+	swift build --package-path $(OMNI)/swift --target Omni
 	rm -f build/libOmni.a
 	ar rcs build/libOmni.a $(OMNI)/swift/.build/debug/Omni.build/*.o
 	@# BOTH module paths: SwiftPM used to leave Omni.swiftmodule directly in
@@ -154,11 +160,11 @@ test: build check-core lean
 	@# one makes the port depend on which SwiftPM the machine happens to
 	@# have, and it fails as `no such module 'Omni'` - which reads like a
 	@# missing checkout rather than a moved file.
-	$(SWIFTC) -I build -I $(OMNI)/swift/.build/debug \
+	$(SWIFTC) $(SWIFTLD) -I build -I $(OMNI)/swift/.build/debug \
 	  -I $(OMNI)/swift/.build/debug/Modules -L build \
 	  -lSekretoPlugins -lSekreto -lVoxgigPlugin -lOmni -lm \
 	  -o build/sekreto-test test/SekretoTest.swift
-	$(SWIFTC) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
+	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
 	  -o build/sekreto-plugintest test/PluginTest.swift
 	./build/sekreto-test
 	SEKRETO_SWIFTC=$(SWIFTC) ./build/sekreto-plugintest
