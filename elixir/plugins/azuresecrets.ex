@@ -66,7 +66,8 @@ defmodule Sekreto.Plugins.Azuresecrets do
               "POST",
               url,
               [{"content-type", "application/x-www-form-urlencoded"}],
-              form
+              form,
+              Map.get(opts, :refuse)
             )
 
           got = Json.text(Json.dig(res.body, ["access_token"]))
@@ -84,7 +85,7 @@ defmodule Sekreto.Plugins.Azuresecrets do
               "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=" <>
               Http.uriescape(@resource)
 
-          res = Httpjson.fetchjson("GET", imds, [{"Metadata", "true"}])
+          res = Httpjson.fetchjson("GET", imds, [{"Metadata", "true"}], nil, Map.get(opts, :refuse))
           got = Json.text(Json.dig(res.body, ["access_token"]))
 
           if 200 != res.status or :none == got or "" == got do
@@ -123,7 +124,13 @@ defmodule Sekreto.Plugins.Azuresecrets do
             "?api-version=" <> Providers.first([opts.apiversion, "7.4"])
 
         res =
-          Httpjson.fetchjson("GET", url, [{"authorization", "Bearer " <> Cell.get(cell).token}])
+          Httpjson.fetchjson(
+            "GET",
+            url,
+            [{"authorization", "Bearer " <> Cell.get(cell).token}],
+            nil,
+            Map.get(opts, :refuse)
+          )
 
         cond do
           404 == res.status ->
@@ -151,7 +158,8 @@ defmodule Sekreto.Plugins.Azuresecrets do
       clientsecret: spec.clientsecret,
       loginaddr: spec.loginaddr,
       imdsaddr: spec.imdsaddr,
-      apiversion: spec.apiversion
+      apiversion: spec.apiversion,
+      refuse: spec.refuse
     })
   end
 end

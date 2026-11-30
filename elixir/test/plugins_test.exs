@@ -270,7 +270,11 @@ clipassesfullset = fn ->
   src = File.read!(Path.join(PluginsTest.here(), "cli/cli.ex"))
 
   PluginsTest.holds(src, "alias Sekreto.Plugins\n", "cli.ex")
-  PluginsTest.holds(src, "Sekreto.new(chainfor(source), plugins: Plugins.all())", "cli.ex")
+  PluginsTest.holds(
+    src,
+    "Sekreto.new(chainfor(source), plugins: Plugins.all(), refuse: refusing())",
+    "cli.ex"
+  )
 end
 
 # ------------------------------------------------------- what a consumer sees

@@ -40,7 +40,7 @@ defmodule Sekreto.Plugins.Gcpsecrets do
   design; no credential rides on it, so `checkaddr` guards the Secret
   Manager address instead.
   """
-  def gcpsecrets(project, token, addr, metadataaddr) do
+  def gcpsecrets(project, token, addr, metadataaddr, refuse \\ nil) do
     cell = Cell.new(%{token: "", renewat: Httpjson.never()})
 
     usemetadataaddr = fn ->
@@ -62,7 +62,7 @@ defmodule Sekreto.Plugins.Gcpsecrets do
           Httpjson.trimslash(usemetadataaddr.()) <>
             "/computeMetadata/v1/instance/service-accounts/default/token"
 
-        res = Httpjson.fetchjson("GET", url, [{"Metadata-Flavor", "Google"}])
+        res = Httpjson.fetchjson("GET", url, [{"Metadata-Flavor", "Google"}], nil, refuse)
         got = Json.text(Json.dig(res.body, ["access_token"]))
 
         if 200 != res.status or :none == got or "" == got do
@@ -89,7 +89,13 @@ defmodule Sekreto.Plugins.Gcpsecrets do
             project <> "/secrets/" <> Sekreto.flatname(name, "_") <> "/versions/latest:access"
 
         res =
-          Httpjson.fetchjson("GET", url, [{"authorization", "Bearer " <> Cell.get(cell).token}])
+          Httpjson.fetchjson(
+            "GET",
+            url,
+            [{"authorization", "Bearer " <> Cell.get(cell).token}],
+            nil,
+            refuse
+          )
 
         cond do
           404 == res.status ->
@@ -117,5 +123,5 @@ defmodule Sekreto.Plugins.Gcpsecrets do
   end
 
   defp fromspec(%ProviderSpec{} = spec),
-    do: gcpsecrets(spec.project, spec.token, spec.addr, spec.metadataaddr)
+    do: gcpsecrets(spec.project, spec.token, spec.addr, spec.metadataaddr, spec.refuse)
 end

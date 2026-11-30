@@ -32,6 +32,22 @@ defmodule Sekreto.Cli do
 
   @lang "elixir"
 
+  # SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+  # test/integration.sh drives the `refuse:` option end to end.
+  defp refusing do
+    case System.get_env("SEKRETO_REFUSE") do
+      nil ->
+        nil
+
+      listed ->
+        methods = listed |> String.split(",") |> Enum.map(&String.trim/1)
+
+        fn method, url ->
+          if method in methods, do: %RuntimeError{message: "refused " <> method <> " " <> url}
+        end
+    end
+  end
+
   defp env(name), do: System.get_env(name) || ""
 
   defp envor(name, fallback) do
@@ -220,7 +236,7 @@ defmodule Sekreto.Cli do
 
     secrets =
       try do
-        Sekreto.new(chainfor(source), plugins: Plugins.all())
+        Sekreto.new(chainfor(source), plugins: Plugins.all(), refuse: refusing())
       rescue
         err -> throw({:fail, fail(Exception.message(err), 2)})
       end

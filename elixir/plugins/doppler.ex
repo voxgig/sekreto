@@ -38,7 +38,7 @@ defmodule Sekreto.Plugins.Doppler do
 
   The `prefix` option is not consulted by this kind.
   """
-  def doppler(token, project, config, addr) do
+  def doppler(token, project, config, addr, refuse \\ nil) do
     cell = Cell.new(:unloaded)
 
     load = fn ->
@@ -51,7 +51,7 @@ defmodule Sekreto.Plugins.Doppler do
           if("" == project, do: "", else: "&project=" <> Http.uriescape(project)) <>
           if("" == config, do: "", else: "&config=" <> Http.uriescape(config))
 
-      res = Httpjson.fetchjson("GET", url, [{"authorization", "Bearer " <> token}])
+      res = Httpjson.fetchjson("GET", url, [{"authorization", "Bearer " <> token}], nil, refuse)
       body = Json.asobj(res.body)
 
       if 200 != res.status or :none == body do
@@ -89,5 +89,5 @@ defmodule Sekreto.Plugins.Doppler do
   end
 
   defp fromspec(%ProviderSpec{} = spec),
-    do: doppler(spec.token, spec.project, spec.config, spec.addr)
+    do: doppler(spec.token, spec.project, spec.config, spec.addr, spec.refuse)
 end

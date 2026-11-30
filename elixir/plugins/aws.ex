@@ -122,7 +122,7 @@ defmodule Sekreto.Plugins.Aws do
         session: auth.session
       })
 
-    Httpjson.fetchjson("POST", url, extras ++ signed, payload)
+    Httpjson.fetchjson("POST", url, extras ++ signed, payload, Map.get(opts, :refuse))
   end
 
   @doc """
@@ -248,7 +248,8 @@ defmodule Sekreto.Plugins.Aws do
       keyid: spec.keyid,
       secret: spec.secret,
       session: spec.session,
-      addr: spec.addr
+      addr: spec.addr,
+      refuse: spec.refuse
     }
   end
 end
