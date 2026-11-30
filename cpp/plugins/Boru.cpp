@@ -27,13 +27,14 @@ class BoruProvider : public Provider {
  public:
   BoruProvider(const std::string& command, const std::string& namespace_,
                const std::string& home, const std::string& addr, const std::string& token,
-               const std::string& mount)
+               const std::string& mount, const Refuse& refuse)
       : command_(first(command, "boru")),
         namespace_(namespace_),
         home_(home),
         addr_(trimslash(addr)),
         token_(token),
-        mount_(first(mount, "secret")) {}
+        mount_(first(mount, "secret")),
+        refuse_(refuse) {}
 
   std::optional<std::string> lookup(const std::string& name) override {
     checkname(name);
@@ -79,7 +80,7 @@ class BoruProvider : public Provider {
     Ordered headers;
     headers.set("X-Vault-Token", token_);
 
-    Answer res = fetchjson("GET", url, headers);
+    Answer res = fetchjson("GET", url, headers, std::nullopt, refuse_);
 
     if (404 == res.status) return std::nullopt;
 
@@ -96,6 +97,7 @@ class BoruProvider : public Provider {
   std::string addr_;
   std::string token_;
   std::string mount_;
+  Refuse refuse_;
 };
 
 }  // namespace
@@ -107,7 +109,7 @@ bool borumiss(const std::string& why) {
 Definition boru() {
   return providerplugin("boru", [](const ProviderSpec& spec) -> std::shared_ptr<Provider> {
     return std::make_shared<BoruProvider>(spec.command, spec.namespace_, spec.home, spec.addr,
-                                          spec.token, spec.mount);
+                                          spec.token, spec.mount, spec.refuse);
   });
 }
 

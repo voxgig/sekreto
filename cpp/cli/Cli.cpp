@@ -48,6 +48,35 @@ std::string envvar(const std::string& name) {
   return (nullptr == value) ? "" : value;
 }
 
+/// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
+/// test/integration.sh drives the `refuse` option end to end.
+sekreto::Refuse refusing() {
+  const char* listed = std::getenv("SEKRETO_REFUSE");
+  if (nullptr == listed) return sekreto::Refuse();
+
+  std::vector<std::string> methods;
+  std::string text = listed;
+  size_t at = 0;
+  while (true) {
+    size_t comma = text.find(',', at);
+    std::string one = text.substr(at, std::string::npos == comma ? std::string::npos : comma - at);
+    size_t start = one.find_first_not_of(" \t");
+    size_t end = one.find_last_not_of(" \t");
+    methods.push_back(std::string::npos == start ? "" : one.substr(start, end - start + 1));
+    if (std::string::npos == comma) break;
+    at = comma + 1;
+  }
+
+  return [methods](const std::string& method, const std::string& url) -> std::exception_ptr {
+    for (const std::string& one : methods) {
+      if (one == method) {
+        return std::make_exception_ptr(std::runtime_error("refused " + method + " " + url));
+      }
+    }
+    return nullptr;
+  };
+}
+
 std::string envor(const std::string& name, const std::string& fallback) {
   std::string value = envvar(name);
   return value.empty() ? fallback : value;
@@ -222,7 +251,7 @@ int main(int argc, char** argv) {
   std::vector<sekreto::ProviderSpec> chain = chainfor(source);
 
   try {
-    sekreto::Sekreto secrets = sekreto::makesekreto(chain, sekreto::allplugins());
+    sekreto::Sekreto secrets = sekreto::makesekreto(chain, sekreto::allplugins(), true, refusing());
 
     std::string token;
 

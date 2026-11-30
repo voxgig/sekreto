@@ -172,6 +172,23 @@ sekreto::ProviderSpec specof(const J& entry) {
   return spec;
 }
 
+/// A case's `refuse` lists the methods refused, each as `refused <method> <url>`.
+sekreto::Refuse refuser(const J& methods) {
+  if (!methods.islist()) return sekreto::Refuse();
+
+  std::vector<std::string> listed;
+  for (const J& one : methods.listval) listed.push_back(strof(one));
+
+  return [listed](const std::string& method, const std::string& url) -> std::exception_ptr {
+    for (const std::string& one : listed) {
+      if (one == method) {
+        return std::make_exception_ptr(std::runtime_error("refused " + method + " " + url));
+      }
+    }
+    return nullptr;
+  };
+}
+
 /// Build a Sekreto from the spec's declarative chain description.
 ///
 /// Built INSIDE the subject, never beside it: four entries expect
@@ -186,7 +203,7 @@ sekreto::Sekreto chainof(const J& entry) {
     for (const J& one : list.listval) chain.push_back(specof(one));
   }
 
-  return sekreto::makesekreto(chain, sekreto::allplugins(), false);
+  return sekreto::makesekreto(chain, sekreto::allplugins(), false, refuser(entry.get("refuse")));
 }
 
 /// The name a group's entry asks about.

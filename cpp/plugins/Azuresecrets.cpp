@@ -24,7 +24,8 @@ class AzuresecretsProvider : public Provider {
   AzuresecretsProvider(const std::string& vault, const std::string& token,
                        const std::string& tenant, const std::string& clientid,
                        const std::string& clientsecret, const std::string& loginaddr,
-                       const std::string& imdsaddr, const std::string& apiversion)
+                       const std::string& imdsaddr, const std::string& apiversion,
+                       const Refuse& refuse)
       : vault_(vault),
         token_(token),
         tenant_(tenant),
@@ -32,7 +33,8 @@ class AzuresecretsProvider : public Provider {
         clientsecret_(clientsecret),
         loginaddr_(loginaddr),
         imdsaddr_(imdsaddr),
-        apiversion_(apiversion) {}
+        apiversion_(apiversion),
+        refuse_(refuse) {}
 
   std::optional<std::string> lookup(const std::string& name) override {
     if (vault_.empty()) throw SekretoError("sekreto: azure: no vault");
@@ -54,7 +56,7 @@ class AzuresecretsProvider : public Provider {
     Ordered headers;
     headers.set("authorization", "Bearer " + livetoken_.value_or(""));
 
-    Answer res = fetchjson("GET", url, headers);
+    Answer res = fetchjson("GET", url, headers, std::nullopt, refuse_);
 
     if (404 == res.status) return std::nullopt;
 
@@ -84,7 +86,7 @@ class AzuresecretsProvider : public Provider {
       Ordered headers;
       headers.set("content-type", "application/x-www-form-urlencoded");
 
-      Answer res = fetchjson("POST", url, headers, form);
+      Answer res = fetchjson("POST", url, headers, form, refuse_);
 
       std::optional<std::string> got = textof(res.body.get("access_token"));
 
@@ -104,7 +106,7 @@ class AzuresecretsProvider : public Provider {
     Ordered headers;
     headers.set("Metadata", "true");
 
-    Answer res = fetchjson("GET", imds, headers);
+    Answer res = fetchjson("GET", imds, headers, std::nullopt, refuse_);
 
     std::optional<std::string> got = textof(res.body.get("access_token"));
 
@@ -127,6 +129,7 @@ class AzuresecretsProvider : public Provider {
   std::string loginaddr_;
   std::string imdsaddr_;
   std::string apiversion_;
+  Refuse refuse_;
 
   std::optional<std::string> livetoken_;
   double renewat_ = NEVER;
@@ -139,7 +142,7 @@ Definition azuresecrets() {
     return std::make_shared<AzuresecretsProvider>(spec.vault, spec.token, spec.tenant,
                                                    spec.clientid, spec.clientsecret,
                                                    spec.loginaddr, spec.imdsaddr,
-                                                   spec.apiversion);
+                                                   spec.apiversion, spec.refuse);
   });
 }
 

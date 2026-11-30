@@ -342,7 +342,7 @@ std::string unknownkind(const std::string& kind, const plugin::Catalog& catalog)
 }  // namespace
 
 Sekreto::Sekreto(const SekretoOptions& options)
-    : catalog_(plugin::makecatalog()), docache_(options.cache) {
+    : catalog_(plugin::makecatalog()), docache_(options.cache), refuse_(options.refuse) {
   // Built-ins first, then the plugins, into one catalog: a plugin that
   // names a built-in kind replaces it, which is how a host substitutes an
   // implementation and never an accident, because the four names are
@@ -422,6 +422,7 @@ Sekreto::Entry Sekreto::declare(const ProviderSpec& spec) {
     // `load` runs the definition's `define`, which builds the provider from
     // the spec; `activate` takes the instance live. Nothing is contacted by
     // either: a provider opens nothing until its first lookup.
+    RefuseScope scope(refuse_ ? refuse_ : spec.refuse);
     host_->load(ref, declaration);
     host_->activate(ref);
   } catch (const plugin::PluginError& err) {
@@ -598,11 +599,13 @@ Json Sekreto::tojson() const {
 }
 
 Sekreto makesekreto(const std::vector<ProviderSpec>& specs,
-                    const std::vector<Definition>& plugins, bool cache) {
+                    const std::vector<Definition>& plugins, bool cache,
+                    const Refuse& refuse) {
   SekretoOptions options;
   options.providers = specs;
   options.plugins = plugins;
   options.cache = cache;
+  options.refuse = refuse;
 
   return Sekreto(options);
 }

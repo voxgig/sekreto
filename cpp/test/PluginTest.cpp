@@ -275,13 +275,13 @@ void theclipassesthefullset() {
   const std::string text = source("cli/Cli.cpp");
 
   truth(holds(text, "#include \"All.hpp\""), "the CLI does not include the full set");
-  truth(holds(text, "sekreto::makesekreto(chain, sekreto::allplugins());"),
+  truth(holds(text, "sekreto::makesekreto(chain, sekreto::allplugins(), true, refusing());"),
         "the CLI does not pass the full set");
 
   // ...and so is the conformance suite's, for the same reason: it builds the
   // spec's chains, and the spec names kinds from both sides of the split.
   const std::string suite = source("test/SekretoTest.cpp");
-  truth(holds(suite, "sekreto::makesekreto(chain, sekreto::allplugins(), false);"),
+  truth(holds(suite, "sekreto::makesekreto(chain, sekreto::allplugins(), false, refuser("),
         "the conformance suite does not pass the full set");
 }
 

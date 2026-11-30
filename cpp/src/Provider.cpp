@@ -250,6 +250,18 @@ Slots& slots() {
 
 }  // namespace
 
+namespace {
+
+thread_local const Refuse* loadingrefuse = nullptr;
+
+}  // namespace
+
+RefuseScope::RefuseScope(const Refuse& refuse) : previous_(loadingrefuse) {
+  loadingrefuse = &refuse;
+}
+
+RefuseScope::~RefuseScope() { loadingrefuse = previous_; }
+
 double providerslot(const std::shared_ptr<Provider>& provider) {
   Slots& one = slots();
   double ticket = one.next;
@@ -292,7 +304,9 @@ Definition providerplugin(const std::string& kind, Make make) {
     std::shared_ptr<Provider> provider;
 
     try {
-      provider = make(specof(inst.options()));
+      ProviderSpec spec = specof(inst.options());
+      if (nullptr != loadingrefuse) spec.refuse = *loadingrefuse;
+      provider = make(spec);
     } catch (const SekretoError& err) {
       // The spec pins this message byte for byte, so it travels under a
       // code the host will not rewrite and `Sekreto` takes the code back
