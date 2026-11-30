@@ -55,7 +55,7 @@ pub const DopplerProvider = struct {
         const bearer = try std.fmt.allocPrint(alloc, "Bearer {s}", .{self.token});
         const headers = [_]httpjson.Header{.{ .name = "authorization", .value = bearer }};
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url.items, &headers, null)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url.items, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };

@@ -229,7 +229,14 @@ pub fn fetchjson(
     url: []const u8,
     headers: []const Header,
     body: ?[]const u8,
+    refuse: ?sekreto.Refuse,
 ) Allocator.Error!Result {
+    if (refuse) |asked| {
+        if (try asked.ask(asked.ctx, alloc, @tagName(method), url)) |message| {
+            return .{ .err = message };
+        }
+    }
+
     var client: std.http.Client = .{ .allocator = alloc, .io = io };
     defer client.deinit();
 

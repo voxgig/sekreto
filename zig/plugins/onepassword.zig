@@ -39,7 +39,7 @@ pub const OnePasswordProvider = struct {
             .{ .name = "authorization", .value = try self.authheader(alloc) },
         };
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };
@@ -109,7 +109,7 @@ pub const OnePasswordProvider = struct {
             .{ .name = "authorization", .value = try self.authheader(alloc) },
         };
 
-        const found = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, findurl, &headers, null)) {
+        const found = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, findurl, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };
@@ -136,7 +136,7 @@ pub const OnePasswordProvider = struct {
             .{ addr, self.vaultid.?, itemid },
         );
 
-        const item = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, itemurl, &headers, null)) {
+        const item = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, itemurl, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };

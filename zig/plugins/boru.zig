@@ -76,7 +76,7 @@ pub const BoruProvider = struct {
 
         const headers = [_]httpjson.Header{.{ .name = "X-Vault-Token", .value = self.token }};
 
-        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null)) {
+        const res = switch (try httpjson.fetchjson(alloc, self.config.io, .GET, url, &headers, null, self.config.refuse)) {
             .err => |message| return .{ .err = message },
             .ok => |got| got,
         };
