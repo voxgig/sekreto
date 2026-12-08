@@ -1647,7 +1647,6 @@ fn lockfor(io: std.Io, file: []const u8) Allocator.Error!*std.Io.Mutex {
     LOCKSMUTEX.lockUncancelable(io);
     defer LOCKSMUTEX.unlock(io);
 
-
     for (LOCKS.items) |held| {
         if (std.mem.eql(u8, held.file, file)) {
             return held.lock;
