@@ -498,14 +498,11 @@ static void dofetch(void) {
     at += (size_t)wrote;
   }
 
-  if (!usetls) {
-    shutdown(sock, SHUT_WR);
-  }
-
-  /* Read to EOF. The request always carries `Connection: close`, so the
-   * server closing is the end of the body. One byte over the cap is
-   * enough to know it was exceeded; the Lua side decides what that
-   * means. */
+  /* Read to EOF: the request carries `Connection: close`, so the server
+   * closing ends the body. The write side stays open: Go's net/http
+   * cancels a request when its client half-closes, and a Node server may
+   * close before answering. One byte over the cap is enough to know it
+   * was exceeded; the Lua side decides what that means. */
   bufinit(&answer);
 
   for (;;) {
