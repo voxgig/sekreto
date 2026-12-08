@@ -92,7 +92,7 @@ check-core:
 	  echo "sekreto: the core reaches a plugin" >&2; exit 1; \
 	else echo "core: reaches no plugin"; fi
 
-test: deps check-core seam
+test: fmt-check deps check-core seam
 	@test -n "$(OMNI)" || { echo "sekreto: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
 	mkdir -p build
 	$(ZIG) -femit-bin=build/sekretotest \

@@ -341,8 +341,8 @@ make build
 build/sekreto-cli http://127.0.0.1:8099/whoami --source hashicorp
 ```
 
-`make fmt-check` is the style gate; the compiler is Zig's static analyser,
-so there is no separate linter.
+`make fmt-check` is the style gate, and `make test` runs it first. The
+compiler is Zig's static analyser, so there is no separate linter.
 
 ## API
 
