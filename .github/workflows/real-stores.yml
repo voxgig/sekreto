@@ -92,10 +92,8 @@ jobs:
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: '8.3'
-      # 1.24, not the 1.22 the go PORT is built with: boru's own module
-      # requires a newer toolchain, and building it with 1.22 fails - so
-      # every boru check silently skips and the job is green while boru
-      # was never exercised at all.
+      # The go port builds with this. boru asks for a newer Go, which its
+      # own build step fetches.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: '1.24'
@@ -244,6 +242,10 @@ jobs:
       - name: Build boru
         id: boru
         continue-on-error: true
+        # boru's go.work names a newer Go than this job's, and setup-go
+        # sets GOTOOLCHAIN=local, which refuses to fetch it.
+        env:
+          GOTOOLCHAIN: auto
         run: go build -o "$GITHUB_WORKSPACE/boru-bin" ./cmd/go/boru
         working-directory: .boru
 

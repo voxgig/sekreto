@@ -607,6 +607,10 @@ jobs:
       - name: Build boru
         id: boru
         continue-on-error: true
+        # boru's go.work names a newer Go than this job's, and setup-go
+        # sets GOTOOLCHAIN=local, which refuses to fetch it.
+        env:
+          GOTOOLCHAIN: auto
         run: go build -o "$GITHUB_WORKSPACE/boru-bin" ./cmd/go/boru
         working-directory: .boru
 
