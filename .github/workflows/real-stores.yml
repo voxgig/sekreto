@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     # Image pulls, an Infisical migration and ten toolchains. Generous,
     # because a timeout here reads as a store being broken.
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
