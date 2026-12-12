@@ -250,6 +250,14 @@ jobs:
           chmod +x /tmp/clojure-install.sh
           /tmp/clojure-install.sh --prefix "$HOME/clojure-cli"
           echo "$HOME/clojure-cli/bin" >> "$GITHUB_PATH"
+          # The first -Spath fetches the runtime. A failed fetch is retried
+          # here, where it is named, not left to empty a port's classpath.
+          cd clojure
+          for i in 1 2 3; do
+            "$HOME/clojure-cli/bin/clojure" -Spath > /dev/null && break
+            [ "$i" -lt 3 ] || exit 1
+            sleep 15
+          done
       # swift.org publishes one build per Ubuntu release, and 5.10.1 has NO
       # 24.04 build -- 24.04 support arrived with Swift 6. The 22.04 build
       # runs on 24.04, which is what ubuntu-latest is: verified, not assumed
@@ -488,6 +496,14 @@ jobs:
           chmod +x /tmp/clojure-install.sh
           /tmp/clojure-install.sh --prefix "$HOME/clojure-cli"
           echo "$HOME/clojure-cli/bin" >> "$GITHUB_PATH"
+          # The first -Spath fetches the runtime. A failed fetch is retried
+          # here, where it is named, not left to empty a port's classpath.
+          cd clojure
+          for i in 1 2 3; do
+            "$HOME/clojure-cli/bin/clojure" -Spath > /dev/null && break
+            [ "$i" -lt 3 ] || exit 1
+            sleep 15
+          done
       # swift.org publishes one build per Ubuntu release, and 5.10.1 has NO
       # 24.04 build -- 24.04 support arrived with Swift 6. The 22.04 build
       # runs on 24.04, which is what ubuntu-latest is: verified, not assumed

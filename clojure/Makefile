@@ -48,7 +48,8 @@ CLOJURE ?= clojure
 #   LIBCP   the library a consumer gets: the core plus the eleven plugin
 #           kinds.
 #
-# `-Spath` is asked once, for the runtime jars deps.edn resolves.
+# `-Spath` is asked once, for the runtime jars deps.edn resolves; `deps`
+# stops with its error if it named none.
 JARS := $(shell $(CLOJURE) -Spath 2>/dev/null | tr ':' '\n' | grep '\.jar$$' | tr '\n' ':')
 
 CORECP = $(JARS)$(PLUGIN)/clojure/src:src
@@ -63,6 +64,9 @@ deps:
 	  echo "plugin: fetching $(PLUGIN_REPO) into ../.plugin"; \
 	  git clone --quiet --depth 1 $(PLUGIN_REPO) ../.plugin; \
 	fi
+	@test -n "$(JARS)" || { \
+	  echo "no Clojure runtime: clojure -Spath named no jars. Asked again, it says:" >&2; \
+	  $(CLOJURE) -Spath >&2; exit 1; }
 
 # The library and the CLI depend on nothing but the JDK, Clojure itself and
 # voxgig/plugin.
