@@ -143,6 +143,14 @@ found in the canonical — a caller flipping its own `write` bit on the
 record it was handed — cannot be written. Record update syntax makes a
 new value and changes nothing the vault reads.
 
+`vaultrekey vault passphrase norekey {rekeyiterations = n}` changes the
+passphrase of the key the handle opened, master or restricted: a fresh
+salt, the same id, role and grants, and every other key and secret left
+as they were. The handle keeps working; the old passphrase raises from
+then on. This port writes `test/fixture/minivault-hs-rekey.skmv`, its own
+`minivault-hs.skmv` after a `vaultrekey` of each of its three keys, and
+its suite calls `vaultrekey` on a copy of every committed vault.
+
 **Where the crypto comes from, and why there is a second C file.** GHC's
 boot libraries carry no cryptography whatever, and the no-new-package
 rule stands, so the four primitives come from the OpenSSL this port
