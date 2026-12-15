@@ -14,6 +14,7 @@ import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.plugins.GrantSpec
 import com.voxgig.sekreto.plugins.MASTERKEY
 import com.voxgig.sekreto.plugins.MiniVault
+import com.voxgig.sekreto.plugins.RekeyOptions
 import com.voxgig.sekreto.plugins.VaultOptions
 import com.voxgig.sekreto.plugins.createvault
 import com.voxgig.sekreto.plugins.minivault
@@ -125,6 +126,38 @@ private fun chain(vararg providers: ProviderSpec): Sekreto =
 
 private fun show(one: com.voxgig.sekreto.plugins.VaultKeyInfo): String =
     "${one.key}/${one.master}/${one.write}/${one.grants}"
+
+/** A key record's id, salt and rounds, read straight off the bytes:
+ * what `rekey` promises about the salt is invisible through the API. */
+private data class Record(val id: String, val salt: String, val iters: Long)
+
+private fun keyrecords(file: String): List<Record> {
+    val read = java.nio.ByteBuffer.wrap(Files.readAllBytes(Path.of(file)))
+    read.position(8)
+    val out = mutableListOf<Record>()
+    var count = read.getInt().toLong() and 0xffffffffL
+    while (0 < count) {
+        val id = ByteArray(read.get().toInt() and 0xff).also { read.get(it) }
+        val salt = ByteArray(read.get().toInt() and 0xff).also { read.get(it) }
+        val iters = read.getInt().toLong() and 0xffffffffL
+        repeat(2) {
+            val ivlen = read.get().toInt() and 0xff
+            read.position(read.position() + ivlen)
+            val bloblen = read.getInt()
+            read.position(read.position() + bloblen)
+        }
+        out.add(Record(String(id, StandardCharsets.UTF_8),
+            salt.joinToString("") { "%02x".format(it) }, iters))
+        count--
+    }
+    return out
+}
+
+private fun recordof(file: String, id: String): Record? = keyrecords(file).firstOrNull { it.id == id }
+
+private fun wrong(key: String) = "sekreto: minivault: wrong passphrase for key $key, or a damaged vault"
+
+private fun bytesof(file: String): List<Byte> = Files.readAllBytes(Path.of(file)).toList()
 
 fun main(args: Array<String>) {
     if (args.isNotEmpty()) {
@@ -524,6 +557,195 @@ fun main(args: Array<String>) {
 
             openas(file, "writer", "fixture-writer").set("db.pass", "written by this port")
             eq("written by this port", master.get("db.pass"), "writer")
+        }
+    }
+
+    // --- rekey ---------------------------------------------------------
+
+    testcase("rekey retires the old passphrase and the new one opens the key") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+
+        vault.rekey("new-master")
+
+        eq(wrong(MASTERKEY), threw { openas(vault.file(), null, MASTER).get("api.token") }, "old")
+        eq("tok01", openas(vault.file(), null, "new-master").get("api.token"), "new")
+    }
+
+    testcase("rekey keeps the key id, its role, every grant and every secret") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+        vault.set("db.pass", "hunter2")
+        vault.grant(GrantSpec("ci", "ci-pass", listOf("api.token"), iterations = ROUNDS))
+        val keys = vault.keys()
+
+        vault.rekey("new-master")
+
+        val reopened = openas(vault.file(), null, "new-master")
+        eq("master/true/true/[]", show(reopened.open()), "open")
+        eq(keys, reopened.keys(), "keys")
+        eq(listOf("api.token", "db.pass"), reopened.list(), "list")
+        eq("tok01", reopened.get("api.token"), "api.token")
+        eq("hunter2", reopened.get("db.pass"), "db.pass")
+        eq(listOf(MASTERKEY, "ci"), keyrecords(vault.file()).map { it.id }, "record order")
+    }
+
+    testcase("rekey leaves every other key opening with its own passphrase") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+        vault.grant(GrantSpec("ci", "ci-pass", listOf("api.token"), iterations = ROUNDS))
+        val before = recordof(vault.file(), "ci")
+
+        vault.rekey("new-master")
+
+        eq(before, recordof(vault.file(), "ci"), "the ci record")
+        eq("tok01", openas(vault.file(), "ci", "ci-pass").get("api.token"), "ci reads")
+    }
+
+    testcase("rekey draws a fresh salt, even for the same passphrase") {
+        val vault = fresh()
+        val before = recordof(vault.file(), MASTERKEY)!!
+
+        vault.rekey(MASTER)
+
+        val after = recordof(vault.file(), MASTERKEY)!!
+        eq(false, after.salt == before.salt, "a new salt")
+        eq(before.salt.length, after.salt.length, "the same length")
+        eq(0, openas(vault.file(), null, MASTER).list().size, "opens")
+    }
+
+    testcase("rekey keeps the iteration count unless it is given one") {
+        val vault = fresh()
+
+        vault.rekey("second")
+        eq(ROUNDS.toLong(), recordof(vault.file(), MASTERKEY)!!.iters, "none")
+
+        vault.rekey("third", RekeyOptions(iterations = 0))
+        eq(ROUNDS.toLong(), recordof(vault.file(), MASTERKEY)!!.iters, "zero")
+
+        vault.rekey("fourth", RekeyOptions(iterations = 1500))
+        eq(1500L, recordof(vault.file(), MASTERKEY)!!.iters, "1500")
+        eq(emptyList<String>(), openas(vault.file(), null, "fourth").list(), "opens")
+
+        vault.rekey("fifth", RekeyOptions())
+        eq(1500L, recordof(vault.file(), MASTERKEY)!!.iters, "empty options")
+    }
+
+    testcase("rekey refuses a bad passphrase or iteration count, and changes nothing") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+        val before = bytesof(vault.file())
+
+        eq("sekreto: minivault: a rekey needs a passphrase", threw { vault.rekey("") }, "empty")
+
+        // An Int cannot carry 1.5, NaN, 2^32 or the text "1000", and a
+        // String cannot be null; a negative is what is left to refuse.
+        val badrounds =
+            "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295"
+        for (iterations in listOf(-1, Int.MIN_VALUE)) {
+            eq(badrounds, threw { vault.rekey("new-master", RekeyOptions(iterations)) }, "$iterations")
+        }
+
+        eq(before, bytesof(vault.file()), "bytes")
+        eq("tok01", vault.get("api.token"), "still reads")
+    }
+
+    testcase("rekey through a wrong passphrase raises and writes nothing") {
+        val vault = fresh()
+        val before = bytesof(vault.file())
+
+        eq(wrong(MASTERKEY), threw { openas(vault.file(), null, "not it").rekey("mine now") }, "raise")
+        eq(before, bytesof(vault.file()), "bytes")
+    }
+
+    testcase("a handle keeps working after its own rekey, and the old passphrase raises") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+
+        val other = openas(vault.file(), null, MASTER)
+        eq("tok01", other.get("api.token"), "other before")
+
+        vault.rekey("new-master")
+
+        eq("tok01", vault.get("api.token"), "get after")
+        vault.set("db.pass", "hunter2")
+        vault.close()
+        eq("hunter2", vault.get("db.pass"), "after close")
+
+        // A RAISE, never a miss: a vault that missed here would send a
+        // chain on to a weaker store.
+        eq(wrong(MASTERKEY), threw { other.get("api.token") }, "the other handle")
+        eq(wrong(MASTERKEY), threw { openas(vault.file(), null, MASTER).has("api.token") }, "has")
+    }
+
+    testcase("a restricted key rekeys itself, read-only or not") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+        vault.set("db.pass", "hunter2")
+        vault.grant(GrantSpec("ro", "ro-pass", listOf("api.token"), iterations = ROUNDS))
+        vault.grant(GrantSpec("rw", "rw-pass", listOf("db.pass"), true, ROUNDS))
+        val keys = vault.keys()
+
+        val readonly = openas(vault.file(), "ro", "ro-pass")
+        readonly.rekey("ro-new")
+        eq("tok01", readonly.get("api.token"), "ro reads")
+        eq("sekreto: minivault: key ro is read-only",
+            threw { readonly.set("api.token", "x") }, "ro refuses set")
+
+        val writable = openas(vault.file(), "rw", "rw-pass")
+        writable.rekey("rw-new", RekeyOptions(iterations = 1200))
+        writable.set("db.pass", "rotated")
+
+        eq(wrong("ro"), threw { openas(vault.file(), "ro", "ro-pass").list() }, "old ro")
+        eq("ro/false/false/[api.token]", show(openas(vault.file(), "ro", "ro-new").open()), "new ro")
+        eq(1200L, recordof(vault.file(), "rw")!!.iters, "rw rounds")
+
+        // The master's view is untouched: a rekey needs no root, and the
+        // metadata a master sealed is carried over as it was.
+        eq(keys, vault.keys(), "keys")
+        eq("rotated", vault.get("db.pass"), "db.pass")
+        eq("tok01", openas(vault.file(), null, MASTER).get("api.token"), "master reads")
+    }
+
+    testcase("rotate then rekey withdraws every grant and retires the passphrase") {
+        val vault = fresh()
+        vault.set("api.token", "tok01")
+        vault.grant(GrantSpec("ci", "ci-pass", listOf("api.token"), iterations = ROUNDS))
+
+        vault.rotate()
+        vault.rekey("new-master")
+
+        eq(listOf(MASTERKEY), vault.keys().map { it.key }, "keys")
+        eq("sekreto: minivault: no such key: ci",
+            threw { openas(vault.file(), "ci", "ci-pass").list() }, "ci is gone")
+        eq(wrong(MASTERKEY), threw { openas(vault.file(), null, MASTER).list() }, "old")
+        eq("tok01", openas(vault.file(), null, "new-master").get("api.token"), "new")
+    }
+
+    for (name in fixtures()) {
+        testcase("the committed fixture rekeys, and only the new passphrase opens it: $name") {
+            val file = fixture(name)
+
+            openas(file, null, "fixture-master").rekey("fixture-rekeyed")
+
+            eq(wrong(MASTERKEY), threw { openas(file, null, "fixture-master").list() }, "old")
+            val master = openas(file, null, "fixture-rekeyed")
+            eq("fixture-deep", master.get("deep.nested.name"), "deep")
+            eq(3, master.keys().size, "keys")
+            eq("fixture-token", openas(file, "reader", "fixture-reader").get("api.token"), "reader")
+        }
+    }
+
+    // THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+    // reads: each key record carries a salt its base file does not.
+    testcase("the committed rekeyed fixture differs from its base in every salt") {
+        val base = keyrecords(File(fixturedir(), "minivault-kt.skmv").path)
+        val rekeyed = keyrecords(File(fixturedir(), "minivault-kt-rekey.skmv").path)
+
+        eq(base.map { it.id }, rekeyed.map { it.id }, "ids")
+        rekeyed.forEachIndexed { index, record ->
+            eq(ROUNDS.toLong(), record.iters, "rounds $index")
+            eq(false, record.salt == base[index].salt, "salt $index")
         }
     }
 

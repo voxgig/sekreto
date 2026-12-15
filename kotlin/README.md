@@ -56,6 +56,14 @@ here is hand-rolled. What each key may do, what the file holds, and what
 the whole thing does and does not protect are in
 [DOCS.md](../DOCS.md#minivault--a-local-mini-vault--plugin-minivault).
 
+`vault.rekey(passphrase, RekeyOptions(iterations = n))` changes the passphrase of the key the handle opened, master or
+restricted: a fresh salt, the same id, role and grants, and every other
+key and secret left as they were. The handle keeps working; the old
+passphrase raises from then on. This port writes
+`test/fixture/minivault-kt-rekey.skmv`, its own `minivault-kt.skmv` after a `rekey` of
+each of its three keys, and its suite calls `rekey` on a copy of every
+committed vault.
+
 `VaultKeyInfo` is a data class of `val` fields over an immutable list, so
 the defect the review round found in the canonical — a caller flipping its
 own `write` bit on the record it was handed — does not compile. `copy`
