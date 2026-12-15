@@ -95,6 +95,9 @@ defmodule Sekreto.Plugins.Minivault do
   # rather than the file.
   @idmax 255
 
+  # The largest count the format's u32 rounds field holds.
+  @itermax 0xFFFFFFFF
+
   @doc "The export key the vault API is published under, beside `provider`."
   def vault_export, do: "vault"
 
@@ -441,12 +444,13 @@ defmodule Sekreto.Plugins.Minivault do
 
     keyid = checkid(wantkey(opts["key"]), "a vault needs a key id")
 
-    {:ok, agent} = Agent.start_link(fn -> nil end)
+    # The passphrase lives beside what it opened, in the agent, because
+    # `rekey` replaces it and every copy of this map must see the change.
+    {:ok, agent} = Agent.start_link(fn -> {passphrase, nil} end)
 
     %{
       file: file,
       key: keyid,
-      passphrase: passphrase,
       iterations: opts["iterations"] || iterations(),
       create: opts["create"] == true,
       agent: agent
@@ -501,7 +505,7 @@ defmodule Sekreto.Plugins.Minivault do
 
   @doc "Forget the derived keys. The next call opens again."
   def close(vault) do
-    Agent.update(vault.agent, fn _ -> nil end)
+    hold(vault, nil)
     :ok
   end
 
@@ -739,7 +743,7 @@ defmodule Sekreto.Plugins.Minivault do
           end
 
         fresh =
-          sealkey(root, vault.key, vault.passphrase, iters,
+          sealkey(root, vault.key, phrase(vault), iters,
             %{"v" => @format, "write" => true, "root" => b64(root)},
             %{"v" => @format, "master" => true, "write" => true, "grants" => []})
 
@@ -748,8 +752,7 @@ defmodule Sekreto.Plugins.Minivault do
         # damaged.
         :ok = write(vault, %{"keys" => [fresh], "entries" => entries})
 
-        Agent.update(vault.agent, fn _ ->
-          %{
+        hold(vault, %{
             "info" => %{
               "key" => vault.key,
               "master" => true,
@@ -759,9 +762,60 @@ defmodule Sekreto.Plugins.Minivault do
             "root" => root,
             "grants" => %{},
             "ring" => fresh["ring"]
-          }
-        end)
+          })
 
+        :ok
+    end)
+  end
+
+  @doc """
+  Re-seal the opening key's ring under a new passphrase and a fresh salt.
+
+  Any key may do this for itself, restricted or not. `iterations` 0 or
+  absent keeps the key's current count.
+  """
+  def rekey(vault, newphrase, options \\ nil) do
+    if not is_binary(newphrase) or newphrase == "", do: fail("a rekey needs a passphrase")
+
+    asked = if is_map(options), do: options["iterations"], else: nil
+
+    if not (nil == asked or (is_integer(asked) and 0 <= asked and asked <= @itermax)) do
+      fail("rekey iterations must be a whole number from 1 to #{@itermax}")
+    end
+
+    # Every write on this file, from any handle in this process,
+    # serializes here; see locked.
+    locked(vault.file, fn ->
+        {file, opened} = load(vault)
+        at = Enum.find_index(file["keys"], &(&1["id"] == vault.key))
+        record = Enum.at(file["keys"], at)
+
+        # The ring's own bytes, so that a key's role and grants are carried
+        # over exactly rather than rebuilt from what this handle derived.
+        plain =
+          unseal(
+            kek(phrase(vault), record["salt"], record["iters"]),
+            record["ring"],
+            @aad_ring <> vault.key,
+            "wrong passphrase for key " <> vault.key <> ", or a damaged vault"
+          )
+
+        iters = if nil == asked or 0 == asked, do: record["iters"], else: asked
+        salt = random(@saltlen)
+        ring = seal(kek(newphrase, salt, iters), plain, @aad_ring <> vault.key)
+
+        keys =
+          List.replace_at(file["keys"], at, %{
+            "id" => vault.key,
+            "salt" => salt,
+            "iters" => iters,
+            "ring" => ring,
+            "meta" => record["meta"]
+          })
+
+        :ok = write(vault, Map.put(file, "keys", keys))
+
+        Agent.update(vault.agent, fn _ -> {newphrase, Map.put(opened, "ring", ring)} end)
         :ok
     end)
   end
@@ -779,7 +833,7 @@ defmodule Sekreto.Plugins.Minivault do
         # would send the chain on to a weaker store.
         if not vault.create, do: fail("no vault file: " <> vault.file)
 
-        putnew(vault.file, newvault(vault.key, vault.passphrase, vault.iterations))
+        putnew(vault.file, newvault(vault.key, phrase(vault), vault.iterations))
         File.read!(vault.file)
 
       {:error, why} ->
@@ -795,11 +849,11 @@ defmodule Sekreto.Plugins.Minivault do
       # REVOKED, or never there. Either way this handle is finished, and
       # dropping what it derived is what stops the next call answering from
       # memory.
-      Agent.update(vault.agent, fn _ -> nil end)
+      hold(vault, nil)
       fail("no such key: " <> vault.key)
     end
 
-    held = Agent.get(vault.agent, & &1)
+    held = Agent.get(vault.agent, &elem(&1, 1))
 
     # The file still holds this key, and holds the SAME ring: a key revoked
     # and re-granted under another passphrase is a different key wearing
@@ -807,11 +861,11 @@ defmodule Sekreto.Plugins.Minivault do
     if held && held["ring"] == record["ring"] do
       {file, held}
     else
-      Agent.update(vault.agent, fn _ -> nil end)
+      hold(vault, nil)
 
       plain =
         unseal(
-          kek(vault.passphrase, record["salt"], record["iters"]),
+          kek(phrase(vault), record["salt"], record["iters"]),
           record["ring"],
           @aad_ring <> vault.key,
           "wrong passphrase for key " <> vault.key <> ", or a damaged vault"
@@ -838,9 +892,15 @@ defmodule Sekreto.Plugins.Minivault do
         "ring" => record["ring"]
       }
 
-      Agent.update(vault.agent, fn _ -> opened end)
+      hold(vault, opened)
       {file, opened}
     end
+  end
+
+  defp phrase(vault), do: Agent.get(vault.agent, &elem(&1, 0))
+
+  defp hold(vault, opened) do
+    Agent.update(vault.agent, fn {passphrase, _} -> {passphrase, opened} end)
   end
 
   defp rootof(opened, what) do

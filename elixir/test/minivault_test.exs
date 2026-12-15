@@ -110,6 +110,29 @@ fixture = fn name ->
   mine
 end
 
+# Each key record's id, salt and rounds, read straight off the bytes: what
+# `rekey` promises about the salt is invisible through the API.
+keyrecords = fn file ->
+  <<_head::binary-size(8), count::unsigned-big-integer-size(32), rest::binary>> = File.read!(file)
+
+  {out, _} =
+    Enum.reduce(1..count//1, {[], rest}, fn _, {out, bytes} ->
+      <<idlen, id::binary-size(idlen), saltlen, salt::binary-size(saltlen),
+        iters::unsigned-big-integer-size(32), ivlen, _iv::binary-size(ivlen),
+        bloblen::unsigned-big-integer-size(32), _blob::binary-size(bloblen),
+        mivlen, _miv::binary-size(mivlen), mbloblen::unsigned-big-integer-size(32),
+        _mblob::binary-size(mbloblen), bytes::binary>> = bytes
+
+      {[%{"id" => id, "salt" => Base.encode16(salt), "iters" => iters} | out], bytes}
+    end)
+
+  Enum.reverse(out)
+end
+
+recordof = fn file, id -> Enum.find(keyrecords.(file), &(&1["id"] == id)) end
+
+wrong = fn key -> "sekreto: minivault: wrong passphrase for key " <> key <> ", or a damaged vault" end
+
 chain = fn providers ->
   Sekreto.new(providers, plugins: [MV.minivault()], cache: false)
 end
@@ -418,6 +441,258 @@ rotate = fn ->
 
   ci = openas.(MV.file(vault), "ci", "ci-phrase")
   MiniVaultTest.refused(fn -> MV.get(ci, "api.token") end)
+end
+
+# --- rekey -----------------------------------------------------------
+
+rekeyretires = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+
+  MV.rekey(vault, "new-master")
+
+  MiniVaultTest.same(
+    wrong.("master"),
+    MiniVaultTest.refused(fn ->
+      MV.get(openas.(MV.file(vault), nil, MiniVaultTest.master()), "api.token")
+    end),
+    "the old passphrase"
+  )
+
+  MiniVaultTest.same("tok01", MV.get(openas.(MV.file(vault), nil, "new-master"), "api.token"),
+    "the new passphrase")
+end
+
+rekeykeeps = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+  MV.set(vault, "db.pass", "hunter2")
+
+  MV.grant(vault, %{
+    "key" => "ci",
+    "passphrase" => "ci-pass",
+    "names" => ["api.token"],
+    "iterations" => MiniVaultTest.rounds()
+  })
+
+  keys = MV.keys(vault)
+
+  MV.rekey(vault, "new-master")
+
+  reopened = openas.(MV.file(vault), nil, "new-master")
+
+  MiniVaultTest.same(
+    %{"key" => "master", "master" => true, "write" => true, "grants" => []},
+    MV.open(reopened),
+    "open"
+  )
+
+  MiniVaultTest.same(keys, MV.keys(reopened), "keys")
+  MiniVaultTest.same(["api.token", "db.pass"], MV.list(reopened), "list")
+  MiniVaultTest.same("tok01", MV.get(reopened, "api.token"), "api.token")
+  MiniVaultTest.same("hunter2", MV.get(reopened, "db.pass"), "db.pass")
+  MiniVaultTest.same(["master", "ci"], Enum.map(keyrecords.(MV.file(vault)), & &1["id"]), "order")
+end
+
+rekeyothers = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+
+  MV.grant(vault, %{
+    "key" => "ci",
+    "passphrase" => "ci-pass",
+    "names" => ["api.token"],
+    "iterations" => MiniVaultTest.rounds()
+  })
+
+  before = recordof.(MV.file(vault), "ci")
+
+  MV.rekey(vault, "new-master")
+
+  MiniVaultTest.same(before, recordof.(MV.file(vault), "ci"), "the ci record")
+  MiniVaultTest.same("tok01", MV.get(openas.(MV.file(vault), "ci", "ci-pass"), "api.token"), "ci")
+end
+
+rekeysalt = fn ->
+  vault = fresh.()
+  before = recordof.(MV.file(vault), "master")
+
+  MV.rekey(vault, MiniVaultTest.master())
+
+  after_ = recordof.(MV.file(vault), "master")
+
+  if after_["salt"] == before["salt"], do: raise(RuntimeError, message: "the salt did not change")
+  MiniVaultTest.same(byte_size(before["salt"]), byte_size(after_["salt"]), "salt length")
+  MiniVaultTest.same([], MV.list(openas.(MV.file(vault), nil, MiniVaultTest.master())), "opens")
+end
+
+rekeyrounds = fn ->
+  vault = fresh.()
+  rounds = fn -> recordof.(MV.file(vault), "master")["iters"] end
+
+  MV.rekey(vault, "second")
+  MiniVaultTest.same(MiniVaultTest.rounds(), rounds.(), "none")
+
+  MV.rekey(vault, "third", %{"iterations" => 0})
+  MiniVaultTest.same(MiniVaultTest.rounds(), rounds.(), "zero")
+
+  MV.rekey(vault, "fourth", %{"iterations" => 1500})
+  MiniVaultTest.same(1500, rounds.(), "1500")
+  MiniVaultTest.same([], MV.list(openas.(MV.file(vault), nil, "fourth")), "opens")
+
+  MV.rekey(vault, "fifth", %{})
+  MiniVaultTest.same(1500, rounds.(), "empty options")
+end
+
+rekeyrefuses = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+  before = File.read!(MV.file(vault))
+
+  nopass = "sekreto: minivault: a rekey needs a passphrase"
+  MiniVaultTest.same(nopass, MiniVaultTest.refused(fn -> MV.rekey(vault, "") end), "empty")
+  MiniVaultTest.same(nopass, MiniVaultTest.refused(fn -> MV.rekey(vault, nil) end), "missing")
+  MiniVaultTest.same(nopass, MiniVaultTest.refused(fn -> MV.rekey(vault, 42) end), "not text")
+
+  badrounds =
+    "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295"
+
+  # No NaN: the BEAM has none to pass.
+  Enum.each([-1, 1.5, 4_294_967_296, "1000"], fn iterations ->
+    MiniVaultTest.same(
+      badrounds,
+      MiniVaultTest.refused(fn -> MV.rekey(vault, "new-master", %{"iterations" => iterations}) end),
+      "iterations #{inspect(iterations)}"
+    )
+  end)
+
+  MiniVaultTest.same(before, File.read!(MV.file(vault)), "the file")
+  MiniVaultTest.same("tok01", MV.get(vault, "api.token"), "still reads")
+end
+
+rekeywrong = fn ->
+  vault = fresh.()
+  before = File.read!(MV.file(vault))
+
+  MiniVaultTest.same(
+    wrong.("master"),
+    MiniVaultTest.refused(fn -> MV.rekey(openas.(MV.file(vault), nil, "not it"), "mine now") end),
+    "a wrong passphrase"
+  )
+
+  MiniVaultTest.same(before, File.read!(MV.file(vault)), "the file")
+end
+
+rekeyhandle = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+
+  other = openas.(MV.file(vault), nil, MiniVaultTest.master())
+  MiniVaultTest.same("tok01", MV.get(other, "api.token"), "other before")
+
+  MV.rekey(vault, "new-master")
+
+  MiniVaultTest.same("tok01", MV.get(vault, "api.token"), "the same handle")
+  MV.set(vault, "db.pass", "hunter2")
+  MV.close(vault)
+  MiniVaultTest.same("hunter2", MV.get(vault, "db.pass"), "after close")
+
+  # A RAISE, never a miss: a vault that missed here would send a chain on
+  # to a weaker store.
+  MiniVaultTest.same(wrong.("master"),
+    MiniVaultTest.refused(fn -> MV.get(other, "api.token") end), "other after")
+
+  MiniVaultTest.same(
+    wrong.("master"),
+    MiniVaultTest.refused(fn ->
+      MV.has?(openas.(MV.file(vault), nil, MiniVaultTest.master()), "api.token")
+    end),
+    "a fresh handle"
+  )
+end
+
+rekeyrestricted = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+  MV.set(vault, "db.pass", "hunter2")
+
+  MV.grant(vault, %{
+    "key" => "ro",
+    "passphrase" => "ro-pass",
+    "names" => ["api.token"],
+    "iterations" => MiniVaultTest.rounds()
+  })
+
+  MV.grant(vault, %{
+    "key" => "rw",
+    "passphrase" => "rw-pass",
+    "names" => ["db.pass"],
+    "write" => true,
+    "iterations" => MiniVaultTest.rounds()
+  })
+
+  keys = MV.keys(vault)
+
+  readonly = openas.(MV.file(vault), "ro", "ro-pass")
+  MV.rekey(readonly, "ro-new")
+  MiniVaultTest.same("tok01", MV.get(readonly, "api.token"), "read-only reads")
+
+  MiniVaultTest.same(
+    "sekreto: minivault: key ro is read-only",
+    MiniVaultTest.refused(fn -> MV.set(readonly, "api.token", "x") end),
+    "read-only refuses"
+  )
+
+  writable = openas.(MV.file(vault), "rw", "rw-pass")
+  MV.rekey(writable, "rw-new", %{"iterations" => 1200})
+  MV.set(writable, "db.pass", "rotated")
+
+  MiniVaultTest.same(wrong.("ro"),
+    MiniVaultTest.refused(fn -> MV.list(openas.(MV.file(vault), "ro", "ro-pass")) end),
+    "the old ro passphrase")
+
+  MiniVaultTest.same(
+    %{"key" => "ro", "master" => false, "write" => false, "grants" => ["api.token"]},
+    MV.open(openas.(MV.file(vault), "ro", "ro-new")),
+    "the new ro passphrase"
+  )
+
+  MiniVaultTest.same(1200, recordof.(MV.file(vault), "rw")["iters"], "rw rounds")
+
+  # The master's view is untouched: rekeying needs no root, and the
+  # metadata a master sealed is carried over as it was.
+  MiniVaultTest.same(keys, MV.keys(vault), "keys")
+  MiniVaultTest.same("rotated", MV.get(vault, "db.pass"), "db.pass")
+
+  MiniVaultTest.same("tok01",
+    MV.get(openas.(MV.file(vault), nil, MiniVaultTest.master()), "api.token"), "master")
+end
+
+rotaterekey = fn ->
+  vault = fresh.()
+  MV.set(vault, "api.token", "tok01")
+
+  MV.grant(vault, %{
+    "key" => "ci",
+    "passphrase" => "ci-pass",
+    "names" => ["api.token"],
+    "iterations" => MiniVaultTest.rounds()
+  })
+
+  MV.rotate(vault)
+  MV.rekey(vault, "new-master")
+
+  MiniVaultTest.same(["master"], Enum.map(MV.keys(vault), & &1["key"]), "keys")
+
+  MiniVaultTest.same("sekreto: minivault: no such key: ci",
+    MiniVaultTest.refused(fn -> MV.list(openas.(MV.file(vault), "ci", "ci-pass")) end), "ci")
+
+  MiniVaultTest.same(wrong.("master"),
+    MiniVaultTest.refused(fn -> MV.list(openas.(MV.file(vault), nil, MiniVaultTest.master())) end),
+    "the old passphrase")
+
+  MiniVaultTest.same("tok01", MV.get(openas.(MV.file(vault), nil, "new-master"), "api.token"),
+    "the new passphrase")
 end
 
 # --- refusals --------------------------------------------------------
@@ -741,6 +1016,44 @@ fixturecases =
      end}
   end)
 
+rekeycases =
+  Enum.map(fixtures.(), fn path ->
+    name = Path.basename(path)
+
+    {"fixture rekey:" <> name,
+     fn ->
+       file = fixture.(name)
+
+       MV.rekey(openas.(file, nil, "fixture-master"), "fixture-rekeyed")
+
+       MiniVaultTest.same(wrong.("master"),
+         MiniVaultTest.refused(fn -> MV.list(openas.(file, nil, "fixture-master")) end),
+         "the old passphrase")
+
+       master = openas.(file, nil, "fixture-rekeyed")
+       MiniVaultTest.same("fixture-deep", MV.get(master, "deep.nested.name"), "deep")
+       MiniVaultTest.same(3, length(MV.keys(master)), "keys")
+
+       MiniVaultTest.same("fixture-token",
+         MV.get(openas.(file, "reader", "fixture-reader"), "api.token"), "reader")
+     end}
+  end)
+
+# THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+# reads: each key record carries a salt its base file does not.
+rekeyedfixture = fn ->
+  base = keyrecords.(Path.join(fixturedir.(), "minivault-ex.skmv"))
+  rekeyed = keyrecords.(Path.join(fixturedir.(), "minivault-ex-rekey.skmv"))
+
+  MiniVaultTest.same(Enum.map(base, & &1["id"]), Enum.map(rekeyed, & &1["id"]), "ids")
+
+  Enum.zip(base, rekeyed)
+  |> Enum.each(fn {was, now} ->
+    MiniVaultTest.same(MiniVaultTest.rounds(), now["iters"], "rounds of " <> now["id"])
+    if was["salt"] == now["salt"], do: raise(RuntimeError, message: "same salt: " <> now["id"])
+  end)
+end
+
 # --- the chain -------------------------------------------------------
 
 inachain = fn ->
@@ -897,6 +1210,16 @@ state = MiniVaultTest.testcase("masteronly", masteronly, state)
 state = MiniVaultTest.testcase("repeatedid", repeatedid, state)
 state = MiniVaultTest.testcase("revoke", revoke, state)
 state = MiniVaultTest.testcase("rotate", rotate, state)
+state = MiniVaultTest.testcase("rekey", rekeyretires, state)
+state = MiniVaultTest.testcase("rekeykeeps", rekeykeeps, state)
+state = MiniVaultTest.testcase("rekeyothers", rekeyothers, state)
+state = MiniVaultTest.testcase("rekeysalt", rekeysalt, state)
+state = MiniVaultTest.testcase("rekeyrounds", rekeyrounds, state)
+state = MiniVaultTest.testcase("rekeyrefuses", rekeyrefuses, state)
+state = MiniVaultTest.testcase("rekeywrong", rekeywrong, state)
+state = MiniVaultTest.testcase("rekeyhandle", rekeyhandle, state)
+state = MiniVaultTest.testcase("rekeyrestricted", rekeyrestricted, state)
+state = MiniVaultTest.testcase("rotaterekey", rotaterekey, state)
 state = MiniVaultTest.testcase("wrongphrase", wrongphrase, state)
 state = MiniVaultTest.testcase("damaged", damaged, state)
 state = MiniVaultTest.testcase("createover", createover, state)
@@ -914,6 +1237,13 @@ state =
   Enum.reduce(fixturecases, state, fn {name, body}, acc ->
     MiniVaultTest.testcase(name, body, acc)
   end)
+
+state =
+  Enum.reduce(rekeycases, state, fn {name, body}, acc ->
+    MiniVaultTest.testcase(name, body, acc)
+  end)
+
+state = MiniVaultTest.testcase("rekeyedfixture", rekeyedfixture, state)
 
 state = MiniVaultTest.testcase("chain", inachain, state)
 state = MiniVaultTest.testcase("chainfallthrough", fallthrough, state)
