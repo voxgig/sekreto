@@ -194,6 +194,16 @@ the review round found in the canonical — a caller flipping its own
 `write` bit on the record it was handed — does not compile. `with` makes
 a new value and changes nothing the vault reads.
 
+`Minivault.rekey ~options:{ Minivault.riterations = n } vault passphrase`
+changes the passphrase of the key the handle opened, master or
+restricted: a fresh salt, the same id, role and grants, and every other
+key and secret left as they were. `options` defaults to
+`Minivault.norekey`, and a count of 0 keeps the key's own. The handle
+keeps working; the old passphrase raises from then on. This port writes
+`test/fixture/minivault-ml-rekey.skmv`, its own `minivault-ml.skmv` after
+a `rekey` of each of its three keys, and its suite calls `rekey` on a
+copy of every committed vault.
+
 **Where the crypto comes from, and why there is a second C file.** OCaml's
 distribution has no cryptographic digest but MD5 and no cipher at all, and
 the no-new-package rule stands, so the four primitives come from the

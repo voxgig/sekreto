@@ -112,6 +112,10 @@ let label_id = "skmv1:id"
    the refusal names the id rather than the file. *)
 let idmax = 255
 
+(* The largest round count the format's u32 field holds. OCaml's int is 63
+   bits, so a larger one is representable and has to be refused. *)
+let itermax = 0xffffffff
+
 let mvfail (why : string) = fail ("sekreto: minivault: " ^ why)
 
 let checkid (id : string) (what : string) : string =
@@ -468,6 +472,15 @@ type grantspec = {
 
 let nogrant = { gkey = ""; gpassphrase = ""; gnames = []; gwrite = false; giterations = 0 }
 
+(* What `rekey` takes beside the new passphrase. *)
+type rekeyoptions = {
+  (* PBKDF2 rounds for the re-sealed ring; 0 keeps the key's current
+     count. *)
+  riterations : int;
+}
+
+let norekey = { riterations = 0 }
+
 (* A handle on one vault file, opened as ONE key.
 
    Every method answers as that key: `list` shows the names it may read,
@@ -476,12 +489,12 @@ let nogrant = { gkey = ""; gpassphrase = ""; gnames = []; gwrite = false; gitera
    first call that needs the file, so putting a vault in a chain costs no
    key derivation until a secret is actually wanted.
 
-   The derived state is mutable and the rest is not: what a handle
-   REMEMBERS changes, and what it IS does not. *)
+   The derived state is mutable, and so is the passphrase, which `rekey`
+   replaces; the rest is not. *)
 type vault = {
   vfile : string;
   vkey : string;
-  vpassphrase : string;
+  mutable vpassphrase : string;
   viterations : int;
   vcreate : bool;
   mutable vopened : bool;
@@ -911,6 +924,47 @@ let rotate (v : vault) : unit =
      this one just wrote, which is the same rule every other change
      follows. *)
   close v
+
+(* Re-seal the opening key's ring under a new passphrase and a fresh salt.
+
+   Any key may do this for itself, restricted or not: it changes no secret
+   and no grant, and touches no other key's record. *)
+let rekey ?(options = norekey) (v : vault) (passphrase : string) : unit =
+  if "" = passphrase then mvfail "a rekey needs a passphrase";
+
+  let asked = options.riterations in
+  if 0 > asked || itermax < asked then
+    mvfail (Printf.sprintf "rekey iterations must be a whole number from 1 to %d" itermax);
+
+  let made = load v in
+  let record =
+    match keyof made v.vkey with Some record -> record | None -> mvfail ("no such key: " ^ v.vkey)
+  in
+
+  (* The ring's own bytes, so that a key's role and grants are carried over
+     exactly rather than rebuilt from what this handle derived. *)
+  let plain =
+    unseal
+      (kek v.vpassphrase record.salt record.iters)
+      record.ring (aad_ring ^ v.vkey)
+      ("wrong passphrase for key " ^ v.vkey ^ ", or a damaged vault")
+  in
+
+  let iters = if 0 = asked then record.iters else asked in
+  let salt = randombytes saltlen in
+  let ring = seal (kek passphrase salt iters) plain (aad_ring ^ v.vkey) in
+
+  save v
+    {
+      made with
+      keys =
+        List.map
+          (fun held -> if v.vkey = held.kid then { held with salt; iters; ring } else held)
+          made.keys;
+    };
+
+  v.vpassphrase <- passphrase;
+  v.vring <- Some ring
 
 (* ---- opening and creating ----------------------------------------------- *)
 

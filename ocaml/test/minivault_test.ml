@@ -128,6 +128,42 @@ let fixture (name : string) : string =
   spill mine (slurp (Filename.concat (fixturedir ()) name));
   mine
 
+
+type keyrecord = { rid : string; rsalt : string; riters : int }
+
+(* Each key record's id, salt and rounds, read straight off the bytes:
+   what `rekey` promises about the salt is invisible through the API. *)
+let keyrecords (file : string) : keyrecord list =
+  let raw = slurp file in
+  let at = ref 8 in
+  let u8 () = incr at; Char.code raw.[!at - 1] in
+  let u32 () =
+    let byte index = Char.code raw.[!at + index] in
+    let value = (byte 0 lsl 24) lor (byte 1 lsl 16) lor (byte 2 lsl 8) lor byte 3 in
+    at := !at + 4;
+    value
+  in
+  let take len = at := !at + len; String.sub raw (!at - len) len in
+  let skipsealed () = ignore (take (u8 ())); ignore (take (u32 ())) in
+
+  List.init (u32 ()) (fun _ ->
+      let rid = take (u8 ()) in
+      let rsalt = take (u8 ()) in
+      let riters = u32 () in
+      skipsealed ();
+      skipsealed ();
+      { rid; rsalt; riters })
+
+let recordof (file : string) (id : string) : keyrecord =
+  match List.find_opt (fun record -> id = record.rid) (keyrecords file) with
+  | Some record -> record
+  | None -> raisefail ("no key record: " ^ id)
+
+let wrong (key : string) : string =
+  "sekreto: minivault: wrong passphrase for key " ^ key ^ ", or a damaged vault"
+
+let rekeyrounds (iterations : int) : Minivault.rekeyoptions = { Minivault.riterations = iterations }
+
 let vaultspec (file : string) (key : string) (passphrase : string) : Provider.spec =
   { Provider.nospec with kind = "minivault"; file; vaultkey = key; passphrase }
 
@@ -355,6 +391,180 @@ let rotatekeepsthesecrets () =
   holds "ci is gone" "no such key: ci"
     (refusal "ci is gone" (fun () -> ignore (Minivault.get ci "api.token")))
 
+(* ---- rekey ---------------------------------------------------------------- *)
+
+let rekeyretirestheoldpassphrase () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+
+  Minivault.rekey v "new-master";
+
+  same "the old passphrase" (wrong "master")
+    (refusal "the old passphrase" (fun () ->
+         ignore (Minivault.get (openas (Minivault.file v) "" master) "api.token")));
+  same "the new passphrase" "tok01" (valueof (openas (Minivault.file v) "" "new-master") "api.token")
+
+let rekeykeepstheidroleandgrants () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+  Minivault.set v "db.pass" "hunter2";
+  Minivault.grant v (grantof "ci" "ci-pass" [ "api.token" ] false);
+  let keys = Minivault.keys v in
+
+  Minivault.rekey v "new-master";
+
+  let reopened = openas (Minivault.file v) "" "new-master" in
+  truth "open"
+    ({ Minivault.key = "master"; master = true; write = true; grants = [] }
+    = Minivault.opened reopened);
+  truth "keys" (keys = Minivault.keys reopened);
+  samelist "list" [ "api.token"; "db.pass" ] (Minivault.list reopened);
+  same "api.token" "tok01" (valueof reopened "api.token");
+  same "db.pass" "hunter2" (valueof reopened "db.pass");
+  samelist "order" [ "master"; "ci" ]
+    (List.map (fun record -> record.rid) (keyrecords (Minivault.file v)))
+
+let rekeyleavesotherkeys () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+  Minivault.grant v (grantof "ci" "ci-pass" [ "api.token" ] false);
+  let before = recordof (Minivault.file v) "ci" in
+
+  Minivault.rekey v "new-master";
+
+  truth "the ci record" (before = recordof (Minivault.file v) "ci");
+  same "ci reads" "tok01" (valueof (openas (Minivault.file v) "ci" "ci-pass") "api.token")
+
+let rekeydrawsafreshsalt () =
+  let v = fresh () in
+  let before = recordof (Minivault.file v) "master" in
+
+  Minivault.rekey v master;
+
+  let after = recordof (Minivault.file v) "master" in
+  truth "a new salt" (before.rsalt <> after.rsalt);
+  same "salt length" (string_of_int (String.length before.rsalt))
+    (string_of_int (String.length after.rsalt));
+  samelist "opens" [] (Minivault.list (openas (Minivault.file v) "" master))
+
+let rekeykeepstheiterationcount () =
+  let v = fresh () in
+  let iters () = string_of_int (recordof (Minivault.file v) "master").riters in
+
+  Minivault.rekey v "second";
+  same "none" (string_of_int rounds) (iters ());
+
+  Minivault.rekey ~options:(rekeyrounds 0) v "third";
+  same "zero" (string_of_int rounds) (iters ());
+
+  Minivault.rekey ~options:(rekeyrounds 1500) v "fourth";
+  same "1500" "1500" (iters ());
+  samelist "opens" [] (Minivault.list (openas (Minivault.file v) "" "fourth"));
+
+  Minivault.rekey ~options:Minivault.norekey v "fifth";
+  same "empty options" "1500" (iters ())
+
+let rekeyrefusesbadarguments () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+  let before = slurp (Minivault.file v) in
+
+  same "empty" "sekreto: minivault: a rekey needs a passphrase"
+    (refusal "empty" (fun () -> Minivault.rekey v ""));
+
+  (* An int cannot be fractional, NaN or text; it can be negative or past
+     what the format's u32 holds. *)
+  List.iter
+    (fun iterations ->
+      same (string_of_int iterations)
+        "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295"
+        (refusal (string_of_int iterations) (fun () ->
+             Minivault.rekey ~options:(rekeyrounds iterations) v "new-master")))
+    [ -1; 0x100000000 ];
+
+  truth "the file is unchanged" (before = slurp (Minivault.file v));
+  same "still reads" "tok01" (valueof v "api.token")
+
+let rekeythroughawrongpassphrase () =
+  let v = fresh () in
+  let before = slurp (Minivault.file v) in
+
+  same "a wrong passphrase" (wrong "master")
+    (refusal "a wrong passphrase" (fun () ->
+         Minivault.rekey (openas (Minivault.file v) "" "not it") "mine now"));
+  truth "the file is unchanged" (before = slurp (Minivault.file v))
+
+let ahandlekeepsworkingafteritsownrekey () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+
+  let other = openas (Minivault.file v) "" master in
+  same "other before" "tok01" (valueof other "api.token");
+
+  Minivault.rekey v "new-master";
+
+  same "the same handle" "tok01" (valueof v "api.token");
+  Minivault.set v "db.pass" "hunter2";
+  Minivault.close v;
+  same "after close" "hunter2" (valueof v "db.pass");
+
+  (* A RAISE, never a miss: a vault that missed here would send a chain on
+     to a weaker store. *)
+  same "other after" (wrong "master")
+    (refusal "other after" (fun () -> ignore (Minivault.get other "api.token")));
+  same "a fresh handle" (wrong "master")
+    (refusal "a fresh handle" (fun () ->
+         ignore (Minivault.has (openas (Minivault.file v) "" master) "api.token")))
+
+let arestrictedkeyrekeysitself () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+  Minivault.set v "db.pass" "hunter2";
+  Minivault.grant v (grantof "ro" "ro-pass" [ "api.token" ] false);
+  Minivault.grant v (grantof "rw" "rw-pass" [ "db.pass" ] true);
+  let keys = Minivault.keys v in
+
+  let readonly = openas (Minivault.file v) "ro" "ro-pass" in
+  Minivault.rekey readonly "ro-new";
+  same "read-only reads" "tok01" (valueof readonly "api.token");
+  same "read-only refuses" "sekreto: minivault: key ro is read-only"
+    (refusal "read-only refuses" (fun () -> Minivault.set readonly "api.token" "x"));
+
+  let writable = openas (Minivault.file v) "rw" "rw-pass" in
+  Minivault.rekey ~options:(rekeyrounds 1200) writable "rw-new";
+  Minivault.set writable "db.pass" "rotated";
+
+  same "the old ro passphrase" (wrong "ro")
+    (refusal "the old ro passphrase" (fun () ->
+         ignore (Minivault.list (openas (Minivault.file v) "ro" "ro-pass"))));
+  truth "the new ro passphrase"
+    ({ Minivault.key = "ro"; master = false; write = false; grants = [ "api.token" ] }
+    = Minivault.opened (openas (Minivault.file v) "ro" "ro-new"));
+  same "rw rounds" "1200" (string_of_int (recordof (Minivault.file v) "rw").riters);
+
+  (* The master's view is untouched: rekeying needs no root, and the
+     metadata a master sealed is carried over as it was. *)
+  truth "keys" (keys = Minivault.keys v);
+  same "db.pass" "rotated" (valueof v "db.pass");
+  same "master" "tok01" (valueof (openas (Minivault.file v) "" master) "api.token")
+
+let rotatethenrekey () =
+  let v = fresh () in
+  Minivault.set v "api.token" "tok01";
+  Minivault.grant v (grantof "ci" "ci-pass" [ "api.token" ] false);
+
+  Minivault.rotate v;
+  Minivault.rekey v "new-master";
+
+  samelist "keys" [ "master" ]
+    (List.map (fun (k : Minivault.keyinfo) -> k.Minivault.key) (Minivault.keys v));
+  same "ci" "sekreto: minivault: no such key: ci"
+    (refusal "ci" (fun () -> ignore (Minivault.list (openas (Minivault.file v) "ci" "ci-pass"))));
+  same "the old passphrase" (wrong "master")
+    (refusal "the old passphrase" (fun () ->
+         ignore (Minivault.list (openas (Minivault.file v) "" master))));
+  same "the new passphrase" "tok01" (valueof (openas (Minivault.file v) "" "new-master") "api.token")
+
 (* ---- the refusals -------------------------------------------------------- *)
 
 let awrongpassphraseandamissingfile () =
@@ -545,6 +755,33 @@ let readsthefixture (name : string) () =
   Minivault.set writer "db.pass" "rewritten";
   same "the master sees it" "rewritten" (valueof owner "db.pass")
 
+let rekeysthefixture (name : string) () =
+  let file = fixture name in
+
+  Minivault.rekey (openas file "" "fixture-master") "fixture-rekeyed";
+
+  same "the old passphrase" (wrong "master")
+    (refusal "the old passphrase" (fun () ->
+         ignore (Minivault.list (openas file "" "fixture-master"))));
+  let owner = openas file "" "fixture-rekeyed" in
+  same "deep.nested.name" "fixture-deep" (valueof owner "deep.nested.name");
+  same "keys" "3" (string_of_int (List.length (Minivault.keys owner)));
+  same "reader" "fixture-token" (valueof (openas file "reader" "fixture-reader") "api.token")
+
+(* THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+   reads: each key record carries a salt its base file does not. *)
+let therekeyedfixturediffersineverysalt () =
+  let base = keyrecords (Filename.concat (fixturedir ()) "minivault-ml.skmv") in
+  let rekeyed = keyrecords (Filename.concat (fixturedir ()) "minivault-ml-rekey.skmv") in
+
+  samelist "ids" (List.map (fun record -> record.rid) base)
+    (List.map (fun record -> record.rid) rekeyed);
+  List.iter2
+    (fun was now ->
+      same ("rounds of " ^ now.rid) (string_of_int rounds) (string_of_int now.riters);
+      truth ("a new salt for " ^ now.rid) (was.rsalt <> now.rsalt))
+    base rekeyed
+
 (* ---- the chain ------------------------------------------------------------ *)
 
 let avaultisonestoreinachain () =
@@ -681,6 +918,16 @@ let () =
   testcase "repeatedid" arepeatedkeyidisrefused;
   testcase "revoke" revokedropsakey;
   testcase "rotate" rotatekeepsthesecrets;
+  testcase "rekey" rekeyretirestheoldpassphrase;
+  testcase "rekeykeeps" rekeykeepstheidroleandgrants;
+  testcase "rekeyothers" rekeyleavesotherkeys;
+  testcase "rekeysalt" rekeydrawsafreshsalt;
+  testcase "rekeyrounds" rekeykeepstheiterationcount;
+  testcase "rekeyrefuses" rekeyrefusesbadarguments;
+  testcase "rekeywrong" rekeythroughawrongpassphrase;
+  testcase "rekeyhandle" ahandlekeepsworkingafteritsownrekey;
+  testcase "rekeyrestricted" arestrictedkeyrekeysitself;
+  testcase "rotaterekey" rotatethenrekey;
   testcase "wrongphrase" awrongpassphraseandamissingfile;
   testcase "damaged" adamagedfileisrefused;
   testcase "createover" creatingoveranexistingvaultisrefused;
@@ -699,6 +946,8 @@ let () =
     print_endline "FAIL - fixtures\n       no committed vault was found"
   end;
   List.iter (fun name -> testcase ("fixture:" ^ name) (readsthefixture name)) files;
+  List.iter (fun name -> testcase ("fixture rekey:" ^ name) (rekeysthefixture name)) files;
+  testcase "rekeyedfixture" therekeyedfixturediffersineverysalt;
 
   testcase "chain" avaultisonestoreinachain;
   testcase "chainfallthrough" arestrictedkeyinachainfallsthrough;
