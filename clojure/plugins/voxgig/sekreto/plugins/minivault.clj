@@ -409,7 +409,8 @@
 
     {:file file
      :key (checkid (wantkey (:key opts)) "a vault needs a key id")
-     :passphrase passphrase
+     ;; An atom because `vaultrekey` replaces it, after its save.
+     :passphrase (atom passphrase)
      :iterations (or (:iterations opts) ITERATIONS)
      :create (true? (:create opts))
      ;; THE DERIVED KEYS LIVE IN AN ATOM. A handle that caches what it
@@ -446,7 +447,7 @@
         ;; broken deployment and never "no secrets here": answering a miss
         ;; would send the chain on to a weaker store.
         (when-not (:create vault) (fail (str "no vault file: " file)))
-        (putnew file (newvault (:key vault) (:passphrase vault) (:iterations vault)))
+        (putnew file (newvault (:key vault) @(:passphrase vault) (:iterations vault)))
         (Files/readAllBytes path))
       (catch java.io.IOException err
         (fail (str "cannot read " file ": " (.getMessage err)))))))
@@ -471,7 +472,7 @@
         [file held]
         (do
           (reset! (:opened vault) nil)
-          (let [plain (unseal (kek (:passphrase vault) (:salt record) (:iters record))
+          (let [plain (unseal (kek @(:passphrase vault) (:salt record) (:iters record))
                               (:ring record) (str AAD-RING keyid)
                               (str "wrong passphrase for key " keyid ", or a damaged vault"))
                 ring (jsonof plain (str "key ring for " keyid))
@@ -744,7 +745,7 @@
                           plain)
             iters (or (:iters (first (filter #(= (:key vault) (:id %)) (:keys file))))
                       (:iterations vault))
-            record (sealkey root (:key vault) (:passphrase vault) iters
+            record (sealkey root (:key vault) @(:passphrase vault) iters
                             {"v" FORMAT "write" true "root" (b64 root)}
                             {"v" FORMAT "master" true "write" true "grants" []})]
 
@@ -759,6 +760,47 @@
                  :grants {}
                  :ring (:ring record)})
         nil))))
+
+(def ^:private ITERMAX 0xffffffff)
+
+(defn vaultrekey
+  "A new passphrase and a fresh salt for the key this handle opened. Any key
+  may change its own; no other record changes. `options` may carry
+  `:iterations`; nil or 0 keeps the key's current count."
+  ([vault phrase] (vaultrekey vault phrase nil))
+  ([vault phrase options]
+   (when-not (and (string? phrase) (not= "" phrase))
+     (fail "a rekey needs a passphrase"))
+
+   (let [asked (:iterations options)
+         keep? (or (nil? asked) (and (number? asked) (== 0 asked)))]
+     (when-not (or keep? (and (integer? asked) (<= 1 asked ITERMAX)))
+       (fail (str "rekey iterations must be a whole number from 1 to " ITERMAX)))
+
+     ;; Every write on this file, from any handle in this process,
+     ;; serializes here; see lockfor.
+     (locking (lockfor (:file vault))
+       (let [[file opened] (vaultload vault)
+             keyid (:key vault)
+             at (first (keep-indexed #(when (= keyid (:id %2)) %1) (:keys file)))
+             record (nth (:keys file) at)
+             ;; The ring's own bytes, so that a key's role and grants are
+             ;; carried over exactly rather than rebuilt from what this
+             ;; handle derived.
+             plain (unseal (kek @(:passphrase vault) (:salt record) (:iters record))
+                           (:ring record) (str AAD-RING keyid)
+                           (str "wrong passphrase for key " keyid ", or a damaged vault"))
+             iters (if keep? (:iters record) (long asked))
+             salt (randombytes SALTLEN)
+             ring (seal (kek phrase salt iters) plain (str AAD-RING keyid))]
+
+         (writevault vault (assoc-in file [:keys at]
+                                     {:id keyid :salt salt :iters iters :ring ring
+                                      :meta (:meta record)}))
+
+         (reset! (:passphrase vault) phrase)
+         (reset! (:opened vault) (assoc opened :ring ring))
+         nil)))))
 
 ;; --- the provider ----------------------------------------------------
 
