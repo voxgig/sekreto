@@ -145,6 +145,14 @@ a key ring and an ARRAY in a meta record, and PHP's `[]` encodes as `[]`
 for both. `mvjson` forces the ring's, because a ring that reads back as a
 list is a key with no grants at all.
 
+`$vault->rekey($passphrase, ['iterations' => $n])` changes the passphrase
+of the key the handle opened, master or restricted: a fresh salt, the same
+id, role and grants, and every other key and secret left as they were.
+The handle keeps working; the old passphrase raises from then on. This
+port writes `test/fixture/minivault-php-rekey.skmv`, its own
+`minivault-php.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/minivault.php` checks against every committed vault in
 `test/fixture/`, including the one this port wrote.
