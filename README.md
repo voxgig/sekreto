@@ -117,6 +117,7 @@ import { createvault, minivault, vaultof } from '@voxgig/sekreto/plugins/minivau
 const vault = createvault({ file: 'app.skmv', passphrase: MASTER })
 vault.set('api.token', 'tok01')
 vault.grant({ key: 'ci', passphrase: CI, names: ['api.token'] })
+vault.rekey(NEW_MASTER)          // the same key, under a new passphrase
 
 const secrets = new Sekreto({
   plugins: [minivault],

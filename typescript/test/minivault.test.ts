@@ -70,6 +70,34 @@ function fixture(name: string): string {
   throw new Error('sekreto: fixture vault not found: ' + name)
 }
 
+/** Each key record's id, salt and rounds, read straight off the bytes:
+ * what `rekey` promises about the salt is invisible through the API. */
+function keyrecords(file: string): { id: string, salt: string, iters: number }[] {
+  const bytes = readFileSync(file)
+  let at = 8
+  const u8 = () => bytes[at++]
+  const u32 = () => { at += 4; return bytes.readUInt32BE(at - 4) }
+  const take = (len: number) => { at += len; return bytes.subarray(at - len, at) }
+
+  const out = []
+  for (let count = u32(); 0 < count; count--) {
+    const id = take(u8()).toString('utf8')
+    const salt = take(u8()).toString('hex')
+    const iters = u32()
+    take(u8()); take(u32())
+    take(u8()); take(u32())
+    out.push({ id, salt, iters })
+  }
+  return out
+}
+
+function recordof(file: string, id: string) {
+  return keyrecords(file).find((record) => record.id === id)
+}
+
+const WRONG = (key: string) =>
+  ({ message: 'sekreto: minivault: wrong passphrase for key ' + key + ', or a damaged vault' })
+
 describe('minivault', () => {
   before(() => {
     work = mkdtempSync(join(tmpdir(), 'sekreto-minivault-'))
@@ -324,6 +352,183 @@ describe('minivault', () => {
     assert.equal(openvault({ file: vault.file(), passphrase: MASTER }).get('db.pass'), 'hunter2')
   })
 
+  // --- rekey ---------------------------------------------------------
+
+  test('rekey retires the old passphrase and the new one opens the key', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+
+    vault.rekey('new-master')
+
+    assert.throws(() => openvault({ file: vault.file(), passphrase: MASTER }).get('api.token'),
+      WRONG(MASTERKEY))
+    assert.equal(
+      openvault({ file: vault.file(), passphrase: 'new-master' }).get('api.token'), 'tok01')
+  })
+
+  test('rekey keeps the key id, its role, every grant and every secret', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+    vault.set('db.pass', 'hunter2')
+    vault.grant({ key: 'ci', passphrase: 'ci-pass', names: ['api.token'], iterations: ROUNDS })
+    const keys = vault.keys()
+
+    vault.rekey('new-master')
+
+    const reopened = openvault({ file: vault.file(), passphrase: 'new-master' })
+    assert.deepEqual(reopened.open(), { key: MASTERKEY, master: true, write: true, grants: [] })
+    assert.deepEqual(reopened.keys(), keys)
+    assert.deepEqual(reopened.list(), ['api.token', 'db.pass'])
+    assert.equal(reopened.get('api.token'), 'tok01')
+    assert.equal(reopened.get('db.pass'), 'hunter2')
+    assert.deepEqual(keyrecords(vault.file()).map((record) => record.id), [MASTERKEY, 'ci'])
+  })
+
+  test('rekey leaves every other key opening with its own passphrase', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+    vault.grant({ key: 'ci', passphrase: 'ci-pass', names: ['api.token'], iterations: ROUNDS })
+    const before = recordof(vault.file(), 'ci')
+
+    vault.rekey('new-master')
+
+    assert.deepEqual(recordof(vault.file(), 'ci'), before)
+    assert.equal(
+      openvault({ file: vault.file(), key: 'ci', passphrase: 'ci-pass' }).get('api.token'), 'tok01')
+  })
+
+  test('rekey draws a fresh salt, even for the same passphrase', () => {
+    const vault = fresh()
+    const before = recordof(vault.file(), MASTERKEY)!
+
+    vault.rekey(MASTER)
+
+    const after = recordof(vault.file(), MASTERKEY)!
+    assert.notEqual(after.salt, before.salt)
+    assert.equal(after.salt.length, before.salt.length)
+    assert.equal(openvault({ file: vault.file(), passphrase: MASTER }).list().length, 0)
+  })
+
+  test('rekey keeps the iteration count unless it is given one', () => {
+    const vault = fresh()
+
+    vault.rekey('second')
+    assert.equal(recordof(vault.file(), MASTERKEY)!.iters, ROUNDS)
+
+    vault.rekey('third', { iterations: 0 })
+    assert.equal(recordof(vault.file(), MASTERKEY)!.iters, ROUNDS)
+
+    vault.rekey('fourth', { iterations: 1500 })
+    assert.equal(recordof(vault.file(), MASTERKEY)!.iters, 1500)
+    assert.deepEqual(openvault({ file: vault.file(), passphrase: 'fourth' }).list(), [])
+
+    vault.rekey('fifth', {})
+    assert.equal(recordof(vault.file(), MASTERKEY)!.iters, 1500)
+  })
+
+  test('rekey refuses a bad passphrase or iteration count, and changes nothing', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+    const before = readFileSync(vault.file())
+
+    const nopass = { name: 'SekretoError', message: 'sekreto: minivault: a rekey needs a passphrase' }
+    assert.throws(() => vault.rekey(''), nopass)
+    assert.throws(() => vault.rekey(undefined as any), nopass)
+    assert.throws(() => vault.rekey(42 as any), nopass)
+
+    const badrounds = {
+      name: 'SekretoError',
+      message: 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295',
+    }
+    for (const iterations of [-1, 1.5, 2 ** 32, NaN, '1000' as any]) {
+      assert.throws(() => vault.rekey('new-master', { iterations }), badrounds)
+    }
+
+    assert.deepEqual(readFileSync(vault.file()), before)
+    assert.equal(vault.get('api.token'), 'tok01')
+  })
+
+  test('rekey through a wrong passphrase raises and writes nothing', () => {
+    const vault = fresh()
+    const before = readFileSync(vault.file())
+
+    assert.throws(() => openvault({ file: vault.file(), passphrase: 'not it' }).rekey('mine now'),
+      WRONG(MASTERKEY))
+    assert.deepEqual(readFileSync(vault.file()), before)
+  })
+
+  test('a handle keeps working after its own rekey, and the old passphrase raises', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+
+    const other = openvault({ file: vault.file(), passphrase: MASTER })
+    assert.equal(other.get('api.token'), 'tok01')
+
+    vault.rekey('new-master')
+
+    assert.equal(vault.get('api.token'), 'tok01')
+    vault.set('db.pass', 'hunter2')
+    vault.close()
+    assert.equal(vault.get('db.pass'), 'hunter2')
+
+    // A RAISE, never a miss: a vault that missed here would send a chain
+    // on to a weaker store.
+    assert.throws(() => other.get('api.token'), WRONG(MASTERKEY))
+    assert.throws(() => openvault({ file: vault.file(), passphrase: MASTER }).has('api.token'),
+      WRONG(MASTERKEY))
+  })
+
+  test('a restricted key rekeys itself, read-only or not', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+    vault.set('db.pass', 'hunter2')
+    vault.grant({ key: 'ro', passphrase: 'ro-pass', names: ['api.token'], iterations: ROUNDS })
+    vault.grant({
+      key: 'rw', passphrase: 'rw-pass', names: ['db.pass'], write: true, iterations: ROUNDS,
+    })
+    const keys = vault.keys()
+
+    const readonly = openvault({ file: vault.file(), key: 'ro', passphrase: 'ro-pass' })
+    readonly.rekey('ro-new')
+    assert.equal(readonly.get('api.token'), 'tok01')
+    assert.throws(() => readonly.set('api.token', 'x'),
+      { message: 'sekreto: minivault: key ro is read-only' })
+
+    const writable = openvault({ file: vault.file(), key: 'rw', passphrase: 'rw-pass' })
+    writable.rekey('rw-new', { iterations: 1200 })
+    writable.set('db.pass', 'rotated')
+
+    assert.throws(() => openvault({ file: vault.file(), key: 'ro', passphrase: 'ro-pass' }).list(),
+      WRONG('ro'))
+    assert.deepEqual(
+      openvault({ file: vault.file(), key: 'ro', passphrase: 'ro-new' }).open(),
+      { key: 'ro', master: false, write: false, grants: ['api.token'] })
+    assert.equal(recordof(vault.file(), 'rw')!.iters, 1200)
+
+    // The master's view is untouched: rekeying needs no root, and the
+    // metadata a master sealed is carried over as it was.
+    assert.deepEqual(vault.keys(), keys)
+    assert.equal(vault.get('db.pass'), 'rotated')
+    assert.equal(openvault({ file: vault.file(), passphrase: MASTER }).get('api.token'), 'tok01')
+  })
+
+  test('rotate then rekey withdraws every grant and retires the passphrase', () => {
+    const vault = fresh()
+    vault.set('api.token', 'tok01')
+    vault.grant({ key: 'ci', passphrase: 'ci-pass', names: ['api.token'], iterations: ROUNDS })
+
+    vault.rotate()
+    vault.rekey('new-master')
+
+    assert.deepEqual(vault.keys().map((k) => k.key), [MASTERKEY])
+    assert.throws(() => openvault({ file: vault.file(), key: 'ci', passphrase: 'ci-pass' }).list(),
+      { message: 'sekreto: minivault: no such key: ci' })
+    assert.throws(() => openvault({ file: vault.file(), passphrase: MASTER }).list(),
+      WRONG(MASTERKEY))
+    assert.equal(
+      openvault({ file: vault.file(), passphrase: 'new-master' }).get('api.token'), 'tok01')
+  })
+
   // --- refusals ------------------------------------------------------
 
   test('a wrong passphrase, an unknown key and a missing file all refuse', () => {
@@ -437,6 +642,35 @@ describe('minivault', () => {
     assert.equal(master.get('db.pass'), 'written by this port')
   })
   }
+
+  for (const name of fixtures()) {
+  test('the committed fixture rekeys, and only the new passphrase opens it: ' + name, () => {
+    const file = fixture(name)
+
+    openvault({ file, passphrase: 'fixture-master' }).rekey('fixture-rekeyed')
+
+    assert.throws(() => openvault({ file, passphrase: 'fixture-master' }).list(), WRONG(MASTERKEY))
+    const master = openvault({ file, passphrase: 'fixture-rekeyed' })
+    assert.equal(master.get('deep.nested.name'), 'fixture-deep')
+    assert.equal(master.keys().length, 3)
+    assert.equal(
+      openvault({ file, key: 'reader', passphrase: 'fixture-reader' }).get('api.token'),
+      'fixture-token')
+  })
+  }
+
+  // THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+  // reads: each key record carries a salt its base file does not.
+  test('the committed rekeyed fixture differs from its base in every salt', () => {
+    const base = keyrecords(fixture('minivault.skmv'))
+    const rekeyed = keyrecords(fixture('minivault-rekey.skmv'))
+
+    assert.deepEqual(rekeyed.map((record) => record.id), base.map((record) => record.id))
+    rekeyed.forEach((record, index) => {
+      assert.equal(record.iters, ROUNDS)
+      assert.notEqual(record.salt, base[index].salt)
+    })
+  })
 
   // --- the chain ------------------------------------------------------
 

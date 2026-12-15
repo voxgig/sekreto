@@ -27,6 +27,8 @@ implementations.
 | `minivault-rs.skmv` | rust |
 | `minivault-py.skmv` | python |
 | `minivault-pl.skmv` | perl |
+| `minivault-rekey.skmv` | typescript, by `rekey` |
+| `minivault-js-rekey.skmv` | javascript, by `rekey` |
 
 **One file per writing port, and every port reads all of them.** A suite
 that reads only what its own port wrote proves the reader agrees with the
@@ -39,6 +41,18 @@ A format two implementations merely agree about is a format that drifts,
 and nothing else in either suite would notice: each port can write and
 read its own vault perfectly while disagreeing with every other port
 about where a length prefix goes.
+
+### The rekeyed files
+
+A file whose name ends in `-rekey` is the same writing port's own file
+after that port's `rekey` has re-sealed every key under the passphrase it
+already had, at 1000 rounds. The keys and the secrets are unchanged, so
+every suite's existing scan reads it with no list to edit; what differs is
+that each key record holds a salt and a sealed ring written by `rekey`
+rather than by `createvault` or `grant`. To write one, copy the port's
+file to `minivault-<port>-rekey.skmv` and rekey `master`, `reader` and
+`writer`, in that order, each to its own passphrase with
+`iterations: 1000`.
 
 ## What is in it
 

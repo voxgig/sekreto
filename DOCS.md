@@ -917,6 +917,7 @@ api, err := minivault.VaultOf(sek, "")
 | `grant` | master | mint a restricted key |
 | `revoke` | master | drop a key |
 | `rotate` | master | a new root key, and every other key dropped |
+| `rekey` | any key | this key under a new passphrase and a fresh salt |
 | `close` | any key | forget the derived keys |
 
 With no store named, `vaultof` uses voxgig/plugin's unqualified alias:
@@ -971,8 +972,8 @@ mode.
 shares a lock, so two of them cannot each read a snapshot and then
 overwrite the other. The lock is keyed by the file's absolute path, so
 two handles spelling one vault differently still meet, and it is held
-across the whole read-modify-write of `set`, `remove`, `grant`, `revoke`
-and `rotate`.
+across the whole read-modify-write of `set`, `remove`, `grant`, `revoke`,
+`rotate` and `rekey`.
 
 Where the language offers concurrent access to one handle, the port
 arranges that itself: a table of locks in go, python, rust, java, kotlin,
@@ -1005,6 +1006,17 @@ so `rotate` is what takes a secret back: it draws
 a new root key, re-encrypts every value under it, and **drops every other
 key**, because their rings are sealed under passphrases the rotating
 process does not have. Re-grant afterwards.
+
+`rotate` keeps the master's passphrase. `rekey(passphrase, { iterations })`
+is what changes one: it re-seals the opening key's ring under the new
+passphrase with a fresh salt, and keeps the key's id, its role, its grants,
+every other key and every secret. `iterations` defaults to the key's
+current count, and 0 means the same. It needs no root key, so a restricted
+key rekeys itself, read-only or not. The handle that rekeyed carries on
+under the new passphrase; any other handle, and any later open, that
+offers the old one raises the wrong-passphrase error rather than missing.
+To retire a passphrase that leaked, rotate first, which withdraws every
+grant, then rekey.
 
 Passphrases live in memory for as long as the handle does, which is what
 lets `close` be undone by the next call. A vault is a local store, and a
@@ -1052,6 +1064,8 @@ every port:
 | `sekreto: minivault: key <key> is read-only` | a write through a restricted key without `write` |
 | `sekreto: minivault: key <key> was not granted <name>` | a write to a name outside the grant |
 | `sekreto: minivault: <what> needs a master key, and <key> is restricted` | a master-only call through a restricted key |
+| `sekreto: minivault: a rekey needs a passphrase` | `rekey` given an empty passphrase, or no text |
+| `sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295` | `rekey` given a count the format cannot record |
 
 Those messages are pinned by `spec/sekreto.json`, so they cannot drift
 between ports without a test going red.
