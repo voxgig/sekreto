@@ -134,6 +134,47 @@ def holdsbytes (raw : ByteArray) (text : String) : Bool := Id.run do
     if found then return true
   return false
 
+/-- One key record's id, salt and rounds, read straight off the bytes:
+what `vaultrekey` promises about the salt is invisible through the API. -/
+structure KeyBytes where
+  id : String
+  salt : ByteArray
+  iters : Nat
+
+def KeyBytes.same (left right : KeyBytes) : Bool :=
+  left.id == right.id && left.salt.data == right.salt.data && left.iters == right.iters
+
+def keyrecords (file : String) : IO (List KeyBytes) := do
+  let raw ← IO.FS.readBinFile file
+  let byte := fun (spot : Nat) => raw[spot]!.toNat
+  let u32 := fun (spot : Nat) =>
+    byte spot * 16777216 + byte (spot + 1) * 65536 + byte (spot + 2) * 256 + byte (spot + 3)
+  let sealedend := fun (spot : Nat) => let blob := spot + 1 + byte spot; blob + 4 + u32 blob
+
+  let mut out : List KeyBytes := []
+  let mut spot := 12
+  for _ in [0 : u32 8] do
+    let saltat := spot + 1 + byte spot
+    let itersat := saltat + 1 + byte saltat
+    out := out ++ [{ id := String.fromUTF8! (raw.extract (spot + 1) saltat),
+                     salt := raw.extract (saltat + 1) itersat,
+                     iters := u32 itersat }]
+    spot := sealedend (sealedend (itersat + 4))
+  return out
+
+def recordof (file held : String) : IO KeyBytes := do
+  match (← keyrecords file).find? (·.id == held) with
+  | some record => return record
+  | none => raisefail ("no key record for " ++ held)
+
+def wrong (key : String) : String :=
+  "sekreto: minivault: wrong passphrase for key " ++ key ++ ", or a damaged vault"
+
+/-- One line per key, so two key lists compare as text. -/
+def infotext (info : VaultKeyInfo) : String :=
+  info.key ++ " master=" ++ toString info.master ++ " write=" ++ toString info.write ++
+    " grants=" ++ String.intercalate "," info.grants
+
 def vaultspec (file key passphrase : String) : ProviderSpec :=
   { kind := "minivault", file := file, vaultkey := key, passphrase := passphrase }
 
@@ -353,6 +394,164 @@ def rotatekeepsthesecrets : IO Unit := do
   let ci ← openas v.file "ci" "ci-passphrase"
   holds "ci is gone" "no such key: ci" (← refusal "ci is gone" (vaultget ci "api.token"))
 
+-- ------------------------------------------------------------------ rekey
+
+def rekeyretirestheoldpassphrase : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+
+  vaultrekey v "new-master"
+
+  same "the old passphrase" (wrong "master")
+    (← refusal "the old passphrase" (vaultget (← openas v.file "" master) "api.token"))
+  same "the new passphrase" "tok01" (← valueof (← openas v.file "" "new-master") "api.token")
+
+def rekeykeepstheidroleandgrants : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+  vaultset v "db.pass" "hunter2"
+  vaultgrant v (grantof "ci" "ci-pass" ["api.token"] false)
+  let keys := (← vaultkeys v).map infotext
+
+  vaultrekey v "new-master"
+
+  let reopened ← openas v.file "" "new-master"
+  same "open" "master master=true write=true grants=" (infotext (← vaultopen reopened))
+  samelist "keys" keys ((← vaultkeys reopened).map infotext)
+  samelist "list" ["api.token", "db.pass"] (← vaultlist reopened)
+  same "api.token" "tok01" (← valueof reopened "api.token")
+  same "db.pass" "hunter2" (← valueof reopened "db.pass")
+  samelist "key order" ["master", "ci"] ((← keyrecords v.file).map (·.id))
+
+def rekeyleavesotherkeys : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+  vaultgrant v (grantof "ci" "ci-pass" ["api.token"] false)
+  let before ← recordof v.file "ci"
+
+  vaultrekey v "new-master"
+
+  truth "the ci record changed" (before.same (← recordof v.file "ci"))
+  same "ci reads" "tok01" (← valueof (← openas v.file "ci" "ci-pass") "api.token")
+
+def rekeydrawsafreshsalt : IO Unit := do
+  let v ← fresh
+  let before ← recordof v.file "master"
+
+  vaultrekey v master
+
+  let after ← recordof v.file "master"
+  truth "the salt did not change" (before.salt.data != after.salt.data)
+  same "salt length" (toString before.salt.size) (toString after.salt.size)
+  samelist "opens" [] (← vaultlist (← openas v.file "" master))
+
+def rekeykeepstheiterationcount : IO Unit := do
+  let v ← fresh
+  let iters : IO String := do return toString (← recordof v.file "master").iters
+
+  vaultrekey v "second"
+  same "none" (toString rounds) (← iters)
+
+  vaultrekey v "third" { iterations := 0 }
+  same "zero" (toString rounds) (← iters)
+
+  vaultrekey v "fourth" { iterations := 1500 }
+  same "1500" "1500" (← iters)
+  samelist "opens" [] (← vaultlist (← openas v.file "" "fourth"))
+
+  vaultrekey v "fifth" {}
+  same "kept" "1500" (← iters)
+
+/-- A Lean `String` cannot be missing or hold a non-text, and a `Nat`
+cannot hold -1, 1.5, NaN or "1000"; what is left to refuse is here. -/
+def rekeyrefusesbadarguments : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+  let before ← IO.FS.readBinFile v.file
+
+  same "empty" "sekreto: minivault: a rekey needs a passphrase"
+    (← refusal "empty" (vaultrekey v ""))
+
+  for count in [4294967296, 2 ^ 64] do
+    same ("iterations " ++ toString count)
+      "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295"
+      (← refusal "iterations" (vaultrekey v "new-master" { iterations := count }))
+
+  truth "the file changed" (before.data == (← IO.FS.readBinFile v.file).data)
+  same "still reads" "tok01" (← valueof v "api.token")
+
+def rekeythroughawrongpassphrase : IO Unit := do
+  let v ← fresh
+  let before ← IO.FS.readBinFile v.file
+
+  same "wrong passphrase" (wrong "master")
+    (← refusal "wrong passphrase" (vaultrekey (← openas v.file "" "not it") "mine now"))
+  truth "the file changed" (before.data == (← IO.FS.readBinFile v.file).data)
+
+def ahandlekeepsworkingafteritsownrekey : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+
+  let other ← openas v.file "" master
+  same "other reads" "tok01" (← valueof other "api.token")
+
+  vaultrekey v "new-master"
+
+  same "after" "tok01" (← valueof v "api.token")
+  vaultset v "db.pass" "hunter2"
+  vaultclose v
+  same "after close" "hunter2" (← valueof v "db.pass")
+
+  -- A RAISE, never a miss: a vault that missed here would send a chain on
+  -- to a weaker store.
+  same "the other handle" (wrong "master") (← refusal "the other handle" (vaultget other "api.token"))
+  same "has" (wrong "master") (← refusal "has" (vaulthas (← openas v.file "" master) "api.token"))
+
+def arestrictedkeyrekeysitself : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+  vaultset v "db.pass" "hunter2"
+  vaultgrant v (grantof "ro" "ro-pass" ["api.token"] false)
+  vaultgrant v (grantof "rw" "rw-pass" ["db.pass"] true)
+  let keys := (← vaultkeys v).map infotext
+
+  let readonly ← openas v.file "ro" "ro-pass"
+  vaultrekey readonly "ro-new"
+  same "ro reads" "tok01" (← valueof readonly "api.token")
+  same "ro writes" "sekreto: minivault: key ro is read-only"
+    (← refusal "ro writes" (vaultset readonly "api.token" "x"))
+
+  let writable ← openas v.file "rw" "rw-pass"
+  vaultrekey writable "rw-new" { iterations := 1200 }
+  vaultset writable "db.pass" "rotated"
+
+  same "the old ro passphrase" (wrong "ro")
+    (← refusal "the old ro passphrase" (vaultlist (← openas v.file "ro" "ro-pass")))
+  same "ro info" "ro master=false write=false grants=api.token"
+    (infotext (← vaultopen (← openas v.file "ro" "ro-new")))
+  same "rw rounds" "1200" (toString (← recordof v.file "rw").iters)
+
+  -- The master's view is untouched: rekeying needs no root, and the
+  -- metadata a master sealed is carried over as it was.
+  samelist "keys" keys ((← vaultkeys v).map infotext)
+  same "db.pass" "rotated" (← valueof v "db.pass")
+  same "api.token" "tok01" (← valueof (← openas v.file "" master) "api.token")
+
+def rotatethenrekey : IO Unit := do
+  let v ← fresh
+  vaultset v "api.token" "tok01"
+  vaultgrant v (grantof "ci" "ci-pass" ["api.token"] false)
+
+  vaultrotate v
+  vaultrekey v "new-master"
+
+  samelist "keys" ["master"] ((← vaultkeys v).map (·.key))
+  same "ci" "sekreto: minivault: no such key: ci"
+    (← refusal "ci" (vaultlist (← openas v.file "ci" "ci-pass")))
+  same "the old passphrase" (wrong "master")
+    (← refusal "the old passphrase" (vaultlist (← openas v.file "" master)))
+  same "the new passphrase" "tok01" (← valueof (← openas v.file "" "new-master") "api.token")
+
 -- ------------------------------------------------------------ the refusals
 
 def awrongpassphraseandamissingfile : IO Unit := do
@@ -559,6 +758,29 @@ def readsthefixture (name : String) : IO Unit := do
   vaultset writer "db.pass" "rewritten"
   same "the master sees it" "rewritten" (← valueof owner "db.pass")
 
+def rekeysthefixture (name : String) : IO Unit := do
+  let file ← fixture name
+
+  vaultrekey (← openas file "" "fixture-master") "fixture-rekeyed"
+
+  same "the old passphrase" (wrong "master")
+    (← refusal "the old passphrase" (vaultlist (← openas file "" "fixture-master")))
+  let rekeyed ← openas file "" "fixture-rekeyed"
+  same "deep.nested.name" "fixture-deep" (← valueof rekeyed "deep.nested.name")
+  same "keys" "3" (toString (← vaultkeys rekeyed).length)
+  same "reader" "fixture-token" (← valueof (← openas file "reader" "fixture-reader") "api.token")
+
+/-- THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+reads: each key record carries a salt its base file does not. -/
+def therekeyedfixturediffersineverysalt : IO Unit := do
+  let base ← keyrecords (← fixture "minivault-lean.skmv")
+  let rekeyed ← keyrecords (← fixture "minivault-lean-rekey.skmv")
+
+  samelist "ids" (base.map (·.id)) (rekeyed.map (·.id))
+  for (old, new) in base.zip rekeyed do
+    same ("rounds of " ++ new.id) (toString rounds) (toString new.iters)
+    truth ("the salt of " ++ new.id ++ " did not change") (old.salt.data != new.salt.data)
+
 -- --------------------------------------------------------------- the chain
 
 def avaultisonestoreinachain : IO Unit := do
@@ -694,6 +916,16 @@ def main (args : List String) : IO UInt32 := do
   testcase "revokedcached" arevokedkeystopsreading
   testcase "regranted" aregrantedkeyid
   testcase "close" closeforgetsthederivedkeys
+  testcase "rekey" rekeyretirestheoldpassphrase
+  testcase "rekeykeeps" rekeykeepstheidroleandgrants
+  testcase "rekeyothers" rekeyleavesotherkeys
+  testcase "rekeysalt" rekeydrawsafreshsalt
+  testcase "rekeyrounds" rekeykeepstheiterationcount
+  testcase "rekeyrefuses" rekeyrefusesbadarguments
+  testcase "rekeywrong" rekeythroughawrongpassphrase
+  testcase "rekeyhandle" ahandlekeepsworkingafteritsownrekey
+  testcase "rekeyrestricted" arestrictedkeyrekeysitself
+  testcase "rotaterekey" rotatethenrekey
 
   let files ← fixtures
   if files.isEmpty then
@@ -701,6 +933,9 @@ def main (args : List String) : IO UInt32 := do
     IO.println "FAIL - fixtures\n       no committed vault was found"
   for name in files do
     testcase ("fixture:" ++ name) (readsthefixture name)
+  for name in files do
+    testcase ("fixturerekey:" ++ name) (rekeysthefixture name)
+  testcase "rekeyedfixture" therekeyedfixturediffersineverysalt
 
   testcase "chain" avaultisonestoreinachain
   testcase "chainfallthrough" arestrictedkeyinachainfallsthrough

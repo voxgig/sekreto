@@ -193,6 +193,14 @@ found in the canonical — a caller flipping its own `write` bit on the
 record it was handed — does not compile. `with` makes a new value and
 changes nothing the vault reads.
 
+`vaultrekey vault passphrase { iterations := n }` changes the passphrase
+of the key the handle opened, master or restricted: a fresh salt, the
+same id, role and grants, and every other key and secret left as they
+were. The handle keeps working; the old passphrase raises from then on.
+This port writes `test/fixture/minivault-lean-rekey.skmv`, its own
+`minivault-lean.skmv` after a `vaultrekey` of each of its three keys, and
+its suite calls `vaultrekey` on a copy of every committed vault.
+
 **Where the crypto comes from, and why there is a third C file.** Lean's
 standard library has no cryptographic digest and no cipher, and the
 no-new-package rule stands, so the five primitives come from the OpenSSL
