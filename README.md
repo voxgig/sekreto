@@ -146,7 +146,7 @@ how the store clients are loaded differs.
 |---|---|---|---|
 | [typescript](typescript/) *(canonical)* | yes | `typescript/plugins/` | `@voxgig/plugin` |
 | [go](go/) | yes | `go/plugins/<kind>/` | `github.com/voxgig/plugin/go` |
-| [python](python/) | yes | `python/voxgig_sekreto/plugins/` | `voxgig-plugin` (from git) |
+| [python](python/) | yes | `python/voxgig_sekreto/plugins/` | `voxgig-plugin` (from git, at a tag) |
 | [javascript](javascript/) | yes | `javascript/plugins/` | npm `@voxgig/plugin-js` |
 | [ruby](ruby/) | yes | `ruby/lib/voxgig_sekreto/plugins/` | a checkout, found or fetched by `make deps` |
 | [php](php/) | yes | `php/plugins/` | a checkout, found or fetched by `make deps` |
