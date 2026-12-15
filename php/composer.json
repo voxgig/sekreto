@@ -1,0 +1,27 @@
+{
+    "name": "voxgig/sekreto",
+    "description": "One interface for secrets, wherever they live - PHP port of @voxgig/sekreto",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "voxgig",
+        "secrets",
+        "credentials",
+        "vault"
+    ],
+    "homepage": "https://github.com/voxgig/sekreto",
+    "require": {
+        "php": ">=8.3",
+        "ext-json": "*"
+    },
+    "suggest": {
+        "ext-openssl": "the minivault plugin, the AWS signer and any https store",
+        "ext-hash": "the minivault plugin and the AWS signer"
+    },
+    "archive": {
+        "exclude": [
+            "/test",
+            "/Makefile"
+        ]
+    }
+}

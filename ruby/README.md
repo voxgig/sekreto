@@ -71,6 +71,32 @@ then the usual places (`test/pluginhome.rb`) for both the tests and the CLI.
 which is what `npm install` and `go mod download` do for the other ports.
 The library itself searches no path.
 
+## Installing
+
+`voxgig_sekreto.gemspec` lets Bundler take the port from this repository,
+pinned to a commit, a tag, or a branch. The gemspec is in `ruby/`, so name it with
+`glob`:
+
+```ruby
+gem 'voxgig_sekreto', git: 'https://github.com/voxgig/sekreto', ref: '<commit>',
+                      glob: 'ruby/*.gemspec'
+```
+
+The gemspec does not declare voxgig/plugin, because plugin's Ruby port is
+not a gem: RubyGems does not serve it, and its repository carries no
+gemspec for Bundler to read from git. A dependency nothing can resolve
+would stop Bundler installing this gem at all. So the calling project puts
+plugin's `ruby/lib` on the load path itself, from a checkout, before it
+requires `voxgig_sekreto`:
+
+```sh
+ruby -I /path/to/plugin/ruby/lib app.rb
+```
+
+That is also what blocks a RubyGems release. A gem pushed there would
+install, then fail at its first `require 'voxgig_plugin'`, so it waits
+until plugin's Ruby port is a gem the gemspec can name.
+
 ## The mini vault
 
 `lib/voxgig_sekreto/plugins/minivault.rb` is a store this port owns
@@ -124,6 +150,7 @@ Ports carrying this kind read each other's files, which
 | `test/test_plugins.rb` | the plugin seam, from both sides |
 | `test/test_minivault.rb` | the mini vault, and the committed files every port reads |
 | `cli/sekreto_cli.rb` | the app that needs a secret |
+| `voxgig_sekreto.gemspec` | the gem: `lib/` and this page, for Bundler from git |
 
 ## Testing
 

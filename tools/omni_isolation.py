@@ -280,6 +280,30 @@ DYNAMIC_UNRESOLVED = ('<dynamic dependencies with no resolvable source: '
                       'omni cannot be ruled out here>')
 
 
+def read_composer(path):
+    """composer.json: require, and the fields that stand in for it.
+
+    require-dev is exempt: Composer never installs a dependency's require-dev.
+    """
+    data = json.loads(path.read_text(encoding='utf-8'))
+    deps = []
+    for block in ('require', 'replace', 'provide', 'conflict', 'suggest'):
+        deps.extend((data.get(block) or {}).keys())
+    return deps
+
+
+def read_gemspec(path):
+    """A gemspec, read as text: every line but comments and development
+    dependencies, which RubyGems never installs for a consumer.
+
+    Ruby has no parser in the standard library this tool may use, so a
+    line naming omni anywhere else in the file is reported.
+    """
+    text = re.sub(r'#.*$', '', path.read_text(encoding='utf-8'), flags=re.M)
+    return [line for line in text.splitlines()
+            if 'add_development_dependency' not in line]
+
+
 def _aslist(value):
     if value is None:
         return []
@@ -370,8 +394,8 @@ PORTS = {
     # directly and there is no build.sbt, so the same applies again.
     'scala':      dict(lib=[], why='no manifest a consumer resolves'),
     'perl':       dict(lib=[], why='no manifest a consumer resolves'),
-    'php':        dict(lib=[], why='no manifest a consumer resolves'),
-    'ruby':       dict(lib=[], why='no manifest a consumer resolves'),
+    'php':        dict(lib=[('php/composer.json', read_composer)]),
+    'ruby':       dict(lib=[('ruby/voxgig_sekreto.gemspec', read_gemspec)]),
 }
 
 # The shipped source of each port, harness trees excluded.  A manifest check
