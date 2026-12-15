@@ -60,6 +60,7 @@ use warnings;
 
 use Exporter 'import';
 
+use B            ();
 use Fcntl        ();
 use JSON::PP     ();
 use MIME::Base64 ();
@@ -86,6 +87,9 @@ sub SALTLEN { return 16 }
 
 # The PBKDF2-HMAC-SHA256 round count when a caller names none.
 sub ITERATIONS { return 210_000 }
+
+# The format holds a key's round count as a u32.
+sub ITERMAX { return 0xffffffff }
 
 # The key id a vault gets when a caller names none.
 sub MASTERKEY { return 'master' }
@@ -166,6 +170,23 @@ sub textof {
     return $copy if utf8::decode($copy);
 
     return $raw;
+}
+
+# A round count for `rekey`: a NUMBER, whole, from 0 to ITERMAX. Read
+# off the scalar's flags, as JSON::PP tells a number from a string, so
+# that the string "1000" is refused here as it is in every other port.
+sub wholerounds {
+    my ($n) = @_;
+
+    return 0 if !defined $n || ref($n);
+
+    my $flags = B::svref_2object( \$n )->FLAGS;
+    return 0 if !( $flags & ( B::SVp_IOK() | B::SVp_NOK() ) ) || ( $flags & B::SVf_POK() );
+
+    no warnings 'numeric';
+    return 0 if $n != $n || int($n) != $n;
+
+    return 0 <= $n && $n <= ITERMAX() ? 1 : 0;
 }
 
 sub checkid {
@@ -1033,6 +1054,65 @@ sub copyinfo {
             grants => {},
             ring   => $fresh->{ring},
         };
+
+        return;
+    }
+
+    # Re-seal THIS key's ring under a new passphrase and a fresh salt. Its
+    # id, its role, every other key and every secret stay, so it needs no
+    # root and a restricted key may rekey itself.
+    sub rekey {
+        my ( $self, $passphrase, $options ) = @_;
+
+        Voxgig::Sekreto::Plugins::Minivault::fail('a rekey needs a passphrase')
+          if !defined $passphrase || ref($passphrase) || '' eq $passphrase;
+
+        my $asked = defined $options ? $options->{iterations} : undef;
+
+        Voxgig::Sekreto::Plugins::Minivault::fail(
+            'rekey iterations must be a whole number from 1 to '
+              . Voxgig::Sekreto::Plugins::Minivault::ITERMAX() )
+          if defined $asked && !Voxgig::Sekreto::Plugins::Minivault::wholerounds($asked);
+
+        my ( $vault, $opened ) = $self->load;
+        my ($at) = grep { $self->{keyid} eq $vault->{keys}[$_]{id} } 0 .. $#{ $vault->{keys} };
+        my $record = $vault->{keys}[$at];
+
+        # The ring's own bytes, so that a key's role and grants are carried
+        # over exactly rather than rebuilt from what this handle derived.
+        # `seal` takes text and encodes it, so it is handed the text these
+        # bytes decode to, which encodes back to the same bytes.
+        my $plain = Voxgig::Sekreto::Plugins::Minivault::unseal(
+            Voxgig::Sekreto::Plugins::Minivault::kek(
+                $self->{passphrase}, $record->{salt}, $record->{iters}
+            ),
+            $record->{ring},
+            Voxgig::Sekreto::Plugins::Minivault::AAD_RING() . $self->{keyid},
+            'wrong passphrase for key ' . $self->{keyid} . ', or a damaged vault'
+        );
+
+        my $iters = $asked ? $asked : $record->{iters};
+        my $salt  = Voxgig::Sekreto::Plugins::Minivault::randombytes(
+            Voxgig::Sekreto::Plugins::Minivault::SALTLEN() );
+        my $ring = Voxgig::Sekreto::Plugins::Minivault::seal(
+            Voxgig::Sekreto::Plugins::Minivault::kek( $passphrase, $salt, $iters ),
+            Voxgig::Sekreto::Plugins::Minivault::textof($plain),
+            Voxgig::Sekreto::Plugins::Minivault::AAD_RING() . $self->{keyid}
+        );
+
+        # The metadata a master sealed is untouched: it is bound to the id,
+        # which does not change. Save first, adopt second, as rotate does.
+        $vault->{keys}[$at] = {
+            id    => $self->{keyid},
+            salt  => $salt,
+            iters => $iters,
+            ring  => $ring,
+            meta  => $record->{meta},
+        };
+        $self->save($vault);
+
+        $self->{passphrase} = $passphrase;
+        $self->{opened}     = { %{$opened}, ring => $ring };
 
         return;
     }

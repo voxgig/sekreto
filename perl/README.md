@@ -165,6 +165,15 @@ lua and ocaml. Two ithreads writing one vault are the cross-process case,
 which the exclusive create and the atomic rename bound and do not
 serialize.
 
+`$vault->rekey($passphrase, { iterations => $n })` changes the passphrase
+of the key the handle opened, master or restricted: a fresh salt, the same
+id, role and grants, and every other key and secret left as they were.
+The handle keeps working; the old passphrase raises from then on. This
+port writes `test/fixture/minivault-pl-rekey.skmv`, its own
+`minivault-pl.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault. A round count
+must be a number: the string `"1000"` is refused, as in every other port.
+
 Ports carrying this kind read each other's files, which `t/minivault.t`
 checks against every committed vault in `test/fixture/`, including the one
 this port wrote:
