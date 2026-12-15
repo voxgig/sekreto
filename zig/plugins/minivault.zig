@@ -619,6 +619,12 @@ pub const GrantSpec = struct {
     iterations: u32 = 0,
 };
 
+/// How a key's passphrase is changed.
+pub const RekeyOptions = struct {
+    /// PBKDF2 rounds for the new passphrase. Zero keeps the key's own.
+    iterations: u32 = 0,
+};
+
 /// How a vault file is opened as one key.
 pub const Options = struct {
     /// The vault file.
@@ -1494,6 +1500,86 @@ pub const Vault = struct {
         // file this one just wrote, which is the same rule every other
         // change follows.
         self.close();
+
+        return .{ .ok = {} };
+    }
+
+    /// Re-seals this handle's own key under a new passphrase and a fresh
+    /// salt, keeping its id, role and grants. Any key may do this to
+    /// itself; the handle carries on under the new passphrase.
+    pub fn rekey(self: *Vault, alloc: Allocator, passphrase: []const u8, options: RekeyOptions) Allocator.Error!Answer(void) {
+        if (0 == passphrase.len) {
+            return .{ .err = try fail(alloc, "a rekey needs a passphrase", .{}) };
+        }
+
+        // Every write on this file, from any handle in this process,
+        // serializes here; see lockfor.
+        const onefile = try lockfor(self.io, self.file);
+        onefile.lockUncancelable(self.io);
+        defer onefile.unlock(self.io);
+
+        var work = std.heap.ArenaAllocator.init(self.alloc);
+        defer work.deinit();
+        const scratch = work.allocator();
+
+        const held = switch (try self.load(scratch, alloc)) {
+            .err => |message| return .{ .err = message },
+            .ok => |loaded| loaded,
+        };
+
+        const record = held.file.key(self.key).?;
+        const label = try std.fmt.allocPrint(scratch, AAD_RING ++ "{s}", .{self.key});
+        const what = try std.fmt.allocPrint(
+            scratch,
+            "wrong passphrase for key {s}, or a damaged vault",
+            .{self.key},
+        );
+
+        const oldkek = switch (try kek(scratch, self.passphrase, record.salt, record.iters)) {
+            .err => |message| return .{ .err = try alloc.dupe(u8, message) },
+            .ok => |made| made,
+        };
+
+        // The ring's own bytes, so that a key's role and grants are carried
+        // over exactly rather than rebuilt from what this handle derived.
+        const plain = switch (try unseal(scratch, oldkek, record.ring, label, what)) {
+            .err => |message| return .{ .err = try alloc.dupe(u8, message) },
+            .ok => |made| made,
+        };
+
+        const iters = if (0 < options.iterations) options.iterations else record.iters;
+
+        const salt = switch (try random(scratch, self.io, SALTLEN)) {
+            .err => |message| return .{ .err = try alloc.dupe(u8, message) },
+            .ok => |made| made,
+        };
+
+        const newkek = switch (try kek(scratch, passphrase, salt, iters)) {
+            .err => |message| return .{ .err = try alloc.dupe(u8, message) },
+            .ok => |made| made,
+        };
+
+        const ring = switch (try seal(scratch, self.io, newkek, plain, label)) {
+            .err => |message| return .{ .err = try alloc.dupe(u8, message) },
+            .ok => |made| made,
+        };
+
+        record.* = .{ .id = record.id, .salt = salt, .iters = iters, .ring = ring, .meta = record.meta };
+
+        const kept = try copyseal(self.state.allocator(), ring);
+        const phrase = try self.alloc.dupe(u8, passphrase);
+
+        switch (try self.save(scratch, alloc, &held.file)) {
+            .err => |message| {
+                self.alloc.free(phrase);
+                return .{ .err = message };
+            },
+            .ok => {},
+        }
+
+        self.alloc.free(self.passphrase);
+        self.passphrase = phrase;
+        self.ring = kept;
 
         return .{ .ok = {} };
     }

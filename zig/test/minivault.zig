@@ -950,6 +950,357 @@ fn readsfixture(name: []const u8) !void {
     try same("rewritten", (try value(master, "db.pass")).?, "the master sees it");
 }
 
+// --- rekey ------------------------------------------------------------
+
+const WRONGMASTER = "sekreto: minivault: wrong passphrase for key master, or a damaged vault";
+
+/// Each key record's id, salt and rounds, read straight off the bytes:
+/// what `rekey` promises about the salt is invisible through the API.
+const KeyRecordView = struct { id: []const u8, salt: []const u8, iters: u32 };
+
+fn keyrecords(file: []const u8) ![]const KeyRecordView {
+    const raw = std.Io.Dir.cwd().readFileAlloc(CONFIG.io, file, ALLOC, .unlimited) catch {
+        return raise(say("cannot read {s}", .{file}));
+    };
+
+    var at: usize = 8;
+    var out: std.ArrayList(KeyRecordView) = .empty;
+    var count = try number(raw, &at, 4);
+    while (0 < count) : (count -= 1) {
+        const id = try take(raw, &at, try number(raw, &at, 1));
+        const salt = try take(raw, &at, try number(raw, &at, 1));
+        const iters = try number(raw, &at, 4);
+        for (0..2) |_| {
+            _ = try take(raw, &at, try number(raw, &at, 1));
+            _ = try take(raw, &at, try number(raw, &at, 4));
+        }
+        try out.append(ALLOC, .{ .id = id, .salt = say("{x}", .{salt}), .iters = iters });
+    }
+    return out.items;
+}
+
+fn number(raw: []const u8, at: *usize, width: usize) !u32 {
+    var out: u32 = 0;
+    for (0..width) |_| {
+        if (at.* >= raw.len) {
+            return raise("a key record is truncated");
+        }
+        out = (out << 8) | raw[at.*];
+        at.* += 1;
+    }
+    return out;
+}
+
+fn take(raw: []const u8, at: *usize, len: u32) ![]const u8 {
+    if (at.* + len > raw.len) {
+        return raise("a key record is truncated");
+    }
+    at.* += len;
+    return raw[at.* - len .. at.*];
+}
+
+fn recordof(file: []const u8, id: []const u8) !KeyRecordView {
+    for (try keyrecords(file)) |record| {
+        if (std.mem.eql(u8, id, record.id)) {
+            return record;
+        }
+    }
+    return raise(say("no record for {s}", .{id}));
+}
+
+fn recordids(file: []const u8) ![]const u8 {
+    var ids: std.ArrayList([]const u8) = .empty;
+    for (try keyrecords(file)) |record| {
+        try ids.append(ALLOC, record.id);
+    }
+    return joined(ids.items);
+}
+
+fn keysline(vault: *mv.Vault) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (try ok([]const mv.KeyInfo, try vault.keys(ALLOC))) |info| {
+        try out.print(ALLOC, "{s}:{}:{}:[{s}] ", .{ info.key, info.master, info.write, joined(info.grants) });
+    }
+    return out.items;
+}
+
+/// A list through a fresh handle, which must refuse with `want`.
+fn refusesto(file: []const u8, key: []const u8, phrase: []const u8, want: []const u8, what: []const u8) !void {
+    const other = try openas(file, key, phrase);
+    defer other.deinit();
+    try same(want, try refused([]const []const u8, try other.list(ALLOC)), what);
+}
+
+fn readsas(file: []const u8, key: []const u8, phrase: []const u8, name: []const u8, want: []const u8) !void {
+    const other = try openas(file, key, phrase);
+    defer other.deinit();
+    try same(want, (try value(other, name)) orelse "(miss)", name);
+}
+
+fn rekeyretirestheoldpassphrase() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+
+    _ = try ok(void, try vault.rekey(ALLOC, "new-master", .{}));
+
+    try refusesto(vault.vaultfile(), "", MASTER, WRONGMASTER, "old");
+    try readsas(vault.vaultfile(), "", "new-master", "api.token", "tok01");
+}
+
+fn rekeykeepstheidroleandgrants() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+    _ = try ok(void, try vault.set(ALLOC, "db.pass", "hunter2"));
+    _ = try ok(void, try vault.grant(ALLOC, .{
+        .key = "ci",
+        .passphrase = "ci-pass",
+        .names = &.{"api.token"},
+        .iterations = ROUNDS,
+    }));
+    const keys = try keysline(vault);
+
+    _ = try ok(void, try vault.rekey(ALLOC, "new-master", .{}));
+
+    const reopened = try openas(vault.vaultfile(), "", "new-master");
+    defer reopened.deinit();
+    const info = try ok(mv.KeyInfo, try reopened.open(ALLOC));
+    try same("master", info.key, "open key");
+    try is(true, info.master, "open master");
+    try is(true, info.write, "open write");
+    try same("", joined(info.grants), "open grants");
+    try same(keys, try keysline(reopened), "keys");
+    try same("api.token db.pass", joined(try ok([]const []const u8, try reopened.list(ALLOC))), "list");
+    try same("tok01", (try value(reopened, "api.token")).?, "api.token");
+    try same("hunter2", (try value(reopened, "db.pass")).?, "db.pass");
+    try same("master ci", try recordids(vault.vaultfile()), "record order");
+}
+
+fn rekeyleaveseveryotherkey() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+    _ = try ok(void, try vault.grant(ALLOC, .{
+        .key = "ci",
+        .passphrase = "ci-pass",
+        .names = &.{"api.token"},
+        .iterations = ROUNDS,
+    }));
+    const before = try recordof(vault.vaultfile(), "ci");
+
+    _ = try ok(void, try vault.rekey(ALLOC, "new-master", .{}));
+
+    const after = try recordof(vault.vaultfile(), "ci");
+    try same(
+        say("{s} {s} {d}", .{ before.id, before.salt, before.iters }),
+        say("{s} {s} {d}", .{ after.id, after.salt, after.iters }),
+        "ci record",
+    );
+    try readsas(vault.vaultfile(), "ci", "ci-pass", "api.token", "tok01");
+}
+
+fn rekeydrawsafreshsalt() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    const before = try recordof(vault.vaultfile(), "master");
+
+    _ = try ok(void, try vault.rekey(ALLOC, MASTER, .{}));
+
+    const after = try recordof(vault.vaultfile(), "master");
+    try is(false, std.mem.eql(u8, before.salt, after.salt), "the salt changed");
+    try is(true, before.salt.len == after.salt.len, "the salt length held");
+
+    const again = try openas(vault.vaultfile(), "", MASTER);
+    defer again.deinit();
+    try same("", joined(try ok([]const []const u8, try again.list(ALLOC))), "list");
+}
+
+fn rekeykeepstheiterationcount() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    const file = vault.vaultfile();
+
+    _ = try ok(void, try vault.rekey(ALLOC, "second", .{}));
+    try is(true, ROUNDS == (try recordof(file, "master")).iters, "omitted");
+
+    _ = try ok(void, try vault.rekey(ALLOC, "third", .{ .iterations = 0 }));
+    try is(true, ROUNDS == (try recordof(file, "master")).iters, "zero");
+
+    _ = try ok(void, try vault.rekey(ALLOC, "fourth", .{ .iterations = 1500 }));
+    try is(true, 1500 == (try recordof(file, "master")).iters, "1500");
+    const again = try openas(file, "", "fourth");
+    defer again.deinit();
+    try same("", joined(try ok([]const []const u8, try again.list(ALLOC))), "opens");
+
+    _ = try ok(void, try vault.rekey(ALLOC, "fifth", .{}));
+    try is(true, 1500 == (try recordof(file, "master")).iters, "kept at 1500");
+}
+
+/// A u32 count has no bad value to hand in, so only the passphrase is
+/// refused here.
+fn rekeyrefusesbadarguments() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+    const before = std.Io.Dir.cwd().readFileAlloc(CONFIG.io, vault.vaultfile(), ALLOC, .unlimited) catch {
+        return raise("cannot read the vault");
+    };
+
+    try same(
+        "sekreto: minivault: a rekey needs a passphrase",
+        try refused(void, try vault.rekey(ALLOC, "", .{})),
+        "empty",
+    );
+
+    const after = std.Io.Dir.cwd().readFileAlloc(CONFIG.io, vault.vaultfile(), ALLOC, .unlimited) catch {
+        return raise("cannot read the vault");
+    };
+    try is(true, std.mem.eql(u8, before, after), "the file is unchanged");
+    try same("tok01", (try value(vault, "api.token")).?, "still reads");
+}
+
+fn rekeythroughawrongpassphrase() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    const before = std.Io.Dir.cwd().readFileAlloc(CONFIG.io, vault.vaultfile(), ALLOC, .unlimited) catch {
+        return raise("cannot read the vault");
+    };
+
+    const wrong = try openas(vault.vaultfile(), "", "not it");
+    defer wrong.deinit();
+    try same(WRONGMASTER, try refused(void, try wrong.rekey(ALLOC, "mine now", .{})), "wrong");
+
+    const after = std.Io.Dir.cwd().readFileAlloc(CONFIG.io, vault.vaultfile(), ALLOC, .unlimited) catch {
+        return raise("cannot read the vault");
+    };
+    try is(true, std.mem.eql(u8, before, after), "the file is unchanged");
+}
+
+fn ahandlekeepsworkingafteritsownrekey() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+
+    const other = try openas(vault.vaultfile(), "", MASTER);
+    defer other.deinit();
+    try same("tok01", (try value(other, "api.token")).?, "other before");
+
+    _ = try ok(void, try vault.rekey(ALLOC, "new-master", .{}));
+
+    try same("tok01", (try value(vault, "api.token")).?, "after its own rekey");
+    _ = try ok(void, try vault.set(ALLOC, "db.pass", "hunter2"));
+    vault.close();
+    try same("hunter2", (try value(vault, "db.pass")).?, "after close");
+
+    // A RAISE, never a miss: a vault that missed here would send a chain
+    // on to a weaker store.
+    try same(WRONGMASTER, try refused(?[]const u8, try other.get(ALLOC, "api.token")), "other");
+    const stale = try openas(vault.vaultfile(), "", MASTER);
+    defer stale.deinit();
+    try same(WRONGMASTER, try refused(bool, try stale.has(ALLOC, "api.token")), "has");
+}
+
+fn arestrictedkeyrekeysitself() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    const file = vault.vaultfile();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+    _ = try ok(void, try vault.set(ALLOC, "db.pass", "hunter2"));
+    _ = try ok(void, try vault.grant(ALLOC, .{
+        .key = "ro",
+        .passphrase = "ro-pass",
+        .names = &.{"api.token"},
+        .iterations = ROUNDS,
+    }));
+    _ = try ok(void, try vault.grant(ALLOC, .{
+        .key = "rw",
+        .passphrase = "rw-pass",
+        .names = &.{"db.pass"},
+        .write = true,
+        .iterations = ROUNDS,
+    }));
+    const keys = try keysline(vault);
+
+    const readonly = try openas(file, "ro", "ro-pass");
+    defer readonly.deinit();
+    _ = try ok(void, try readonly.rekey(ALLOC, "ro-new", .{}));
+    try same("tok01", (try value(readonly, "api.token")).?, "ro reads");
+    try holds(try refused(void, try readonly.set(ALLOC, "api.token", "x")), "read-only", "ro writes");
+
+    const writable = try openas(file, "rw", "rw-pass");
+    defer writable.deinit();
+    _ = try ok(void, try writable.rekey(ALLOC, "rw-new", .{ .iterations = 1200 }));
+    _ = try ok(void, try writable.set(ALLOC, "db.pass", "rotated"));
+
+    try refusesto(file, "ro", "ro-pass", "sekreto: minivault: wrong passphrase for key ro, or a damaged vault", "old ro");
+    const renewed = try openas(file, "ro", "ro-new");
+    defer renewed.deinit();
+    const info = try ok(mv.KeyInfo, try renewed.open(ALLOC));
+    try same("ro", info.key, "ro key");
+    try is(false, info.master, "ro master");
+    try is(false, info.write, "ro write");
+    try same("api.token", joined(info.grants), "ro grants");
+    try is(true, 1200 == (try recordof(file, "rw")).iters, "rw rounds");
+
+    // The master's view is untouched: rekeying needs no root, and the
+    // metadata a master sealed is carried over as it was.
+    try same(keys, try keysline(vault), "keys");
+    try same("rotated", (try value(vault, "db.pass")).?, "master sees rw's write");
+    try readsas(file, "", MASTER, "api.token", "tok01");
+}
+
+fn rotatethenrekey() !void {
+    const vault = try fresh();
+    defer vault.deinit();
+    const file = vault.vaultfile();
+    _ = try ok(void, try vault.set(ALLOC, "api.token", "tok01"));
+    _ = try ok(void, try vault.grant(ALLOC, .{
+        .key = "ci",
+        .passphrase = "ci-pass",
+        .names = &.{"api.token"},
+        .iterations = ROUNDS,
+    }));
+
+    _ = try ok(void, try vault.rotate(ALLOC));
+    _ = try ok(void, try vault.rekey(ALLOC, "new-master", .{}));
+
+    try same("master:true:true:[] ", try keysline(vault), "keys");
+    try refusesto(file, "ci", "ci-pass", "sekreto: minivault: no such key: ci", "ci");
+    try refusesto(file, "", MASTER, WRONGMASTER, "old master");
+    try readsas(file, "", "new-master", "api.token", "tok01");
+}
+
+fn thecommittedfixturerekeys() !void {
+    const file = try fixture(FIXTURE);
+
+    const master = try openas(file, "", "fixture-master");
+    defer master.deinit();
+    _ = try ok(void, try master.rekey(ALLOC, "fixture-rekeyed", .{}));
+
+    try refusesto(file, "", "fixture-master", WRONGMASTER, "old");
+    const renewed = try openas(file, "", "fixture-rekeyed");
+    defer renewed.deinit();
+    try same("fixture-deep", (try value(renewed, "deep.nested.name")).?, "deep.nested.name");
+    try is(true, 3 == (try ok([]const mv.KeyInfo, try renewed.keys(ALLOC))).len, "three keys");
+    try readsas(file, "reader", "fixture-reader", "api.token", "fixture-token");
+}
+
+/// THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+/// reads: each key record carries a salt its base file does not.
+fn thecommittedrekeyedfixture() !void {
+    const dir = try fixturedir();
+    const base = try keyrecords(say("{s}/minivault-zig.skmv", .{dir}));
+    const rekeyed = try keyrecords(say("{s}/minivault-zig-rekey.skmv", .{dir}));
+
+    try is(true, base.len == rekeyed.len, "record count");
+    for (base, rekeyed) |was, now| {
+        try same(was.id, now.id, "record id");
+        try is(true, ROUNDS == now.iters, say("{s} at 1000 rounds", .{now.id}));
+        try is(false, std.mem.eql(u8, was.salt, now.salt), say("{s} kept its salt", .{now.id}));
+    }
+}
+
 // --- the chain --------------------------------------------------------
 
 fn avaultisonestoreinachain() !void {
@@ -1169,6 +1520,16 @@ const CASES = [_]Case{
     .{ .name = "revokedcached", .check = arevokedkeystopsreading },
     .{ .name = "regranted", .check = aregrantedkeyid },
     .{ .name = "close", .check = closeforgetsthederivedkeys },
+    .{ .name = "rekey", .check = rekeyretirestheoldpassphrase },
+    .{ .name = "rekeykeeps", .check = rekeykeepstheidroleandgrants },
+    .{ .name = "rekeyothers", .check = rekeyleaveseveryotherkey },
+    .{ .name = "rekeysalt", .check = rekeydrawsafreshsalt },
+    .{ .name = "rekeyrounds", .check = rekeykeepstheiterationcount },
+    .{ .name = "rekeyrefuses", .check = rekeyrefusesbadarguments },
+    .{ .name = "rekeywrong", .check = rekeythroughawrongpassphrase },
+    .{ .name = "rekeyhandle", .check = ahandlekeepsworkingafteritsownrekey },
+    .{ .name = "rekeyrestricted", .check = arestrictedkeyrekeysitself },
+    .{ .name = "rotaterekey", .check = rotatethenrekey },
     .{ .name = "chain", .check = avaultisonestoreinachain },
     .{ .name = "chainfallthrough", .check = arestrictedkeyinachainfallsthrough },
     .{ .name = "api", .check = thevaultbehindastoreisreachable },
@@ -1235,7 +1596,9 @@ pub fn main(init: std.process.Init) !void {
     for (try fixtures()) |name| {
         FIXTURE = name;
         run(try std.fmt.allocPrint(ALLOC, "fixture:{s}", .{name}), readsthefixture);
+        run(try std.fmt.allocPrint(ALLOC, "fixturerekey:{s}", .{name}), thecommittedfixturerekeys);
     }
+    run("rekeyedfixture", thecommittedrekeyedfixture);
 
     std.debug.print("\n{d} passed, {d} failed\n", .{ PASSCOUNT, FAILCOUNT });
 
