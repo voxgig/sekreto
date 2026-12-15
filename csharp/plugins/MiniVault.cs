@@ -616,6 +616,12 @@ namespace Voxgig.Sekreto.Plugins
             public int? Iterations { get; set; }
         }
 
+        /// <summary>What a caller asks for when changing a key's passphrase.</summary>
+        public sealed class RekeyOptions
+        {
+            public int? Iterations { get; set; }
+        }
+
         /// <summary>How a vault handle is configured.</summary>
         public sealed class Options
         {
@@ -729,7 +735,7 @@ namespace Voxgig.Sekreto.Plugins
         {
             private readonly string file;
             private readonly string keyid;
-            private readonly string passphrase;
+            private string passphrase;
             private readonly int iterations;
             private readonly bool create;
 
@@ -1154,6 +1160,60 @@ namespace Voxgig.Sekreto.Plugins
                         Info = new KeyInfo(keyid, true, true, new List<string>()),
                         Root = root,
                         Ring = record2.Ring,
+                    };
+                }
+            }
+
+            /// <summary>
+            /// A new passphrase for the key this handle opened, under a fresh
+            /// salt. Any key may change its own; nothing else changes.
+            /// </summary>
+            public void Rekey(string phrase, RekeyOptions options = null)
+            {
+                if (string.IsNullOrEmpty(phrase))
+                {
+                    throw Fail("a rekey needs a passphrase");
+                }
+
+                var asked = options?.Iterations;
+
+                if (null != asked && 0 > asked)
+                {
+                    throw Fail("rekey iterations must be a whole number from 1 to 4294967295");
+                }
+
+                // Every write on this file, from any handle in this process,
+                // serializes here; see LockFor.
+                lock (LockFor(file))
+                {
+                    VaultFile vault;
+                    var open = Load(out vault);
+
+                    var at = vault.Keys.FindIndex(key => key.Id == keyid);
+                    var record = vault.Keys[at];
+
+                    // The ring's own bytes, so that a key's role and grants are
+                    // carried over exactly rather than rebuilt from what this
+                    // handle derived.
+                    var plain = Unseal(
+                        Kek(passphrase, record.Salt, record.Iters), record.Ring, AadRing + keyid,
+                        "wrong passphrase for key " + keyid + ", or a damaged vault");
+
+                    var iters = null == asked || 0 == asked ? record.Iters : asked.Value;
+                    var salt = Random(SaltLen);
+                    var ring = Seal(Kek(phrase, salt, iters), plain, AadRing + keyid);
+
+                    vault.Keys[at] = new KeyRecord
+                    {
+                        Id = keyid, Salt = salt, Iters = iters, Ring = ring, Meta = record.Meta,
+                    };
+
+                    Save(vault);
+
+                    passphrase = phrase;
+                    opened = new Opened
+                    {
+                        Info = open.Info, Root = open.Root, Grants = open.Grants, Ring = ring,
                     };
                 }
             }

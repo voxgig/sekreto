@@ -173,6 +173,64 @@ internal static class MiniVaultSeam
         return mine;
     }
 
+    /// <summary>
+    /// Each key record's id, salt and rounds, read straight off the bytes:
+    /// what `Rekey` promises about the salt is invisible through the API.
+    /// </summary>
+    private static List<string[]> KeyRecords(string file)
+    {
+        var bytes = File.ReadAllBytes(file);
+        int at = 8;
+
+        int U8() => bytes[at++];
+        long U32()
+        {
+            at += 4;
+            return ((long)bytes[at - 4] << 24) | ((long)bytes[at - 3] << 16)
+                | ((long)bytes[at - 2] << 8) | bytes[at - 1];
+        }
+        byte[] Take(long len)
+        {
+            var out_ = new byte[len];
+            Array.Copy(bytes, at, out_, 0, len);
+            at += (int)len;
+            return out_;
+        }
+
+        var records = new List<string[]>();
+
+        for (long left = U32(); 0 < left; left--)
+        {
+            var id = Encoding.UTF8.GetString(Take(U8()));
+            var salt = Convert.ToHexString(Take(U8()));
+            var iters = U32();
+            Take(U8()); Take(U32());
+            Take(U8()); Take(U32());
+            records.Add(new[] { id, salt, iters.ToString() });
+        }
+
+        return records;
+    }
+
+    private static string[] RecordOf(string file, string id)
+    {
+        return KeyRecords(file).First(record => record[0] == id);
+    }
+
+    private static string Wrong(string key)
+    {
+        return "sekreto: minivault: wrong passphrase for key " + key + ", or a damaged vault";
+    }
+
+    private static MiniVault.Grant GrantOf(string key, string phrase, string name, bool write)
+    {
+        return new MiniVault.Grant
+        {
+            Key = key, Passphrase = phrase, Names = new List<string> { name }, Write = write,
+            Iterations = ROUNDS,
+        };
+    }
+
     private static Dictionary<string, object> Spec(params object[] pairs)
     {
         var out_ = new Dictionary<string, object>();
@@ -455,6 +513,184 @@ internal static class MiniVaultSeam
             Threw(() => Open(vault.File(), "ci", "ci-phrase").Get("api.token"));
         });
 
+        // --- rekey --------------------------------------------------------
+
+        Case("rekey retires the old passphrase and the new one opens the key", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+
+            vault.Rekey("new-master");
+
+            Eq(Threw(() => Open(vault.File(), null, MASTER).Get("api.token")),
+                Wrong("master"), "old passphrase");
+            Eq(Open(vault.File(), null, "new-master").Get("api.token"), "tok01", "new");
+        });
+
+        Case("rekey keeps the key id, its role, every grant and every secret", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+            vault.Set("db.pass", "hunter2");
+            vault.Grant(GrantOf("ci", "ci-pass", "api.token", false));
+            var keys = vault.Keys().Select(k => k.ToString()).ToList();
+
+            vault.Rekey("new-master");
+
+            var reopened = Open(vault.File(), null, "new-master");
+            Eq(reopened.Open().ToString(), "master/true/true/[]", "Open()");
+            Eq(reopened.Keys().Select(k => k.ToString()), keys, "Keys()");
+            Eq(reopened.List(), new[] { "api.token", "db.pass" }, "List()");
+            Eq(reopened.Get("api.token"), "tok01", "api.token");
+            Eq(reopened.Get("db.pass"), "hunter2", "db.pass");
+            Eq(KeyRecords(vault.File()).Select(record => record[0]), new[] { "master", "ci" },
+                "key order");
+        });
+
+        Case("rekey leaves every other key opening with its own passphrase", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+            vault.Grant(GrantOf("ci", "ci-pass", "api.token", false));
+            var before = RecordOf(vault.File(), "ci");
+
+            vault.Rekey("new-master");
+
+            Eq(RecordOf(vault.File(), "ci"), before, "ci record");
+            Eq(Open(vault.File(), "ci", "ci-pass").Get("api.token"), "tok01", "ci reads");
+        });
+
+        Case("rekey draws a fresh salt, even for the same passphrase", () =>
+        {
+            var vault = Fresh();
+            var before = RecordOf(vault.File(), "master");
+
+            vault.Rekey(MASTER);
+
+            var after = RecordOf(vault.File(), "master");
+            True(after[1] != before[1], "the salt did not change");
+            Eq(after[1].Length, before[1].Length, "salt length");
+            Eq(Open(vault.File(), null, MASTER).List().Count, 0, "opens");
+        });
+
+        Case("rekey keeps the iteration count unless it is given one", () =>
+        {
+            var vault = Fresh();
+            Func<string> iters = () => RecordOf(vault.File(), "master")[2];
+
+            vault.Rekey("second");
+            Eq(iters(), "1000", "none");
+
+            vault.Rekey("third", new MiniVault.RekeyOptions { Iterations = 0 });
+            Eq(iters(), "1000", "zero");
+
+            vault.Rekey("fourth", new MiniVault.RekeyOptions { Iterations = 1500 });
+            Eq(iters(), "1500", "1500");
+            Eq(Open(vault.File(), null, "fourth").List().Count, 0, "opens");
+
+            vault.Rekey("fifth", new MiniVault.RekeyOptions());
+            Eq(iters(), "1500", "empty options");
+        });
+
+        Case("rekey refuses a bad passphrase or iteration count, and changes nothing", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+            var before = File.ReadAllBytes(vault.File());
+
+            var nopass = "sekreto: minivault: a rekey needs a passphrase";
+            Eq(Threw(() => vault.Rekey("")), nopass, "empty");
+            Eq(Threw(() => vault.Rekey(null)), nopass, "null");
+
+            // An int? holds no fraction, NaN or text, and nothing past
+            // 2147483647, which is also as far as this port reads a count.
+            Eq(Threw(() => vault.Rekey("new-master", new MiniVault.RekeyOptions { Iterations = -1 })),
+                "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295",
+                "-1");
+
+            True(File.ReadAllBytes(vault.File()).SequenceEqual(before), "the file changed");
+            Eq(vault.Get("api.token"), "tok01", "still reads");
+        });
+
+        Case("rekey through a wrong passphrase raises and writes nothing", () =>
+        {
+            var vault = Fresh();
+            var before = File.ReadAllBytes(vault.File());
+
+            Eq(Threw(() => Open(vault.File(), null, "not it").Rekey("mine now")),
+                Wrong("master"), "wrong");
+            True(File.ReadAllBytes(vault.File()).SequenceEqual(before), "the file changed");
+        });
+
+        Case("a handle keeps working after its own rekey, and the old passphrase raises", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+
+            var other = Open(vault.File(), null, MASTER);
+            Eq(other.Get("api.token"), "tok01", "other reads");
+
+            vault.Rekey("new-master");
+
+            Eq(vault.Get("api.token"), "tok01", "after");
+            vault.Set("db.pass", "hunter2");
+            vault.Close();
+            Eq(vault.Get("db.pass"), "hunter2", "after close");
+
+            // A RAISE, never a miss: a vault that missed here would send a
+            // chain on to a weaker store.
+            Eq(Threw(() => other.Get("api.token")), Wrong("master"), "other");
+            Eq(Threw(() => Open(vault.File(), null, MASTER).Has("api.token")),
+                Wrong("master"), "fresh");
+        });
+
+        Case("a restricted key rekeys itself, read-only or not", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+            vault.Set("db.pass", "hunter2");
+            vault.Grant(GrantOf("ro", "ro-pass", "api.token", false));
+            vault.Grant(GrantOf("rw", "rw-pass", "db.pass", true));
+            var keys = vault.Keys().Select(k => k.ToString()).ToList();
+
+            var readonly_ = Open(vault.File(), "ro", "ro-pass");
+            readonly_.Rekey("ro-new");
+            Eq(readonly_.Get("api.token"), "tok01", "ro reads");
+            Eq(Threw(() => readonly_.Set("api.token", "x")),
+                "sekreto: minivault: key ro is read-only", "ro writes");
+
+            var writable = Open(vault.File(), "rw", "rw-pass");
+            writable.Rekey("rw-new", new MiniVault.RekeyOptions { Iterations = 1200 });
+            writable.Set("db.pass", "rotated");
+
+            Eq(Threw(() => Open(vault.File(), "ro", "ro-pass").List()), Wrong("ro"), "old ro");
+            Eq(Open(vault.File(), "ro", "ro-new").Open().ToString(),
+                "ro/false/false/[api.token]", "ro Open()");
+            Eq(RecordOf(vault.File(), "rw")[2], "1200", "rw rounds");
+
+            // The master's view is untouched: rekeying needs no root, and the
+            // metadata a master sealed is carried over as it was.
+            Eq(vault.Keys().Select(k => k.ToString()), keys, "Keys()");
+            Eq(vault.Get("db.pass"), "rotated", "db.pass");
+            Eq(Open(vault.File(), null, MASTER).Get("api.token"), "tok01", "master");
+        });
+
+        Case("rotate then rekey withdraws every grant and retires the passphrase", () =>
+        {
+            var vault = Fresh();
+            vault.Set("api.token", "tok01");
+            vault.Grant(GrantOf("ci", "ci-pass", "api.token", false));
+
+            vault.Rotate();
+            vault.Rekey("new-master");
+
+            Eq(vault.Keys().Select(k => k.Key), new[] { "master" }, "Keys()");
+            Eq(Threw(() => Open(vault.File(), "ci", "ci-pass").List()),
+                "sekreto: minivault: no such key: ci", "ci");
+            Eq(Threw(() => Open(vault.File(), null, MASTER).List()), Wrong("master"), "old");
+            Eq(Open(vault.File(), null, "new-master").Get("api.token"), "tok01", "new");
+        });
+
         // --- refusals -----------------------------------------------------
 
         Case("a wrong passphrase and a missing file refuse", () =>
@@ -726,6 +962,42 @@ internal static class MiniVaultSeam
                 Eq(master.Get("db.pass"), "written by this port", "writer");
             });
         }
+
+        foreach (string name in Fixtures())
+        {
+            string which = name;
+
+            Case("the committed fixture rekeys, and only the new passphrase opens it: " + which, () =>
+            {
+                string file = Fixture(which);
+
+                Open(file, null, "fixture-master").Rekey("fixture-rekeyed");
+
+                Eq(Threw(() => Open(file, null, "fixture-master").List()), Wrong("master"),
+                    "old passphrase");
+                var master = Open(file, null, "fixture-rekeyed");
+                Eq(master.Get("deep.nested.name"), "fixture-deep", "deep");
+                Eq(master.Keys().Count, 3, "Keys()");
+                Eq(Open(file, "reader", "fixture-reader").Get("api.token"), "fixture-token",
+                    "reader");
+            });
+        }
+
+        // THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port
+        // then reads: each key record carries a salt its base file does not.
+        Case("the committed rekeyed fixture differs from its base in every salt", () =>
+        {
+            var based = KeyRecords(Path.Combine(FixtureDir(), "minivault-cs.skmv"));
+            var rekeyed = KeyRecords(Path.Combine(FixtureDir(), "minivault-cs-rekey.skmv"));
+
+            Eq(rekeyed.Select(record => record[0]), based.Select(record => record[0]), "ids");
+
+            for (int index = 0; index < rekeyed.Count; index++)
+            {
+                Eq(rekeyed[index][2], "1000", "rounds of " + rekeyed[index][0]);
+                True(rekeyed[index][1] != based[index][1], "the salt of " + rekeyed[index][0]);
+            }
+        });
 
         // --- the chain --------------------------------------------------------
 
