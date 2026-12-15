@@ -197,6 +197,18 @@ sek_err sek_vault_revoke(sek_minivault *vault, const char *key);
  * them keys they can unwrap. Re-grant afterwards. */
 sek_err sek_vault_rotate(sek_minivault *vault);
 
+/* How a key's passphrase is changed. */
+typedef struct {
+  /* PBKDF2 rounds for the new passphrase. Zero keeps the key's own. */
+  int iterations;
+} sek_vaultrekey;
+
+/* Re-seal the opening key under a new passphrase and a fresh salt,
+ * keeping its id, role and grants. Any key may do this to itself; the
+ * handle carries on under the new passphrase. `options` may be NULL. */
+sek_err sek_vault_rekey(sek_minivault *vault, const char *passphrase,
+                        const sek_vaultrekey *options);
+
 /* The vault behind a store in a chain, as its programmatic API. A NULL
  * or empty `store` takes the unqualified alias: one vault in the chain
  * resolves whatever it is called, and two refuse rather than picking

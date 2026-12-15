@@ -1901,6 +1901,85 @@ sek_err sek_vault_rotate(sek_minivault *vault) {
   return err;
 }
 
+static sek_err mvrekey(sek_minivault *vault, const char *passphrase, int asked) {
+  sek_pool *work = sek_pool_new();
+  mvfile file;
+  mvkeyrecord *record = NULL;
+  mvkeyrecord made;
+  mvbytes kek, plain;
+  const char *aad = sek_fmt(work, "%s%s", MV_AAD_RING, vault->key);
+  sek_err err = mvload(vault, work, &file);
+
+  if (NULL == err) {
+    record = mvkeyof(&file, vault->key);
+    err = mvkek(work, vault->passphrase, record->salt, record->iters, &kek);
+  }
+
+  /* The ring's own bytes, so that a key's role and grants are carried
+   * over exactly rather than rebuilt from what this handle derived. */
+  if (NULL == err) {
+    err = mvunseal(work, kek, record->ring, aad,
+                   sek_fmt(work, "wrong passphrase for key %s, or a damaged vault", vault->key),
+                   &plain);
+  }
+
+  if (NULL == err) {
+    made = *record;
+    made.iters = 0 == asked ? record->iters : asked;
+    err = mvrandom(work, MV_SALTLEN, &made.salt);
+  }
+  if (NULL == err) {
+    err = mvkek(work, passphrase, made.salt, made.iters, &kek);
+  }
+  if (NULL == err) {
+    err = mvseal(work, kek, plain, aad, &made.ring);
+  }
+
+  if (NULL == err) {
+    *record = made;
+    err = mvsave(vault, work, &file);
+
+    if (NULL == err) {
+      vault->passphrase = sek_strdup(vault->pool, passphrase);
+      vault->ring.iv = mvcopy(vault->pool, made.ring.iv.data, made.ring.iv.len);
+      vault->ring.blob = mvcopy(vault->pool, made.ring.blob.data, made.ring.blob.len);
+    }
+  } else {
+    err = sek_strdup(vault->pool, err);
+  }
+
+  sek_pool_free(work);
+
+  return err;
+}
+
+/* Every write on this file, from any handle in this process, serializes
+ * here; see mvlockfor. */
+sek_err sek_vault_rekey(sek_minivault *vault, const char *passphrase,
+                        const sek_vaultrekey *options) {
+  sek_err err;
+  int asked = NULL == options ? 0 : options->iterations;
+  pthread_mutex_t *one;
+
+  if (sek_empty(passphrase)) {
+    return mvfail(vault->pool, "a rekey needs a passphrase");
+  }
+  if (0 > asked) {
+    return mvfail(vault->pool, "rekey iterations must be a whole number from 1 to 4294967295");
+  }
+
+  one = mvlockfor(vault->file);
+  if (NULL == one) {
+    return mvfail(vault->pool, "out of memory");
+  }
+
+  pthread_mutex_lock(one);
+  err = mvrekey(vault, passphrase, asked);
+  pthread_mutex_unlock(one);
+
+  return err;
+}
+
 sek_err sek_vault_create(sek_pool *pool, const sek_vaultoptions *options, sek_minivault **out) {
   sek_pool *work;
   mvfile fresh;
