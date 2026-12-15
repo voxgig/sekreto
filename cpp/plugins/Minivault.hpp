@@ -86,6 +86,12 @@ struct VaultOptions {
   bool create = false;
 };
 
+/// How a key's passphrase is changed.
+struct RekeyOptions {
+  /// PBKDF2 rounds for the new passphrase. Zero keeps the key's own.
+  int iterations = 0;
+};
+
 /// What mints a restricted key.
 struct GrantSpec {
   /// The id the new key answers to.
@@ -166,6 +172,10 @@ class MiniVault {
   /// passphrases this process does not have, so there is no way to hand
   /// them keys they can unwrap. Re-grant afterwards.
   void rotate();
+  /// Re-seal this handle's own key under a new passphrase and a fresh
+  /// salt, keeping its id, role and grants. Any key may do this to
+  /// itself; the handle carries on under the new passphrase.
+  void rekey(const std::string& passphrase, const RekeyOptions& options = {});
 
  private:
   minivaultfile::Vault read();

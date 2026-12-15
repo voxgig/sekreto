@@ -175,6 +175,15 @@ secrets **at rest** has properties no known-answer vector can check.
 this plugin carries an AEAD and **no socket, no TLS, no child process and
 no SigV4 digest** — the mini vault is the one store that opens nothing.
 
+`vault->rekey(passphrase, options)` changes the passphrase of the key the
+handle opened, master or restricted: a fresh salt, the same id, role and
+grants, and every other key and secret left as they were. `options` is a
+`RekeyOptions`, and its `iterations` of zero keeps the key's count. The
+handle keeps working; the old passphrase raises from then on. This port
+writes `test/fixture/minivault-cpp-rekey.skmv`, its own
+`minivault-cpp.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/MinivaultTest.cpp` checks against every committed vault in
 `test/fixture/`, including the one this port wrote:
