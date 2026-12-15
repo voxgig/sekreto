@@ -60,6 +60,9 @@ module VoxgigSekreto
     # PBKDF2-HMAC-SHA256 rounds when a caller names none.
     ITERATIONS = 210_000
 
+    # The format holds a key's round count as a u32.
+    ITERMAX = 0xffffffff
+
     # The key id a vault gets when a caller names none.
     MASTERKEY = 'master'
 
@@ -397,7 +400,7 @@ module VoxgigSekreto
   # what the go port arranges the same way. Two processes still race, and
   # the format's answer to that is the exclusive create and the atomic
   # rename: a reader sees one whole vault or the other, never half of one.
-  # Ruby's Mutex is NOT re-entrant, so the five mutating methods must not
+  # Ruby's Mutex is NOT re-entrant, so the six mutating methods must not
   # call one another while holding it - and none of them does: `rotate`
   # reads through `list` and `get`, and every one of them writes through
   # `save`, which takes no lock of its own.
@@ -694,6 +697,53 @@ module VoxgigSekreto
           'grants' => {},
           'ring' => fresh['ring']
         }
+        nil
+      end
+    end
+
+    # Re-seal THIS key's ring under a new passphrase and a fresh salt. Its
+    # id, its role, every other key and every secret stay, so it needs no
+    # root and a restricted key may rekey itself.
+    def rekey(passphrase, options = nil)
+      unless passphrase.is_a?(String) && !passphrase.empty?
+        VoxgigSekreto.minivaultfail('a rekey needs a passphrase')
+      end
+
+      asked = options.nil? ? nil : options['iterations']
+      unless asked.nil? || (asked.is_a?(Integer) && asked >= 0 &&
+                            asked <= MiniVaultFormat::ITERMAX)
+        VoxgigSekreto.minivaultfail('rekey iterations must be a whole number from 1 to ' +
+                                    MiniVaultFormat::ITERMAX.to_s)
+      end
+
+      # Every write on this file, from any handle in this process,
+      # serializes here; see minivaultlockfor.
+      VoxgigSekreto.minivaultlockfor(@file).synchronize do
+        vault, opened = load
+        at = vault['keys'].index { |k| k['id'] == @keyid }
+        record = vault['keys'][at]
+
+        # The ring's own bytes, so that a key's role and grants are carried
+        # over exactly rather than rebuilt from what this handle derived.
+        plain = VoxgigSekreto.minivaultunseal(
+          VoxgigSekreto.minivaultkek(@passphrase, record['salt'], record['iters']),
+          record['ring'], MiniVaultFormat::AAD_RING + @keyid,
+          'wrong passphrase for key ' + @keyid + ', or a damaged vault'
+        )
+
+        iters = asked.nil? || asked.zero? ? record['iters'] : asked
+        salt = VoxgigSekreto.minivaultrandom(MiniVaultFormat::SALTLEN)
+        ring = VoxgigSekreto.minivaultseal(VoxgigSekreto.minivaultkek(passphrase, salt, iters),
+                                           plain, MiniVaultFormat::AAD_RING + @keyid)
+
+        # The metadata a master sealed is untouched: it is bound to the id,
+        # which does not change. Save first, adopt second, as rotate does.
+        vault['keys'][at] = { 'id' => @keyid, 'salt' => salt, 'iters' => iters,
+                              'ring' => ring, 'meta' => record['meta'] }
+        save(vault)
+
+        @passphrase = passphrase
+        @opened = opened.merge('ring' => ring)
         nil
       end
     end

@@ -294,6 +294,227 @@ class TestMiniVault < Minitest::Test
     assert_raises(VoxgigSekreto::SekretoError) { ci.get('api.token') }
   end
 
+  # --- rekey -----------------------------------------------------------
+
+  def wrong(key)
+    'sekreto: minivault: wrong passphrase for key ' + key + ', or a damaged vault'
+  end
+
+  def openas(file, key, passphrase)
+    VoxgigSekreto.openvault('file' => file, 'key' => key, 'passphrase' => passphrase)
+  end
+
+  def refusal(&block)
+    assert_raises(VoxgigSekreto::SekretoError, &block).message
+  end
+
+  # Each key record's id, salt and rounds, read straight off the bytes:
+  # what `rekey` promises about the salt is invisible through the API.
+  def keyrecords(file)
+    raw = File.binread(file)
+    at = 8
+    take = lambda do |len|
+      at += len
+      raw.byteslice(at - len, len)
+    end
+    u8 = -> { take.call(1).unpack1('C') }
+    u32 = -> { take.call(4).unpack1('N') }
+
+    Array.new(u32.call) do
+      id = take.call(u8.call).force_encoding('UTF-8')
+      salt = take.call(u8.call).unpack1('H*')
+      iters = u32.call
+      take.call(u8.call)
+      take.call(u32.call)
+      take.call(u8.call)
+      take.call(u32.call)
+      { 'id' => id, 'salt' => salt, 'iters' => iters }
+    end
+  end
+
+  def recordof(file, id)
+    keyrecords(file).find { |record| record['id'] == id }
+  end
+
+  def test_rekey_retires_the_old_passphrase_and_the_new_one_opens_the_key
+    vault = fresh
+    vault.set('api.token', 'tok01')
+
+    vault.rekey('new-master')
+
+    assert_equal(wrong('master'), refusal { openas(vault.file, nil, MASTER).get('api.token') })
+    assert_equal 'tok01', openas(vault.file, nil, 'new-master').get('api.token')
+  end
+
+  def test_rekey_keeps_the_key_id_its_role_every_grant_and_every_secret
+    vault = fresh
+    vault.set('api.token', 'tok01')
+    vault.set('db.pass', 'hunter2')
+    vault.grant('key' => 'ci', 'passphrase' => 'ci-pass', 'names' => ['api.token'],
+                'iterations' => ROUNDS)
+    keys = vault.keys
+
+    vault.rekey('new-master')
+
+    reopened = openas(vault.file, nil, 'new-master')
+
+    assert_equal({ 'key' => 'master', 'master' => true, 'write' => true, 'grants' => [] },
+                 reopened.open)
+    assert_equal keys, reopened.keys
+    assert_equal %w[api.token db.pass], reopened.list
+    assert_equal 'tok01', reopened.get('api.token')
+    assert_equal 'hunter2', reopened.get('db.pass')
+    assert_equal(%w[master ci], keyrecords(vault.file).map { |record| record['id'] })
+  end
+
+  def test_rekey_leaves_every_other_key_opening_with_its_own_passphrase
+    vault = fresh
+    vault.set('api.token', 'tok01')
+    vault.grant('key' => 'ci', 'passphrase' => 'ci-pass', 'names' => ['api.token'],
+                'iterations' => ROUNDS)
+    before = recordof(vault.file, 'ci')
+
+    vault.rekey('new-master')
+
+    assert_equal before, recordof(vault.file, 'ci')
+    assert_equal 'tok01', openas(vault.file, 'ci', 'ci-pass').get('api.token')
+  end
+
+  def test_rekey_draws_a_fresh_salt_even_for_the_same_passphrase
+    vault = fresh
+    before = recordof(vault.file, 'master')
+
+    vault.rekey(MASTER)
+
+    after = recordof(vault.file, 'master')
+
+    refute_equal before['salt'], after['salt']
+    assert_equal before['salt'].length, after['salt'].length
+    assert_empty openas(vault.file, nil, MASTER).list
+  end
+
+  def test_rekey_keeps_the_iteration_count_unless_it_is_given_one
+    vault = fresh
+
+    vault.rekey('second')
+
+    assert_equal ROUNDS, recordof(vault.file, 'master')['iters']
+
+    vault.rekey('third', 'iterations' => 0)
+
+    assert_equal ROUNDS, recordof(vault.file, 'master')['iters']
+
+    vault.rekey('fourth', 'iterations' => 1500)
+
+    assert_equal 1500, recordof(vault.file, 'master')['iters']
+    assert_empty openas(vault.file, nil, 'fourth').list
+
+    vault.rekey('fifth', {})
+
+    assert_equal 1500, recordof(vault.file, 'master')['iters']
+  end
+
+  def test_rekey_refuses_a_bad_passphrase_or_iteration_count_and_changes_nothing
+    vault = fresh
+    vault.set('api.token', 'tok01')
+    before = File.binread(vault.file)
+
+    nopass = 'sekreto: minivault: a rekey needs a passphrase'
+
+    assert_equal(nopass, refusal { vault.rekey('') })
+    assert_equal(nopass, refusal { vault.rekey(nil) })
+    assert_equal(nopass, refusal { vault.rekey(42) })
+
+    badrounds = 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295'
+    [-1, 1.5, 2**32, Float::NAN, '1000', true].each do |iterations|
+      assert_equal badrounds, refusal { vault.rekey('new-master', 'iterations' => iterations) },
+                   iterations.inspect
+    end
+
+    assert_equal before, File.binread(vault.file)
+    assert_equal 'tok01', vault.get('api.token')
+  end
+
+  def test_rekey_through_a_wrong_passphrase_raises_and_writes_nothing
+    vault = fresh
+    before = File.binread(vault.file)
+
+    assert_equal(wrong('master'), refusal { openas(vault.file, nil, 'not it').rekey('mine now') })
+    assert_equal before, File.binread(vault.file)
+  end
+
+  def test_a_handle_keeps_working_after_its_own_rekey_and_the_old_passphrase_raises
+    vault = fresh
+    vault.set('api.token', 'tok01')
+
+    other = openas(vault.file, nil, MASTER)
+
+    assert_equal 'tok01', other.get('api.token')
+
+    vault.rekey('new-master')
+
+    assert_equal 'tok01', vault.get('api.token')
+    vault.set('db.pass', 'hunter2')
+    vault.close
+
+    assert_equal 'hunter2', vault.get('db.pass')
+
+    # A RAISE, never a miss: a vault that missed here would send a chain
+    # on to a weaker store.
+    assert_equal(wrong('master'), refusal { other.get('api.token') })
+    assert_equal(wrong('master'), refusal { openas(vault.file, nil, MASTER).has?('api.token') })
+  end
+
+  def test_a_restricted_key_rekeys_itself_read_only_or_not
+    vault = fresh
+    vault.set('api.token', 'tok01')
+    vault.set('db.pass', 'hunter2')
+    vault.grant('key' => 'ro', 'passphrase' => 'ro-pass', 'names' => ['api.token'],
+                'iterations' => ROUNDS)
+    vault.grant('key' => 'rw', 'passphrase' => 'rw-pass', 'names' => ['db.pass'],
+                'write' => true, 'iterations' => ROUNDS)
+    keys = vault.keys
+
+    readonly = openas(vault.file, 'ro', 'ro-pass')
+    readonly.rekey('ro-new')
+
+    assert_equal 'tok01', readonly.get('api.token')
+    assert_equal('sekreto: minivault: key ro is read-only',
+                 refusal { readonly.set('api.token', 'x') })
+
+    writable = openas(vault.file, 'rw', 'rw-pass')
+    writable.rekey('rw-new', 'iterations' => 1200)
+    writable.set('db.pass', 'rotated')
+
+    assert_equal(wrong('ro'), refusal { openas(vault.file, 'ro', 'ro-pass').list })
+    assert_equal({ 'key' => 'ro', 'master' => false, 'write' => false,
+                   'grants' => ['api.token'] },
+                 openas(vault.file, 'ro', 'ro-new').open)
+    assert_equal 1200, recordof(vault.file, 'rw')['iters']
+
+    # The master's view is untouched: rekeying needs no root, and the
+    # metadata a master sealed is carried over as it was.
+    assert_equal keys, vault.keys
+    assert_equal 'rotated', vault.get('db.pass')
+    assert_equal 'tok01', openas(vault.file, nil, MASTER).get('api.token')
+  end
+
+  def test_rotate_then_rekey_withdraws_every_grant_and_retires_the_passphrase
+    vault = fresh
+    vault.set('api.token', 'tok01')
+    vault.grant('key' => 'ci', 'passphrase' => 'ci-pass', 'names' => ['api.token'],
+                'iterations' => ROUNDS)
+
+    vault.rotate
+    vault.rekey('new-master')
+
+    assert_equal(['master'], vault.keys.map { |k| k['key'] })
+    assert_equal('sekreto: minivault: no such key: ci',
+                 refusal { openas(vault.file, 'ci', 'ci-pass').list })
+    assert_equal(wrong('master'), refusal { openas(vault.file, nil, MASTER).list })
+    assert_equal 'tok01', openas(vault.file, nil, 'new-master').get('api.token')
+  end
+
   # --- refusals --------------------------------------------------------
 
   def test_a_wrong_passphrase_an_unknown_key_and_a_missing_file_all_refuse
@@ -545,6 +766,35 @@ class TestMiniVault < Minitest::Test
       writer.set('db.pass', 'written by this port')
 
       assert_equal 'written by this port', master.get('db.pass')
+    end
+  end
+
+  fixtures.each do |name|
+    define_method('test_the_committed_fixture_rekeys_and_only_the_new_passphrase_opens_it_' +
+                  name.tr('-.', '__')) do
+      file = fixture(name)
+
+      openas(file, nil, 'fixture-master').rekey('fixture-rekeyed')
+
+      assert_equal(wrong('master'), refusal { openas(file, nil, 'fixture-master').list })
+      master = openas(file, nil, 'fixture-rekeyed')
+
+      assert_equal 'fixture-deep', master.get('deep.nested.name')
+      assert_equal 3, master.keys.length
+      assert_equal 'fixture-token', openas(file, 'reader', 'fixture-reader').get('api.token')
+    end
+  end
+
+  # THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+  # reads: each key record carries a salt its base file does not.
+  def test_the_committed_rekeyed_fixture_differs_from_its_base_in_every_salt
+    base = keyrecords(File.join(FIXTUREDIR, 'minivault-rb.skmv'))
+    rekeyed = keyrecords(File.join(FIXTUREDIR, 'minivault-rb-rekey.skmv'))
+
+    assert_equal(base.map { |record| record['id'] }, rekeyed.map { |record| record['id'] })
+    rekeyed.each_with_index do |record, index|
+      assert_equal ROUNDS, record['iters']
+      refute_equal base[index]['salt'], record['salt']
     end
   end
 
