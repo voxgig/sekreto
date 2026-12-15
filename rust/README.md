@@ -133,6 +133,16 @@ only numbers and strings; rust puts the handle itself in.
 the canonical — a caller flipping its own `write` bit on the record it was
 handed — changes a copy and nothing the vault reads.
 
+`vault.rekey(passphrase, &RekeyOptions { iterations })` changes the
+passphrase of the key the handle opened, master or restricted: a fresh
+salt, the same id, role and grants, and every other key and secret left
+as they were. An `iterations` of zero keeps the key's current count. The
+handle keeps working; the old passphrase raises from then on. This port
+writes `test/fixture/minivault-rs-rekey.skmv`, its own `minivault-rs.skmv`
+after a `rekey` of each of its three keys, with
+`plugins/minivault/examples/rekeyfixture.rs`, and its suite calls `rekey`
+on a copy of every committed vault.
+
 **Where the crypto comes from, and why it is not a new dependency.**
 `ring` has been in `Cargo.lock` since TLS arrived: `plugins/httpjson`
 takes rustls with its `ring` feature, and ring is rustls's crypto
