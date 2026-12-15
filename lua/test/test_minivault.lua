@@ -659,6 +659,264 @@ local function readsthefixture(name)
   end
 end
 
+-- ---------------------------------------------------------------- rekey
+
+local function wrong(key)
+  return 'sekreto: minivault: wrong passphrase for key ' .. key .. ', or a damaged vault'
+end
+
+--- One line per key, so that two listings compare as text.
+local function keysview(keys)
+  local out = {}
+  for at, info in ipairs(keys) do
+    out[at] = info.key .. ' master=' .. tostring(info.master) .. ' write=' ..
+      tostring(info.write) .. ' grants=' .. table.concat(info.grants, ',')
+  end
+  return table.concat(out, '; ')
+end
+
+--- Each key record's id, salt and rounds, read straight off the bytes:
+--- what `rekey` promises about the salt is invisible through the API.
+local function keyrecords(path)
+  local raw = slurp(path)
+  local at = 9
+
+  local function take(len)
+    at = at + len
+    return raw:sub(at - len, at - 1)
+  end
+  local function u8() return string.unpack('>I1', take(1)) end
+  local function u32() return string.unpack('>I4', take(4)) end
+
+  local out = {}
+  for _ = 1, u32() do
+    local id = take(u8())
+    local salt = take(u8()):gsub('.', function(c) return string.format('%02x', c:byte()) end)
+    local iters = u32()
+    take(u8())
+    take(u32())
+    take(u8())
+    take(u32())
+    out[#out + 1] = { id = id, salt = salt, iters = iters }
+  end
+  return out
+end
+
+local function recordof(path, id)
+  for _, record in ipairs(keyrecords(path)) do
+    if id == record.id then
+      return record
+    end
+  end
+  fail('no key record: ' .. id)
+end
+
+local function rekeyretirestheoldpassphrase()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+
+  v:rekey('new-master')
+
+  same(refusal('old', function() openas(v:file(), nil, MASTER):get('api.token') end),
+    wrong('master'), 'the old passphrase')
+  same(openas(v:file(), nil, 'new-master'):get('api.token'), 'tok01', 'the new one')
+end
+
+local function rekeykeepstheroleandeverysecret()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+  v:set('db.pass', 'hunter2')
+  v:grant(grantof('ci', 'ci-pass', { 'api.token' }, false))
+  local keys = keysview(v:keys())
+
+  v:rekey('new-master')
+
+  local reopened = openas(v:file(), nil, 'new-master')
+  local info = reopened:open()
+  same(keysview({ info }), 'master master=true write=true grants=', 'open')
+  same(keysview(reopened:keys()), keys, 'keys')
+  samelist(reopened:list(), { 'api.token', 'db.pass' }, 'list')
+  same(reopened:get('api.token'), 'tok01', 'api.token')
+  same(reopened:get('db.pass'), 'hunter2', 'db.pass')
+  local ids = {}
+  for at, record in ipairs(keyrecords(v:file())) do
+    ids[at] = record.id
+  end
+  samelist(ids, { 'master', 'ci' }, 'key order')
+end
+
+local function rekeyleaveseveryotherkey()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+  v:grant(grantof('ci', 'ci-pass', { 'api.token' }, false))
+  local before = recordof(v:file(), 'ci')
+
+  v:rekey('new-master')
+
+  local after = recordof(v:file(), 'ci')
+  same(after.id, before.id, 'id')
+  same(after.salt, before.salt, 'salt')
+  same(after.iters, before.iters, 'iters')
+  same(openas(v:file(), 'ci', 'ci-pass'):get('api.token'), 'tok01', 'ci reads')
+end
+
+local function rekeydrawsafreshsalt()
+  local v = fresh()
+  local before = recordof(v:file(), 'master')
+
+  v:rekey(MASTER)
+
+  local after = recordof(v:file(), 'master')
+  truth(after.salt ~= before.salt, 'the salt did not change')
+  same(#after.salt, #before.salt, 'salt length')
+  same(#openas(v:file(), nil, MASTER):list(), 0, 'the same passphrase opens')
+end
+
+local function rekeykeepstheiterationcount()
+  local v = fresh()
+
+  v:rekey('second')
+  same(recordof(v:file(), 'master').iters, ROUNDS, 'none')
+
+  v:rekey('third', { iterations = 0 })
+  same(recordof(v:file(), 'master').iters, ROUNDS, 'zero')
+
+  v:rekey('fourth', { iterations = 1500 })
+  same(recordof(v:file(), 'master').iters, 1500, 'given')
+  same(#openas(v:file(), nil, 'fourth'):list(), 0, 'opens')
+
+  v:rekey('fifth', {})
+  same(recordof(v:file(), 'master').iters, 1500, 'empty options')
+end
+
+local function rekeyrefusesbadarguments()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+  local before = slurp(v:file())
+
+  local nopass = 'sekreto: minivault: a rekey needs a passphrase'
+  same(refusal('empty', function() v:rekey('') end), nopass, 'empty')
+  same(refusal('missing', function() v:rekey(nil) end), nopass, 'missing')
+  same(refusal('number', function() v:rekey(42) end), nopass, 'not text')
+
+  local badrounds = 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295'
+  for _, iterations in ipairs({ -1, 1.5, 2 ^ 32, 1 << 32, 0 / 0, '1000', true, 1000.0 }) do
+    same(refusal(tostring(iterations), function()
+      v:rekey('new-master', { iterations = iterations })
+    end), badrounds, 'iterations ' .. tostring(iterations))
+  end
+
+  same(slurp(v:file()), before, 'the file changed')
+  same(v:get('api.token'), 'tok01', 'the handle reads')
+end
+
+local function rekeythroughawrongpassphrase()
+  local v = fresh()
+  local before = slurp(v:file())
+
+  same(refusal('wrong', function() openas(v:file(), nil, 'not it'):rekey('mine now') end),
+    wrong('master'), 'it raises')
+  same(slurp(v:file()), before, 'the file changed')
+end
+
+local function ahandlekeepsworkingafteritsownrekey()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+
+  local other = openas(v:file(), nil, MASTER)
+  same(other:get('api.token'), 'tok01', 'the other handle reads')
+
+  v:rekey('new-master')
+
+  same(v:get('api.token'), 'tok01', 'the handle reads')
+  v:set('db.pass', 'hunter2')
+  v:close()
+  same(v:get('db.pass'), 'hunter2', 'and reopens')
+
+  -- A RAISE, never a miss: a vault that missed here would send a chain
+  -- on to a weaker store.
+  same(refusal('other', function() other:get('api.token') end), wrong('master'), 'other')
+  same(refusal('fresh', function() openas(v:file(), nil, MASTER):has('api.token') end),
+    wrong('master'), 'fresh')
+end
+
+local function arestrictedkeyrekeysitself()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+  v:set('db.pass', 'hunter2')
+  v:grant(grantof('ro', 'ro-pass', { 'api.token' }, false))
+  v:grant(grantof('rw', 'rw-pass', { 'db.pass' }, true))
+  local keys = keysview(v:keys())
+
+  local readonly = openas(v:file(), 'ro', 'ro-pass')
+  readonly:rekey('ro-new')
+  same(readonly:get('api.token'), 'tok01', 'ro reads')
+  same(refusal('ro writes', function() readonly:set('api.token', 'x') end),
+    'sekreto: minivault: key ro is read-only', 'ro writes')
+
+  local writable = openas(v:file(), 'rw', 'rw-pass')
+  writable:rekey('rw-new', { iterations = 1200 })
+  writable:set('db.pass', 'rotated')
+
+  same(refusal('old ro', function() openas(v:file(), 'ro', 'ro-pass'):list() end),
+    wrong('ro'), 'old ro')
+  same(keysview({ openas(v:file(), 'ro', 'ro-new'):open() }),
+    'ro master=false write=false grants=api.token', 'new ro')
+  same(recordof(v:file(), 'rw').iters, 1200, 'rw rounds')
+
+  -- The master's view is untouched: rekeying needs no root, and the
+  -- metadata a master sealed is carried over as it was.
+  same(keysview(v:keys()), keys, 'keys')
+  same(v:get('db.pass'), 'rotated', 'the write')
+  same(openas(v:file(), nil, MASTER):get('api.token'), 'tok01', 'the master reads')
+end
+
+local function rotatethenrekey()
+  local v = fresh()
+  v:set('api.token', 'tok01')
+  v:grant(grantof('ci', 'ci-pass', { 'api.token' }, false))
+
+  v:rotate()
+  v:rekey('new-master')
+
+  same(keysview(v:keys()), 'master master=true write=true grants=', 'one key')
+  same(refusal('ci', function() openas(v:file(), 'ci', 'ci-pass'):list() end),
+    'sekreto: minivault: no such key: ci', 'ci')
+  same(refusal('old', function() openas(v:file(), nil, MASTER):list() end),
+    wrong('master'), 'old')
+  same(openas(v:file(), nil, 'new-master'):get('api.token'), 'tok01', 'new')
+end
+
+--- Copy a committed vault, rekey its master, and read it both ways.
+local function rekeysthefixture(name)
+  return function()
+    local file = fixture(name)
+
+    openas(file, nil, 'fixture-master'):rekey('fixture-rekeyed')
+
+    same(refusal('old', function() openas(file, nil, 'fixture-master'):list() end),
+      wrong('master'), 'the old passphrase')
+    local owner = openas(file, nil, 'fixture-rekeyed')
+    same(owner:get('deep.nested.name'), 'fixture-deep', 'deep.nested.name')
+    same(#owner:keys(), 3, 'keys')
+    same(openas(file, 'reader', 'fixture-reader'):get('api.token'), 'fixture-token', 'reader')
+  end
+end
+
+-- THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+-- reads: each key record carries a salt its base file does not.
+local function therekeyedfixturediffersineverysalt()
+  local base = keyrecords(fixturedir() .. '/minivault-lua.skmv')
+  local rekeyed = keyrecords(fixturedir() .. '/minivault-lua-rekey.skmv')
+
+  same(#rekeyed, #base, 'key count')
+  for at, record in ipairs(rekeyed) do
+    same(record.id, base[at].id, 'id ' .. at)
+    same(record.iters, ROUNDS, 'rounds ' .. record.id)
+    truth(record.salt ~= base[at].salt, 'salt ' .. record.id)
+  end
+end
+
 -- ------------------------------------------------------------- the chain
 
 local function avaultisonestoreinachain()
@@ -787,6 +1045,16 @@ testcase('infocopy', theinfoacallergetscannotchangewhatthekeymaydo)
 testcase('revokedcached', arevokedkeystopsreading)
 testcase('regranted', aregrantedkeyid)
 testcase('close', closeforgetsthederivedkeys)
+testcase('rekeyretires', rekeyretirestheoldpassphrase)
+testcase('rekeykeeps', rekeykeepstheroleandeverysecret)
+testcase('rekeyothers', rekeyleaveseveryotherkey)
+testcase('rekeysalt', rekeydrawsafreshsalt)
+testcase('rekeyrounds', rekeykeepstheiterationcount)
+testcase('rekeyrefuses', rekeyrefusesbadarguments)
+testcase('rekeywrong', rekeythroughawrongpassphrase)
+testcase('rekeyhandle', ahandlekeepsworkingafteritsownrekey)
+testcase('rekeyrestricted', arestrictedkeyrekeysitself)
+testcase('rotaterekey', rotatethenrekey)
 
 local files = fixtures()
 if 0 == #files then
@@ -796,6 +1064,10 @@ end
 for _, name in ipairs(files) do
   testcase('fixture:' .. name, readsthefixture(name))
 end
+for _, name in ipairs(files) do
+  testcase('fixturerekey:' .. name, rekeysthefixture(name))
+end
+testcase('rekeyedfixture', therekeyedfixturediffersineverysalt)
 
 testcase('chain', avaultisonestoreinachain)
 testcase('chainfallthrough', arestrictedkeyinachainfallsthrough)

@@ -197,6 +197,15 @@ the review round found in the canonical — a caller flipping its own
 `write` bit on the record it was handed — edits a copy and changes nothing
 the vault reads.
 
+`vault.rekey(alloc, passphrase, .{ .iterations = n })` changes the
+passphrase of the key the handle opened, master or restricted: a fresh
+salt, the same id, role and grants, and every other key and secret left as
+they were. `iterations` defaults to zero, which keeps the key's count. The
+handle keeps working; the old passphrase raises from then on. This port
+writes `test/fixture/minivault-zig-rekey.skmv`, its own `minivault-zig.skmv`
+after a `rekey` of each of its three keys, and its suite calls `rekey` on a
+copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/minivault.zig` checks against every committed vault in
 `test/fixture/`, including the one this port wrote. That suite names no

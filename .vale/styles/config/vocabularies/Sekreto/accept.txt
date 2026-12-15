@@ -139,3 +139,5 @@ circe
 ezjsonm
 upickle
 yojson
+gemspec
+Packagist

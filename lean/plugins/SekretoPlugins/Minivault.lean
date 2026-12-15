@@ -143,6 +143,9 @@ one, and said nothing. Checked where an id is ACCEPTED, so the refusal
 names the id rather than the file. -/
 private def IDMAX : Nat := 255
 
+/-- The largest round count the format's u32 field holds. -/
+private def ITERMAX : Nat := 0xffffffff
+
 private def mvfail {α : Type} (why : String) : IO α :=
   fail ("sekreto: minivault: " ++ why)
 
@@ -531,6 +534,12 @@ structure GrantSpec where
   iterations : Nat := 0
   deriving Inhabited
 
+/-- How `vaultrekey` re-seals a key. -/
+structure RekeyOptions where
+  /-- PBKDF2 rounds under the new passphrase. 0 keeps the key's own. -/
+  iterations : Nat := 0
+  deriving Inhabited
+
 /-- What a handle remembers between calls: this key's ring, unwrapped. -/
 structure Opened where
   root : Option ByteArray
@@ -553,7 +562,7 @@ derivation until a secret is actually wanted. -/
 structure Vault where
   file : String
   key : String
-  passphrase : String
+  passphrase : IO.Ref String
   iterations : Nat
   create : Bool
   opened : IO.Ref (Option Opened)
@@ -640,7 +649,7 @@ private def bytesofvault (v : Vault) : IO ByteArray := do
     -- mode this library most has to avoid. `create` is the caller saying
     -- the opposite, in writing.
     if !v.create then mvfail ("no vault file: " ++ v.file)
-    putnew v.file (← newvault v.key v.passphrase v.iterations)
+    putnew v.file (← newvault v.key (← v.passphrase.get) v.iterations)
     match ← readmaybe v.file with
     | some raw => return raw
     | none => mvfail ("cannot read " ++ v.file)
@@ -678,7 +687,7 @@ private def load (v : Vault) : IO (VaultFile × Opened) := do
       return (file, made)
 where
   derive (v : Vault) (record : KeyRecord) : IO Opened := do
-    let wrapping ← kek v.passphrase record.salt record.iters
+    let wrapping ← kek (← v.passphrase.get) record.salt record.iters
     let plain ← unsealbox wrapping record.ring (AAD_RING ++ v.key)
       ("wrong passphrase for key " ++ v.key ++ ", or a damaged vault")
 
@@ -803,7 +812,7 @@ private def lockfor (file : String) : IO Std.BaseMutex := do
 
 /-- Run a mutation with that lock held.
 
-`BaseMutex` is NOT re-entrant, so the five mutating calls must not reach
+`BaseMutex` is NOT re-entrant, so the six mutating calls must not reach
 one another while it is held - and none of them does: `vaultrotate` reads
 through `vaultlist` and `vaultget`, and every one of them writes through
 `save`, which takes no lock of its own. -/
@@ -962,7 +971,7 @@ def vaultrotate (v : Vault) : IO Unit := locked v do
                              name := ← sealbox namekey (bytesof pair.1) AAD_NAME,
                              value := ← sealbox key (bytesof pair.2) (AAD_SECRET ++ pair.1) }]
 
-  let record ← masterrecord root v.key v.passphrase iters
+  let record ← masterrecord root v.key (← v.passphrase.get) iters
 
   -- SAVE FIRST, adopt second. A handle holding the new root over a file
   -- that still holds the old one reads nothing and says the vault is
@@ -973,6 +982,37 @@ def vaultrotate (v : Vault) : IO Unit := locked v do
   -- this one just wrote, which is the same rule every other change
   -- follows.
   vaultclose v
+
+/-- Re-seal this handle's own key under a new passphrase and a fresh salt.
+Any key may do it to itself; no root is needed. -/
+def vaultrekey (v : Vault) (phrase : String) (options : RekeyOptions := {}) : IO Unit := do
+  if phrase.isEmpty then mvfail "a rekey needs a passphrase"
+
+  let asked := options.iterations
+  if 0 != asked && ITERMAX < asked then
+    mvfail ("rekey iterations must be a whole number from 1 to " ++ toString ITERMAX)
+
+  locked v do
+    let (file, open') ← load v
+    let record ← match keyrecordof file v.key with
+      | some record => pure record
+      | none => mvfail ("no such key: " ++ v.key)
+
+    -- The ring's own bytes, so that a key's role and grants are carried
+    -- over exactly rather than rebuilt from what this handle derived.
+    let plain ← unsealbox (← kek (← v.passphrase.get) record.salt record.iters) record.ring
+      (AAD_RING ++ v.key) ("wrong passphrase for key " ++ v.key ++ ", or a damaged vault")
+
+    let iters := if 0 == asked then record.iters else asked
+    let salt ← randombytes SALTLEN
+    let ring ← sealbox (← kek phrase salt iters) plain (AAD_RING ++ v.key)
+
+    let rekeyed := { record with salt := salt, iters := iters, ring := ring }
+    save v { file with keys := file.keys.map (fun held =>
+      if held.id == v.key then rekeyed else held) }
+
+    v.passphrase.set phrase
+    v.opened.set (some { open' with ring := ring })
 
 -- -------------------------------------------------- opening and creating
 
@@ -990,8 +1030,9 @@ def openvault (options : VaultOptions) : IO Vault := do
     "a vault needs a key id"
 
   let opened ← IO.mkRef none
+  let phrase ← IO.mkRef options.passphrase
 
-  return { file := options.file, key := held, passphrase := options.passphrase,
+  return { file := options.file, key := held, passphrase := phrase,
            iterations := if 0 < options.iterations then options.iterations
                          else VAULT_ITERATIONS,
            create := options.create, opened := opened }
@@ -1003,7 +1044,7 @@ overwriting one discards every secret in it along with every key that
 could read them. -/
 def createvault (options : VaultOptions) : IO Vault := do
   let v ← openvault options
-  putnew v.file (← newvault v.key v.passphrase v.iterations)
+  putnew v.file (← newvault v.key options.passphrase v.iterations)
   return v
 
 -- ----------------------------------------------------------- the provider

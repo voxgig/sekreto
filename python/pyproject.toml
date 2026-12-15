@@ -4,10 +4,11 @@ version = "0.2.0"
 description = "sekreto: one interface for secrets, wherever they live"
 requires-python = ">=3.9"
 # The one dependency: voxgig/plugin's python port, which is not on PyPI
-# yet, so it is declared from git. Every provider kind is a plugin
-# definition, and the built-in ones are hosted the same way as the rest.
+# yet, so it is declared from git, pinned to one of plugin's python tags
+# so that a pinned sekreto installs one plugin. Every provider kind is a
+# plugin definition, and the built-in ones are hosted the same way.
 dependencies = [
-    "voxgig-plugin @ git+https://github.com/voxgig/plugin.git#subdirectory=python",
+    "voxgig-plugin @ git+https://github.com/voxgig/plugin.git@python/v0.3.0#subdirectory=python",
 ]
 
 [build-system]

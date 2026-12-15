@@ -1592,6 +1592,657 @@ static const char *readsthefixture(void) {
   return same("rewritten", found, "the master sees it");
 }
 
+/* ---- rekey --------------------------------------------------------- */
+
+#define WRONGMASTER "sekreto: minivault: wrong passphrase for key master, or a damaged vault"
+
+/* Each key record's id, salt and rounds, read straight off the bytes:
+ * what `rekey` promises about the salt is invisible through the API. */
+typedef struct {
+  const char *id;
+  const char *salt;
+  unsigned long iters;
+} keyrecord;
+
+static unsigned long readint(const unsigned char *raw, size_t len, size_t *at, int width) {
+  unsigned long out = 0;
+  int step;
+
+  for (step = 0; step < width; step++) {
+    out = (out << 8) | (*at < len ? raw[*at] : 0);
+    (*at)++;
+  }
+  return out;
+}
+
+static size_t keyrecords(const char *file, keyrecord *out, size_t cap) {
+  size_t len = 0;
+  const unsigned char *raw = (const unsigned char *)slurp(file, &len);
+  size_t at = 8;
+  size_t count, made = 0;
+
+  if (NULL == raw || len < 12) {
+    return 0;
+  }
+
+  count = readint(raw, len, &at, 4);
+  while (0 < count-- && made < cap && at < len) {
+    size_t idlen = readint(raw, len, &at, 1);
+    size_t saltlen, skip;
+    sek_buf hex;
+    size_t index;
+
+    out[made].id = sek_strndup(POOL, (const char *)raw + at, idlen);
+    at += idlen;
+    saltlen = readint(raw, len, &at, 1);
+    sek_buf_init(&hex, POOL);
+    for (index = 0; index < saltlen && at + index < len; index++) {
+      sek_buf_addfmt(&hex, "%02x", raw[at + index]);
+    }
+    out[made].salt = NULL == hex.data ? "" : hex.data;
+    at += saltlen;
+    out[made].iters = readint(raw, len, &at, 4);
+    for (index = 0; index < 2; index++) {
+      skip = readint(raw, len, &at, 1);
+      at += skip;
+      skip = readint(raw, len, &at, 4);
+      at += skip;
+    }
+    made++;
+  }
+
+  return made;
+}
+
+static keyrecord *recordof(const char *file, const char *id) {
+  keyrecord *found = (keyrecord *)sek_alloc(POOL, 16 * sizeof(keyrecord));
+  size_t count = keyrecords(file, found, 16);
+  size_t at;
+
+  for (at = 0; at < count; at++) {
+    if (0 == strcmp(id, found[at].id)) {
+      return &found[at];
+    }
+  }
+  return NULL;
+}
+
+static const char *recordids(const char *file) {
+  keyrecord found[16];
+  size_t count = keyrecords(file, found, 16);
+  sek_list *ids = sek_list_new(POOL);
+  size_t at;
+
+  for (at = 0; at < count; at++) {
+    sek_list_add(ids, found[at].id);
+  }
+  return line(ids);
+}
+
+/* What `keys()` reports, or its refusal, as one line. */
+static const char *keysline(sek_minivault *vault) {
+  sek_vaultinfo **keys = NULL;
+  size_t count = 0;
+  sek_buf out;
+  size_t at;
+  sek_err err = sek_vault_keys(vault, &keys, &count);
+
+  if (NULL != err) {
+    return err;
+  }
+  sek_buf_init(&out, POOL);
+  for (at = 0; at < count; at++) {
+    sek_buf_addfmt(&out, "%s:%d:%d:[%s] ", keys[at]->key, keys[at]->master, keys[at]->write,
+                   line(keys[at]->grants));
+  }
+  return NULL == out.data ? "" : out.data;
+}
+
+static sek_vaultrekey *rounds(int iterations) {
+  sek_vaultrekey *out = (sek_vaultrekey *)sek_alloc(POOL, sizeof(sek_vaultrekey));
+  out->iterations = iterations;
+  return out;
+}
+
+/* A read through a fresh handle, which must refuse with `want`. */
+static const char *refusesto(const char *file, const char *key, const char *passphrase,
+                             const char *want, const char *what) {
+  const char *why;
+  sek_minivault *other = openas(file, key, passphrase, &why);
+  sek_list *names = NULL;
+
+  if (NULL != why) {
+    return why;
+  }
+  return same(want, refused(sek_vault_list(other, &names)), what);
+}
+
+static const char *readsas(const char *file, const char *key, const char *passphrase,
+                           const char *name, const char *want) {
+  const char *why;
+  sek_minivault *other = openas(file, key, passphrase, &why);
+  char *found = NULL;
+
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_get(other, name, &found))) {
+    return why;
+  }
+  return same(want, found, sek_fmt(POOL, "%s reads %s", NULL == key ? "master" : key, name));
+}
+
+static const char *rekeyretirestheoldpassphrase(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(vault, "new-master", NULL))) {
+    return why;
+  }
+  if (NULL != (why = refusesto(sek_vault_file(vault), NULL, MASTER, WRONGMASTER, "old"))) {
+    return why;
+  }
+  return readsas(sek_vault_file(vault), NULL, "new-master", "api.token", "tok01");
+}
+
+static const char *rekeykeepstheidroleandgrants(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  sek_minivault *reopened;
+  sek_vaultinfo *info = NULL;
+  sek_list *names = NULL;
+  const char *keys;
+  char *found = NULL;
+
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "db.pass", "hunter2"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_grant(vault, grantof("ci", "ci-pass", "api.token", 0)))) {
+    return why;
+  }
+  keys = keysline(vault);
+
+  if (NULL != (why = sek_vault_rekey(vault, "new-master", NULL))) {
+    return why;
+  }
+
+  reopened = openas(sek_vault_file(vault), NULL, "new-master", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_info(reopened, &info))) {
+    return why;
+  }
+  if (NULL != (why = same("master 1 1 ", sek_fmt(POOL, "%s %d %d %s", info->key, info->master,
+                                                 info->write, line(info->grants)),
+                          "open"))) {
+    return why;
+  }
+  if (NULL != (why = same(keys, keysline(reopened), "keys"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_list(reopened, &names))) {
+    return why;
+  }
+  if (NULL != (why = same("api.token db.pass", line(names), "list"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_get(reopened, "api.token", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("tok01", found, "api.token"))) {
+    return why;
+  }
+  found = NULL;
+  if (NULL != (why = sek_vault_get(reopened, "db.pass", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("hunter2", found, "db.pass"))) {
+    return why;
+  }
+  return same("master ci", recordids(sek_vault_file(vault)), "record order");
+}
+
+static const char *rekeyleaveseveryotherkey(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  keyrecord before, *after;
+
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_grant(vault, grantof("ci", "ci-pass", "api.token", 0)))) {
+    return why;
+  }
+  before = *recordof(sek_vault_file(vault), "ci");
+
+  if (NULL != (why = sek_vault_rekey(vault, "new-master", NULL))) {
+    return why;
+  }
+
+  after = recordof(sek_vault_file(vault), "ci");
+  if (NULL != (why = truth(NULL != after, "ci is gone"))) {
+    return why;
+  }
+  if (NULL != (why = same(sek_fmt(POOL, "%s %s %lu", before.id, before.salt, before.iters),
+                          sek_fmt(POOL, "%s %s %lu", after->id, after->salt, after->iters),
+                          "ci record"))) {
+    return why;
+  }
+  return readsas(sek_vault_file(vault), "ci", "ci-pass", "api.token", "tok01");
+}
+
+static const char *rekeydrawsafreshsalt(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  keyrecord before, after;
+  sek_minivault *again;
+  sek_list *names = NULL;
+
+  if (NULL != why) {
+    return why;
+  }
+  before = *recordof(sek_vault_file(vault), "master");
+
+  if (NULL != (why = sek_vault_rekey(vault, MASTER, NULL))) {
+    return why;
+  }
+
+  after = *recordof(sek_vault_file(vault), "master");
+  if (NULL != (why = truth(0 != strcmp(before.salt, after.salt), "the salt did not change"))) {
+    return why;
+  }
+  if (NULL != (why = truth(32 == strlen(after.salt), "the salt is not 16 bytes"))) {
+    return why;
+  }
+  again = openas(sek_vault_file(vault), NULL, MASTER, &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_list(again, &names))) {
+    return why;
+  }
+  return same("", line(names), "list");
+}
+
+static const char *rekeykeepstheiterationcount(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  sek_minivault *again;
+  sek_list *names = NULL;
+  const char *file;
+
+  if (NULL != why) {
+    return why;
+  }
+  file = sek_vault_file(vault);
+
+  if (NULL != (why = sek_vault_rekey(vault, "second", NULL))) {
+    return why;
+  }
+  if (NULL != (why = truth(ROUNDS == recordof(file, "master")->iters, "omitted"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(vault, "third", rounds(0)))) {
+    return why;
+  }
+  if (NULL != (why = truth(ROUNDS == recordof(file, "master")->iters, "zero"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(vault, "fourth", rounds(1500)))) {
+    return why;
+  }
+  if (NULL != (why = truth(1500 == recordof(file, "master")->iters, "1500"))) {
+    return why;
+  }
+  again = openas(file, NULL, "fourth", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_list(again, &names))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(vault, "fifth", rounds(0)))) {
+    return why;
+  }
+  return truth(1500 == recordof(file, "master")->iters, "kept at 1500");
+}
+
+static const char *rekeyrefusesbadarguments(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  const char *nopass = "sekreto: minivault: a rekey needs a passphrase";
+  const char *badrounds =
+      "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295";
+  char *before, *after;
+  size_t beforelen = 0, afterlen = 0;
+  char *found = NULL;
+
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  before = slurp(sek_vault_file(vault), &beforelen);
+
+  if (NULL != (why = same(nopass, refused(sek_vault_rekey(vault, "", NULL)), "empty"))) {
+    return why;
+  }
+  if (NULL != (why = same(nopass, refused(sek_vault_rekey(vault, NULL, NULL)), "missing"))) {
+    return why;
+  }
+  /* A C int holds neither a fraction nor 2^32: a negative is the one bad
+   * count this API can be handed. */
+  if (NULL != (why = same(badrounds, refused(sek_vault_rekey(vault, "new-master", rounds(-1))),
+                          "-1"))) {
+    return why;
+  }
+
+  after = slurp(sek_vault_file(vault), &afterlen);
+  if (NULL != (why = truth(beforelen == afterlen && 0 == memcmp(before, after, afterlen),
+                           "the file changed"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_get(vault, "api.token", &found))) {
+    return why;
+  }
+  return same("tok01", found, "still reads");
+}
+
+static const char *rekeythroughawrongpassphrase(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  sek_minivault *wrong;
+  char *before, *after;
+  size_t beforelen = 0, afterlen = 0;
+
+  if (NULL != why) {
+    return why;
+  }
+  before = slurp(sek_vault_file(vault), &beforelen);
+
+  wrong = openas(sek_vault_file(vault), NULL, "not it", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = same(WRONGMASTER, refused(sek_vault_rekey(wrong, "mine now", NULL)),
+                          "wrong passphrase"))) {
+    return why;
+  }
+
+  after = slurp(sek_vault_file(vault), &afterlen);
+  return truth(beforelen == afterlen && 0 == memcmp(before, after, afterlen), "the file changed");
+}
+
+static const char *ahandlekeepsworkingafteritsownrekey(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  sek_minivault *other;
+  sek_minivault *stale;
+  char *found = NULL;
+  int has = 0;
+
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  other = openas(sek_vault_file(vault), NULL, MASTER, &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_get(other, "api.token", &found))) {
+    return why;
+  }
+
+  if (NULL != (why = sek_vault_rekey(vault, "new-master", NULL))) {
+    return why;
+  }
+
+  found = NULL;
+  if (NULL != (why = sek_vault_get(vault, "api.token", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("tok01", found, "after its own rekey"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "db.pass", "hunter2"))) {
+    return why;
+  }
+  sek_vault_close(vault);
+  found = NULL;
+  if (NULL != (why = sek_vault_get(vault, "db.pass", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("hunter2", found, "after close"))) {
+    return why;
+  }
+
+  /* A RAISE, never a miss: a vault that missed here would send a chain
+   * on to a weaker store. */
+  found = NULL;
+  if (NULL != (why = same(WRONGMASTER, refused(sek_vault_get(other, "api.token", &found)),
+                          "the other handle"))) {
+    return why;
+  }
+  stale = openas(sek_vault_file(vault), NULL, MASTER, &why);
+  if (NULL != why) {
+    return why;
+  }
+  return same(WRONGMASTER, refused(sek_vault_has(stale, "api.token", &has)), "has");
+}
+
+static const char *arestrictedkeyrekeysitself(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  sek_minivault *readonly, *writable, *renewed;
+  sek_vaultinfo *info = NULL;
+  const char *file, *keys;
+  char *found = NULL;
+
+  if (NULL != why) {
+    return why;
+  }
+  file = sek_vault_file(vault);
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(vault, "db.pass", "hunter2"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_grant(vault, grantof("ro", "ro-pass", "api.token", 0)))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_grant(vault, grantof("rw", "rw-pass", "db.pass", 1)))) {
+    return why;
+  }
+  keys = keysline(vault);
+
+  readonly = openas(file, "ro", "ro-pass", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(readonly, "ro-new", NULL))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_get(readonly, "api.token", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("tok01", found, "ro reads"))) {
+    return why;
+  }
+  if (NULL != (why = same("sekreto: minivault: key ro is read-only",
+                          refused(sek_vault_set(readonly, "api.token", "x")), "ro writes"))) {
+    return why;
+  }
+
+  writable = openas(file, "rw", "rw-pass", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(writable, "rw-new", rounds(1200)))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_set(writable, "db.pass", "rotated"))) {
+    return why;
+  }
+
+  if (NULL != (why = refusesto(file, "ro", "ro-pass",
+                               "sekreto: minivault: wrong passphrase for key ro, or a damaged vault",
+                               "old ro"))) {
+    return why;
+  }
+  renewed = openas(file, "ro", "ro-new", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_info(renewed, &info))) {
+    return why;
+  }
+  if (NULL != (why = same("ro 0 0 api.token", sek_fmt(POOL, "%s %d %d %s", info->key,
+                                                       info->master, info->write,
+                                                       line(info->grants)),
+                          "ro open"))) {
+    return why;
+  }
+  if (NULL != (why = truth(1200 == recordof(file, "rw")->iters, "rw rounds"))) {
+    return why;
+  }
+
+  /* The master's view is untouched: rekeying needs no root, and the
+   * metadata a master sealed is carried over as it was. */
+  if (NULL != (why = same(keys, keysline(vault), "keys"))) {
+    return why;
+  }
+  found = NULL;
+  if (NULL != (why = sek_vault_get(vault, "db.pass", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("rotated", found, "master sees rw's write"))) {
+    return why;
+  }
+  return readsas(file, NULL, MASTER, "api.token", "tok01");
+}
+
+static const char *rotatethenrekey(void) {
+  const char *why;
+  sek_minivault *vault = fresh(&why);
+  const char *file;
+
+  if (NULL != why) {
+    return why;
+  }
+  file = sek_vault_file(vault);
+  if (NULL != (why = sek_vault_set(vault, "api.token", "tok01"))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_grant(vault, grantof("ci", "ci-pass", "api.token", 0)))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rotate(vault))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(vault, "new-master", NULL))) {
+    return why;
+  }
+
+  if (NULL != (why = same("master:1:1:[] ", keysline(vault), "keys"))) {
+    return why;
+  }
+  if (NULL != (why = refusesto(file, "ci", "ci-pass", "sekreto: minivault: no such key: ci",
+                               "ci"))) {
+    return why;
+  }
+  if (NULL != (why = refusesto(file, NULL, MASTER, WRONGMASTER, "old master"))) {
+    return why;
+  }
+  return readsas(file, NULL, "new-master", "api.token", "tok01");
+}
+
+static const char *thecommittedfixturerekeys(void) {
+  const char *file = fixture(FIXTURE);
+  const char *why;
+  sek_minivault *master;
+  char *found = NULL;
+
+  if (NULL == file) {
+    return sek_fmt(POOL, "cannot copy %s", FIXTURE);
+  }
+
+  master = openas(file, NULL, "fixture-master", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_rekey(master, "fixture-rekeyed", NULL))) {
+    return why;
+  }
+
+  if (NULL != (why = refusesto(file, NULL, "fixture-master", WRONGMASTER, "old"))) {
+    return why;
+  }
+  master = openas(file, NULL, "fixture-rekeyed", &why);
+  if (NULL != why) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_get(master, "deep.nested.name", &found))) {
+    return why;
+  }
+  if (NULL != (why = same("fixture-deep", found, "deep.nested.name"))) {
+    return why;
+  }
+  if (NULL != (why = same("master reader writer", recordids(file), "keys"))) {
+    return why;
+  }
+  return readsas(file, "reader", "fixture-reader", "api.token", "fixture-token");
+}
+
+/* THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+ * reads: each key record carries a salt its base file does not. */
+static const char *thecommittedrekeyedfixture(void) {
+  keyrecord base[16], rekeyed[16];
+  size_t basecount, count, at;
+  const char *dir = fixturedir();
+
+  if (NULL == dir) {
+    return "no fixture directory";
+  }
+  basecount = keyrecords(sek_fmt(POOL, "%s/minivault-c.skmv", dir), base, 16);
+  count = keyrecords(sek_fmt(POOL, "%s/minivault-c-rekey.skmv", dir), rekeyed, 16);
+
+  if (0 == count || basecount != count) {
+    return sek_fmt(POOL, "want %d records, got %d", (int)basecount, (int)count);
+  }
+  for (at = 0; at < count; at++) {
+    if (0 != strcmp(base[at].id, rekeyed[at].id)) {
+      return sek_fmt(POOL, "record %d: %s against %s", (int)at, rekeyed[at].id, base[at].id);
+    }
+    if (ROUNDS != rekeyed[at].iters) {
+      return sek_fmt(POOL, "%s: %lu rounds", rekeyed[at].id, rekeyed[at].iters);
+    }
+    if (0 == strcmp(base[at].salt, rekeyed[at].salt)) {
+      return sek_fmt(POOL, "%s kept its salt", rekeyed[at].id);
+    }
+  }
+  return NULL;
+}
+
 /* ---- the chain ----------------------------------------------------- */
 
 static const char *avaultisonestoreinachain(void) {
@@ -1900,6 +2551,16 @@ int main(int argc, char **argv) {
   runcase("revokedcached", arevokedkeystopsreading);
   runcase("regranted", aregrantedkeyid);
   runcase("close", closeforgetsthederivedkeys);
+  runcase("rekey", rekeyretirestheoldpassphrase);
+  runcase("rekeykeeps", rekeykeepstheidroleandgrants);
+  runcase("rekeyothers", rekeyleaveseveryotherkey);
+  runcase("rekeysalt", rekeydrawsafreshsalt);
+  runcase("rekeyrounds", rekeykeepstheiterationcount);
+  runcase("rekeyrefuses", rekeyrefusesbadarguments);
+  runcase("rekeywrong", rekeythroughawrongpassphrase);
+  runcase("rekeyhandle", ahandlekeepsworkingafteritsownrekey);
+  runcase("rekeyrestricted", arestrictedkeyrekeysitself);
+  runcase("rotaterekey", rotatethenrekey);
 
   files = fixtures();
   if (0 == files->len) {
@@ -1909,7 +2570,9 @@ int main(int argc, char **argv) {
   for (at = 0; at < files->len; at++) {
     FIXTURE = files->items[at];
     runcase(sek_fmt(POOL, "fixture:%s", FIXTURE), readsthefixture);
+    runcase(sek_fmt(POOL, "fixturerekey:%s", FIXTURE), thecommittedfixturerekeys);
   }
+  runcase("rekeyedfixture", thecommittedrekeyedfixture);
 
   runcase("chain", avaultisonestoreinachain);
   runcase("chainfallthrough", arestrictedkeyinachainfallsthrough);

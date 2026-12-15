@@ -9,8 +9,8 @@ make test                     # the conformance suite, then the plugin seam
 make check-core               # what requiring the core pulls in
 ```
 
-No Composer, no autoloader: `require_once` and nothing else, so the
-library drops into any project.
+No autoloader: `require_once` and nothing else, so the library drops into
+any project.
 
 ## Four kinds are built in; the other eleven are plugins
 
@@ -48,14 +48,62 @@ prints the core's include graph; `test/plugins.php` asserts it, together
 with the fifteen other things the conformance suite cannot see.
 
 voxgig/plugin is a dependency of the library itself, not only of the
-tests. PHP here has no package manager — this port ships no Composer
-manifest, and neither does plugin's own PHP port — so the dependency is a
-checkout, found the way this port finds voxgig/omni: `PLUGIN_HOME`, then a
-sibling checkout. `make deps` fetches a shallow clone when there is none.
+tests. Plugin's own PHP port ships no Composer manifest, so the
+dependency is a checkout, found the way this port finds voxgig/omni:
+`PLUGIN_HOME`, then a sibling checkout. `make deps` fetches a shallow
+clone when there is none.
 
 HTTP goes through the stream wrapper with `ignore_errors` set, so a 404
 from a vault is read as an answer rather than thrown away. That needs no
 extension beyond a default PHP build — `curl` is not required.
+
+## Installing with Composer
+
+`composer.json` names the port `voxgig/sekreto`. Composer reads a
+package's manifest from the root of a repository, on each branch and tag,
+and this one is in `php/`, so a `vcs` repository pointing at this
+repository finds nothing to install. Packagist reads the same way. Two
+routes work today.
+
+A `path` repository reads `php/composer.json` from a checkout:
+
+```json
+{
+    "repositories": [{ "type": "path", "url": "../sekreto/php" }],
+    "require": { "voxgig/sekreto": "@dev" }
+}
+```
+
+A `package` repository declares the package in the calling project and
+clones the whole repository at a tag or commit, so the port is under
+`php/` in the installed copy and this manifest is not read:
+
+```json
+{
+    "repositories": [{
+        "type": "package",
+        "package": {
+            "name": "voxgig/sekreto", "version": "0.1.0", "type": "library",
+            "source": { "type": "git", "url": "https://github.com/voxgig/sekreto",
+                        "reference": "<commit>" }
+        }
+    }],
+    "require": { "voxgig/sekreto": "0.1.0" }
+}
+```
+
+Either way, require the core by path, with voxgig/plugin found as before:
+`PLUGIN_HOME` set, or plugin's `php/src/plugin.php` required first.
+
+```php
+require_once __DIR__ . '/vendor/voxgig/sekreto/src/Sekreto.php';      // path
+require_once __DIR__ . '/vendor/voxgig/sekreto/php/src/Sekreto.php';  // package
+```
+
+The manifest declares no version: in a `path` repository Composer takes it
+from the checkout's branch. Packagist needs a repository with this port
+at its root, which a split of `php/` into a repository of its own would
+give, and voxgig/plugin's PHP port has the same gap.
 
 ## The mini vault
 
@@ -97,6 +145,14 @@ a key ring and an ARRAY in a meta record, and PHP's `[]` encodes as `[]`
 for both. `mvjson` forces the ring's, because a ring that reads back as a
 list is a key with no grants at all.
 
+`$vault->rekey($passphrase, ['iterations' => $n])` changes the passphrase
+of the key the handle opened, master or restricted: a fresh salt, the same
+id, role and grants, and every other key and secret left as they were.
+The handle keeps working; the old passphrase raises from then on. This
+port writes `test/fixture/minivault-php-rekey.skmv`, its own
+`minivault-php.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/minivault.php` checks against every committed vault in
 `test/fixture/`, including the one this port wrote.
@@ -120,6 +176,7 @@ Ports carrying this kind read each other's files, which
 | `test/minivault.php` | the mini vault, and the committed files every port reads |
 | `test/included.php` | what one require costs, in a fresh interpreter |
 | `cli/sekreto-cli.php` | the app that needs a secret |
+| `composer.json` | the Composer package, `voxgig/sekreto` |
 
 ## Notes
 

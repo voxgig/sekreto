@@ -292,6 +292,15 @@ this plugin carries an AEAD and a KDF, and **no socket, no TLS, no child
 process and no SigV4 digest** — the mini vault is the one store that
 opens nothing.
 
+`sek_vault_rekey(vault, passphrase, &options)` changes the passphrase of
+the key the handle opened, master or restricted: a fresh salt, the same
+id, role and grants, and every other key and secret left as they were.
+`options` may be `NULL`, and its `iterations` of zero keeps the key's
+count. The handle keeps working; the old passphrase raises from then on.
+This port writes `test/fixture/minivault-c-rekey.skmv`, its own
+`minivault-c.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/minivaulttest.c` checks against every committed vault in
 `test/fixture/`, including the one this port wrote:

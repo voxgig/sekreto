@@ -90,6 +90,17 @@ this port answers the defect the review round found in the canonical: a
 caller handed the live permission record could flip its own `Write` bit.
 Here that does not compile.
 
+`vault.Rekey(passphrase, new MiniVault.RekeyOptions { Iterations = n })`
+changes the passphrase of the key the handle opened, master or restricted:
+a fresh salt, the same id, role and grants, and every other key and
+secret left as they were. Leaving `Iterations` unset, or zero, keeps the
+key's current count; it is an `int?`, as `Grant.Iterations` is, so a
+count past 2147483647 cannot be asked for. The handle keeps working; the
+old passphrase raises from then on. This port writes
+`test/fixture/minivault-cs-rekey.skmv`, its own `minivault-cs.skmv` after
+a `Rekey` of each of its three keys, and its suite calls `Rekey` on a
+copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/MiniVault.cs` checks against every committed vault in
 `test/fixture/`, including the one this port wrote.

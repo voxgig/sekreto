@@ -76,6 +76,15 @@ both. The upside is the authorization defect the review round found in the
 canonical — a caller flipping its own `write` bit on the record it was
 handed — cannot happen where a map is a value.
 
+`MV.rekey(vault, passphrase, %{"iterations" => n})` changes the
+passphrase of the key the handle opened, master or restricted: a fresh
+salt, the same id, role and grants, and every other key and secret left
+as they were. The handle keeps working, because its `Agent` holds the
+passphrase too; the old passphrase raises from then on. This port writes
+`test/fixture/minivault-ex-rekey.skmv`, its own `minivault-ex.skmv` after
+a `rekey` of each of its three keys, and its suite calls `rekey` on a
+copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/minivault_test.exs` checks against every committed vault in
 `test/fixture/`, including the one this port wrote.

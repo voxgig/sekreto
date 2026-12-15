@@ -2,9 +2,12 @@ package minivault_test
 
 import (
 	"bytes"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -526,6 +529,346 @@ func TestRotateKeepsTheSecretsAndDropsEveryOtherKey(t *testing.T) {
 	}
 }
 
+// --- rekey -------------------------------------------------------------
+
+type keyrecord struct {
+	id    string
+	salt  string
+	iters uint32
+}
+
+// keyrecords reads each key record's id, salt and rounds straight off the
+// bytes: what Rekey promises about the salt is invisible through the API.
+func keyrecords(t *testing.T, file string) []keyrecord {
+	t.Helper()
+
+	raw, err := os.ReadFile(file)
+	if nil != err {
+		t.Fatal(err)
+	}
+
+	at := 8
+	u8 := func() int { at++; return int(raw[at-1]) }
+	u32 := func() uint32 { at += 4; return binary.BigEndian.Uint32(raw[at-4 : at]) }
+	take := func(length int) []byte { at += length; return raw[at-length : at] }
+
+	out := []keyrecord{}
+	for count := u32(); 0 < count; count-- {
+		id := string(take(u8()))
+		salt := hex.EncodeToString(take(u8()))
+		iters := u32()
+		take(u8())
+		take(int(u32()))
+		take(u8())
+		take(int(u32()))
+		out = append(out, keyrecord{id: id, salt: salt, iters: iters})
+	}
+	return out
+}
+
+func recordof(t *testing.T, file string, id string) keyrecord {
+	t.Helper()
+	for _, record := range keyrecords(t, file) {
+		if id == record.id {
+			return record
+		}
+	}
+	t.Fatalf("no key record: %s", id)
+	return keyrecord{}
+}
+
+func ids(records []keyrecord) []string {
+	out := []string{}
+	for _, record := range records {
+		out = append(out, record.id)
+	}
+	return out
+}
+
+func wrong(key string) string {
+	return "sekreto: minivault: wrong passphrase for key " + key + ", or a damaged vault"
+}
+
+func opened(t *testing.T, file string, key string, passphrase string) *minivault.Vault {
+	t.Helper()
+	vault, err := minivault.Open(&minivault.Options{File: file, Key: key, Passphrase: passphrase})
+	if nil != err {
+		t.Fatal(err)
+	}
+	return vault
+}
+
+func rekey(t *testing.T, vault *minivault.Vault, passphrase string, options *minivault.RekeyOptions) {
+	t.Helper()
+	if err := vault.Rekey(passphrase, options); nil != err {
+		t.Fatal(err)
+	}
+}
+
+func grant(t *testing.T, vault *minivault.Vault, spec *minivault.GrantSpec) {
+	t.Helper()
+	if err := vault.Grant(spec); nil != err {
+		t.Fatal(err)
+	}
+}
+
+func keysof(t *testing.T, vault *minivault.Vault) []*minivault.KeyInfo {
+	t.Helper()
+	keys, err := vault.Keys()
+	if nil != err {
+		t.Fatal(err)
+	}
+	return keys
+}
+
+func TestRekeyRetiresTheOldPassphraseAndTheNewOneOpensTheKey(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+
+	rekey(t, vault, "new-master", nil)
+
+	_, _, err := opened(t, vault.File(), "", master).Get("api.token")
+	refuses(t, err, wrong(minivault.MasterKey))
+	if value, _ := get(t, opened(t, vault.File(), "", "new-master"), "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+}
+
+func TestRekeyKeepsTheKeyIdItsRoleEveryGrantAndEverySecret(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+	set(t, vault, "db.pass", "hunter2")
+	grant(t, vault, &minivault.GrantSpec{
+		Key: "ci", Passphrase: "ci-pass", Names: []string{"api.token"}, Iterations: rounds})
+	keys := keysof(t, vault)
+
+	rekey(t, vault, "new-master", nil)
+
+	reopened := opened(t, vault.File(), "", "new-master")
+	info, err := reopened.Info()
+	if nil != err {
+		t.Fatal(err)
+	}
+	if minivault.MasterKey != info.Key || !info.Master || !info.Write || 0 != len(info.Grants) {
+		t.Fatalf("info: %+v", info)
+	}
+	if !reflect.DeepEqual(keysof(t, reopened), keys) {
+		t.Fatalf("keys: %+v, want %+v", keysof(t, reopened), keys)
+	}
+	same(t, list(t, reopened), "api.token", "db.pass")
+	if value, _ := get(t, reopened, "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+	if value, _ := get(t, reopened, "db.pass"); "hunter2" != value {
+		t.Fatalf("db.pass: %q", value)
+	}
+	same(t, ids(keyrecords(t, vault.File())), minivault.MasterKey, "ci")
+}
+
+func TestRekeyLeavesEveryOtherKeyOpeningWithItsOwnPassphrase(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+	grant(t, vault, &minivault.GrantSpec{
+		Key: "ci", Passphrase: "ci-pass", Names: []string{"api.token"}, Iterations: rounds})
+	before := recordof(t, vault.File(), "ci")
+
+	rekey(t, vault, "new-master", nil)
+
+	if after := recordof(t, vault.File(), "ci"); before != after {
+		t.Fatalf("ci: %+v, was %+v", after, before)
+	}
+	if value, _ := get(t, opened(t, vault.File(), "ci", "ci-pass"), "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+}
+
+func TestRekeyDrawsAFreshSaltEvenForTheSamePassphrase(t *testing.T) {
+	vault := fresh(t)
+	before := recordof(t, vault.File(), minivault.MasterKey)
+
+	rekey(t, vault, master, nil)
+
+	after := recordof(t, vault.File(), minivault.MasterKey)
+	if after.salt == before.salt || len(after.salt) != len(before.salt) {
+		t.Fatalf("salt: %s, was %s", after.salt, before.salt)
+	}
+	same(t, list(t, opened(t, vault.File(), "", master)))
+}
+
+func TestRekeyKeepsTheIterationCountUnlessItIsGivenOne(t *testing.T) {
+	vault := fresh(t)
+	iters := func() uint32 { return recordof(t, vault.File(), minivault.MasterKey).iters }
+
+	rekey(t, vault, "second", nil)
+	if rounds != iters() {
+		t.Fatalf("iters: %d", iters())
+	}
+
+	rekey(t, vault, "third", &minivault.RekeyOptions{Iterations: 0})
+	if rounds != iters() {
+		t.Fatalf("iters: %d", iters())
+	}
+
+	rekey(t, vault, "fourth", &minivault.RekeyOptions{Iterations: 1500})
+	if 1500 != iters() {
+		t.Fatalf("iters: %d", iters())
+	}
+	same(t, list(t, opened(t, vault.File(), "", "fourth")))
+
+	rekey(t, vault, "fifth", &minivault.RekeyOptions{})
+	if 1500 != iters() {
+		t.Fatalf("iters: %d", iters())
+	}
+}
+
+func TestRekeyRefusesABadPassphraseOrIterationCountAndChangesNothing(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+	before, err := os.ReadFile(vault.File())
+	if nil != err {
+		t.Fatal(err)
+	}
+
+	err = vault.Rekey("", nil)
+	refuses(t, err, "sekreto: minivault: a rekey needs a passphrase")
+	var serr *sekreto.SekretoError
+	if !errors.As(err, &serr) {
+		t.Fatalf("not a SekretoError: %T", err)
+	}
+
+	// A Go int cannot be fractional, NaN or text; out of range is the rest.
+	for _, iterations := range []int{-1, 1 << 32} {
+		err := vault.Rekey("new-master", &minivault.RekeyOptions{Iterations: iterations})
+		refuses(t, err,
+			"sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295")
+		if !errors.As(err, &serr) {
+			t.Fatalf("not a SekretoError: %T", err)
+		}
+	}
+
+	after, _ := os.ReadFile(vault.File())
+	if !bytes.Equal(before, after) {
+		t.Fatal("a refused rekey wrote the file")
+	}
+	if value, _ := get(t, vault, "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+}
+
+func TestRekeyThroughAWrongPassphraseRaisesAndWritesNothing(t *testing.T) {
+	vault := fresh(t)
+	before, _ := os.ReadFile(vault.File())
+
+	refuses(t, opened(t, vault.File(), "", "not it").Rekey("mine now", nil),
+		wrong(minivault.MasterKey))
+
+	after, _ := os.ReadFile(vault.File())
+	if !bytes.Equal(before, after) {
+		t.Fatal("a refused rekey wrote the file")
+	}
+}
+
+func TestAHandleKeepsWorkingAfterItsOwnRekeyAndTheOldPassphraseRaises(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+
+	other := opened(t, vault.File(), "", master)
+	if value, _ := get(t, other, "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+
+	rekey(t, vault, "new-master", nil)
+
+	if value, _ := get(t, vault, "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+	set(t, vault, "db.pass", "hunter2")
+	vault.Close()
+	if value, _ := get(t, vault, "db.pass"); "hunter2" != value {
+		t.Fatalf("db.pass: %q", value)
+	}
+
+	// A RAISE, never a miss: a vault that missed here would send a chain
+	// on to a weaker store.
+	_, _, err := other.Get("api.token")
+	refuses(t, err, wrong(minivault.MasterKey))
+	_, err = opened(t, vault.File(), "", master).Has("api.token")
+	refuses(t, err, wrong(minivault.MasterKey))
+}
+
+func TestARestrictedKeyRekeysItselfReadOnlyOrNot(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+	set(t, vault, "db.pass", "hunter2")
+	grant(t, vault, &minivault.GrantSpec{
+		Key: "ro", Passphrase: "ro-pass", Names: []string{"api.token"}, Iterations: rounds})
+	grant(t, vault, &minivault.GrantSpec{
+		Key: "rw", Passphrase: "rw-pass", Names: []string{"db.pass"}, Write: true,
+		Iterations: rounds})
+	keys := keysof(t, vault)
+
+	readonly := opened(t, vault.File(), "ro", "ro-pass")
+	rekey(t, readonly, "ro-new", nil)
+	if value, _ := get(t, readonly, "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+	refuses(t, readonly.Set("api.token", "x"), "sekreto: minivault: key ro is read-only")
+
+	writable := opened(t, vault.File(), "rw", "rw-pass")
+	rekey(t, writable, "rw-new", &minivault.RekeyOptions{Iterations: 1200})
+	set(t, writable, "db.pass", "rotated")
+
+	_, err := opened(t, vault.File(), "ro", "ro-pass").List()
+	refuses(t, err, wrong("ro"))
+	info, err := opened(t, vault.File(), "ro", "ro-new").Info()
+	if nil != err {
+		t.Fatal(err)
+	}
+	if "ro" != info.Key || info.Master || info.Write {
+		t.Fatalf("info: %+v", info)
+	}
+	same(t, info.Grants, "api.token")
+	if 1200 != recordof(t, vault.File(), "rw").iters {
+		t.Fatalf("rw iters: %d", recordof(t, vault.File(), "rw").iters)
+	}
+
+	// The master's view is untouched: rekeying needs no root, and the
+	// metadata a master sealed is carried over as it was.
+	if !reflect.DeepEqual(keysof(t, vault), keys) {
+		t.Fatalf("keys: %+v, want %+v", keysof(t, vault), keys)
+	}
+	if value, _ := get(t, vault, "db.pass"); "rotated" != value {
+		t.Fatalf("db.pass: %q", value)
+	}
+	if value, _ := get(t, opened(t, vault.File(), "", master), "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+}
+
+func TestRotateThenRekeyWithdrawsEveryGrantAndRetiresThePassphrase(t *testing.T) {
+	vault := fresh(t)
+	set(t, vault, "api.token", "tok01")
+	grant(t, vault, &minivault.GrantSpec{
+		Key: "ci", Passphrase: "ci-pass", Names: []string{"api.token"}, Iterations: rounds})
+
+	if err := vault.Rotate(); nil != err {
+		t.Fatal(err)
+	}
+	rekey(t, vault, "new-master", nil)
+
+	keys := keysof(t, vault)
+	if 1 != len(keys) || minivault.MasterKey != keys[0].Key {
+		t.Fatalf("keys: %+v", keys)
+	}
+	_, err := opened(t, vault.File(), "ci", "ci-pass").List()
+	refuses(t, err, "sekreto: minivault: no such key: ci")
+	_, err = opened(t, vault.File(), "", master).List()
+	refuses(t, err, wrong(minivault.MasterKey))
+	if value, _ := get(t, opened(t, vault.File(), "", "new-master"), "api.token"); "tok01" != value {
+		t.Fatalf("api.token: %q", value)
+	}
+}
+
 // --- refusals ----------------------------------------------------------
 
 func TestAWrongPassphraseAnUnknownKeyAndAMissingFile(t *testing.T) {
@@ -682,6 +1025,52 @@ func TestTheCommittedFixtureReads(t *testing.T) {
 
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) { readfixture(t, name) })
+	}
+}
+
+func TestTheCommittedFixtureRekeysAndOnlyTheNewPassphraseOpensIt(t *testing.T) {
+	names := fixtures(t)
+	if 0 == len(names) {
+		t.Fatal("sekreto: no committed vault was found")
+	}
+
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			file := fixture(t, name)
+
+			rekey(t, opened(t, file, "", "fixture-master"), "fixture-rekeyed", nil)
+
+			_, err := opened(t, file, "", "fixture-master").List()
+			refuses(t, err, wrong(minivault.MasterKey))
+			rekeyed := opened(t, file, "", "fixture-rekeyed")
+			if value, _ := get(t, rekeyed, "deep.nested.name"); "fixture-deep" != value {
+				t.Fatalf("deep.nested.name: %q", value)
+			}
+			if 3 != len(keysof(t, rekeyed)) {
+				t.Fatalf("keys: %d", len(keysof(t, rekeyed)))
+			}
+			reader := opened(t, file, "reader", "fixture-reader")
+			if value, _ := get(t, reader, "api.token"); "fixture-token" != value {
+				t.Fatalf("api.token: %q", value)
+			}
+		})
+	}
+}
+
+// THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+// reads: each key record carries a salt its base file does not.
+func TestTheCommittedRekeyedFixtureDiffersFromItsBaseInEverySalt(t *testing.T) {
+	base := keyrecords(t, filepath.Join(fixturedir(t), "minivault-go.skmv"))
+	rekeyed := keyrecords(t, filepath.Join(fixturedir(t), "minivault-go-rekey.skmv"))
+
+	same(t, ids(rekeyed), ids(base)...)
+	for index, record := range rekeyed {
+		if rounds != record.iters {
+			t.Fatalf("%s iters: %d", record.id, record.iters)
+		}
+		if record.salt == base[index].salt {
+			t.Fatalf("%s kept its salt", record.id)
+		}
 	}
 }
 

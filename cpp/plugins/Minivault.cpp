@@ -1221,6 +1221,43 @@ void MiniVault::rotate() {
     close();
 }
 
+void MiniVault::rekey(const std::string& passphrase, const RekeyOptions& options) {
+  if (passphrase.empty()) fail("a rekey needs a passphrase");
+  if (0 > options.iterations) {
+    fail("rekey iterations must be a whole number from 1 to 4294967295");
+  }
+
+  // Every write on this file, from any handle in this process,
+  // serializes here; see lockfor.
+  std::lock_guard<std::recursive_mutex> guard(lockfor(file_));
+
+    minivaultfile::Vault file = read();
+
+    KeyRecord* record = nullptr;
+    for (KeyRecord& held : file.keys) {
+      if (key_ == held.id) record = &held;
+    }
+
+    const std::string aad = std::string(AAD_RING) + key_;
+
+    // The ring's own bytes, so that a key's role and grants are carried
+    // over exactly rather than rebuilt from what this handle derived.
+    const std::vector<uint8_t> plain =
+        unseal(kek(passphrase_, record->salt, record->iters), record->ring, aad,
+               "wrong passphrase for key " + key_ + ", or a damaged vault");
+
+    KeyRecord made = *record;
+    if (0 < options.iterations) made.iters = static_cast<uint32_t>(options.iterations);
+    made.salt = randombytes(SALTLEN);
+    made.ring = seal(kek(passphrase, made.salt, made.iters), plain, aad);
+
+    *record = made;
+    save(file);
+
+    passphrase_ = passphrase;
+    ring_ = std::make_unique<Sealed>(made.ring);
+}
+
 // --- opening and creating --------------------------------------------
 
 std::shared_ptr<MiniVault> openvault(const VaultOptions& options) {

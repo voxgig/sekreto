@@ -17,7 +17,7 @@ use warnings;
 use File::Basename qw(dirname);
 use File::Path     qw(mkpath rmtree);
 use File::Spec;
-use Test::More tests => 38;
+use Test::More tests => 50;
 
 use PluginHome ();
 
@@ -498,6 +498,250 @@ subtest 'rotate keeps the secrets and drops every other key' => sub {
     );
 };
 
+# --- rekey -----------------------------------------------------------------
+
+sub wrong {
+    return 'sekreto: minivault: wrong passphrase for key ' . $_[0] . ', or a damaged vault';
+}
+
+sub slurp {
+    my ($file) = @_;
+
+    open( my $in, '<', $file ) or die "cannot read $file: $!";
+    binmode($in);
+    local $/ = undef;
+    my $raw = <$in>;
+    close($in);
+
+    return $raw;
+}
+
+# Each key record's id, salt and rounds, read straight off the bytes:
+# what `rekey` promises about the salt is invisible through the API.
+sub keyrecords {
+    my ($file) = @_;
+
+    my $raw  = slurp($file);
+    my $at   = 8;
+    my $take = sub { my ($len) = @_; $at += $len; return substr( $raw, $at - $len, $len ) };
+    my $u8   = sub { return unpack( 'C', $take->(1) ) };
+    my $u32  = sub { return unpack( 'N', $take->(4) ) };
+
+    my @out;
+    for ( my $count = $u32->() ; 0 < $count ; $count-- ) {
+        my $id    = $take->( $u8->() );
+        my $salt  = unpack( 'H*', $take->( $u8->() ) );
+        my $iters = $u32->();
+        $take->( $u8->() );
+        $take->( $u32->() );
+        $take->( $u8->() );
+        $take->( $u32->() );
+        push @out, { id => $id, salt => $salt, iters => $iters };
+    }
+
+    return \@out;
+}
+
+sub recordof {
+    my ( $file, $id ) = @_;
+    my ($record) = grep { $id eq $_->{id} } @{ keyrecords($file) };
+    return $record;
+}
+
+subtest 'rekey retires the old passphrase and the new one opens the key' => sub {
+    plan tests => 2;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+
+    $vault->rekey('new-master');
+
+    is( refusal( sub { openas( $vault->file, undef, $MASTER )->get('api.token') } ),
+        wrong($MASTERKEY), 'the old passphrase raises' );
+    is( openas( $vault->file, undef, 'new-master' )->get('api.token'),
+        'tok01', 'the new one opens the key' );
+};
+
+subtest 'rekey keeps the key id, its role, every grant and every secret' => sub {
+    plan tests => 6;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+    $vault->set( 'db.pass',   'hunter2' );
+    $vault->grant( { key => 'ci', passphrase => 'ci-pass', names => ['api.token'] } );
+    my $keys = $vault->keys;
+
+    $vault->rekey('new-master');
+
+    my $reopened = openas( $vault->file, undef, 'new-master' );
+    is_deeply( $reopened->open,
+        { key => $MASTERKEY, master => 1, write => 1, grants => [] }, 'the role' );
+    is_deeply( $reopened->keys, $keys, 'every key' );
+    is_deeply( $reopened->list, [ 'api.token', 'db.pass' ], 'every name' );
+    is( $reopened->get('api.token'), 'tok01',   'a value' );
+    is( $reopened->get('db.pass'),   'hunter2', 'another' );
+    is_deeply( [ map { $_->{id} } @{ keyrecords( $vault->file ) } ],
+        [ $MASTERKEY, 'ci' ], 'the key order' );
+};
+
+subtest 'rekey leaves every other key opening with its own passphrase' => sub {
+    plan tests => 2;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+    $vault->grant( { key => 'ci', passphrase => 'ci-pass', names => ['api.token'] } );
+    my $before = recordof( $vault->file, 'ci' );
+
+    $vault->rekey('new-master');
+
+    is_deeply( recordof( $vault->file, 'ci' ), $before, 'the other record is the same' );
+    is( openas( $vault->file, 'ci', 'ci-pass' )->get('api.token'), 'tok01', 'and opens' );
+};
+
+subtest 'rekey draws a fresh salt, even for the same passphrase' => sub {
+    plan tests => 3;
+
+    my $vault  = fresh();
+    my $before = recordof( $vault->file, $MASTERKEY );
+
+    $vault->rekey($MASTER);
+
+    my $after = recordof( $vault->file, $MASTERKEY );
+    isnt( $after->{salt}, $before->{salt}, 'a new salt' );
+    is( length( $after->{salt} ), length( $before->{salt} ), 'of the same length' );
+    is_deeply( openas( $vault->file, undef, $MASTER )->list, [], 'the same passphrase opens' );
+};
+
+subtest 'rekey keeps the iteration count unless it is given one' => sub {
+    plan tests => 5;
+
+    my $vault = fresh();
+
+    $vault->rekey('second');
+    is( recordof( $vault->file, $MASTERKEY )->{iters}, $ROUNDS, 'none keeps it' );
+
+    $vault->rekey( 'third', { iterations => 0 } );
+    is( recordof( $vault->file, $MASTERKEY )->{iters}, $ROUNDS, '0 keeps it' );
+
+    $vault->rekey( 'fourth', { iterations => 1500 } );
+    is( recordof( $vault->file, $MASTERKEY )->{iters}, 1500, 'a count is taken' );
+    is_deeply( openas( $vault->file, undef, 'fourth' )->list, [], 'and opens' );
+
+    $vault->rekey( 'fifth', {} );
+    is( recordof( $vault->file, $MASTERKEY )->{iters}, 1500, 'empty options keep it' );
+};
+
+subtest 'rekey refuses a bad passphrase or iteration count, and changes nothing' => sub {
+    my @bad = ( -1, 1.5, 2**32, 9**9**9 / 9**9**9, '1000', \1000, 'x' );
+
+    plan tests => 5 + scalar @bad;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+    my $before = slurp( $vault->file );
+
+    my $nopass = 'sekreto: minivault: a rekey needs a passphrase';
+    is( refusal( sub { $vault->rekey('') } ),    $nopass, 'empty' );
+    is( refusal( sub { $vault->rekey(undef) } ), $nopass, 'missing' );
+    is( refusal( sub { $vault->rekey( [] ) } ),  $nopass, 'not text' );
+
+    my $badrounds =
+      'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295';
+    for my $index ( 0 .. $#bad ) {
+        is( refusal( sub { $vault->rekey( 'new-master', { iterations => $bad[$index] } ) } ),
+            $badrounds, 'iterations, case ' . $index );
+    }
+
+    is( slurp( $vault->file ), $before, 'the file is unchanged' );
+    is( $vault->get('api.token'), 'tok01', 'and the handle still reads' );
+};
+
+subtest 'rekey through a wrong passphrase raises and writes nothing' => sub {
+    plan tests => 2;
+
+    my $vault  = fresh();
+    my $before = slurp( $vault->file );
+
+    is( refusal( sub { openas( $vault->file, undef, 'not it' )->rekey('mine now') } ),
+        wrong($MASTERKEY), 'it raises' );
+    is( slurp( $vault->file ), $before, 'the file is unchanged' );
+};
+
+subtest 'a handle keeps working after its own rekey, and the old passphrase raises' => sub {
+    plan tests => 5;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+
+    my $other = openas( $vault->file, undef, $MASTER );
+    is( $other->get('api.token'), 'tok01', 'another handle reads' );
+
+    $vault->rekey('new-master');
+
+    is( $vault->get('api.token'), 'tok01', 'the handle reads' );
+    $vault->set( 'db.pass', 'hunter2' );
+    $vault->close;
+    is( $vault->get('db.pass'), 'hunter2', 'writes, and reopens' );
+
+    # A RAISE, never a miss: a vault that missed here would send a chain
+    # on to a weaker store.
+    is( refusal( sub { $other->get('api.token') } ), wrong($MASTERKEY), 'the other raises' );
+    is( refusal( sub { openas( $vault->file, undef, $MASTER )->has('api.token') } ),
+        wrong($MASTERKEY), 'and so does a fresh one' );
+};
+
+subtest 'a restricted key rekeys itself, read-only or not' => sub {
+    plan tests => 8;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+    $vault->set( 'db.pass',   'hunter2' );
+    $vault->grant( { key => 'ro', passphrase => 'ro-pass', names => ['api.token'] } );
+    $vault->grant(
+        { key => 'rw', passphrase => 'rw-pass', names => ['db.pass'], write => 1 } );
+    my $keys = $vault->keys;
+
+    my $readonly = openas( $vault->file, 'ro', 'ro-pass' );
+    $readonly->rekey('ro-new');
+    is( $readonly->get('api.token'), 'tok01', 'the read-only key reads' );
+    is( refusal( sub { $readonly->set( 'api.token', 'x' ) } ),
+        'sekreto: minivault: key ro is read-only', 'and still refuses to write' );
+
+    my $writable = openas( $vault->file, 'rw', 'rw-pass' );
+    $writable->rekey( 'rw-new', { iterations => 1200 } );
+    $writable->set( 'db.pass', 'rotated' );
+
+    is( refusal( sub { openas( $vault->file, 'ro', 'ro-pass' )->list } ),
+        wrong('ro'), 'the old passphrase raises' );
+    is_deeply( openas( $vault->file, 'ro', 'ro-new' )->open,
+        { key => 'ro', master => 0, write => 0, grants => ['api.token'] }, 'the new opens' );
+    is( recordof( $vault->file, 'rw' )->{iters}, 1200, 'at the count it was given' );
+
+    # The master's view is untouched: rekeying needs no root, and the
+    # metadata a master sealed is carried over as it was.
+    is_deeply( $vault->keys, $keys, 'the keys are the same' );
+    is( $vault->get('db.pass'), 'rotated', 'the write landed' );
+    is( openas( $vault->file, undef, $MASTER )->get('api.token'), 'tok01', 'the master reads' );
+};
+
+subtest 'rotate then rekey withdraws every grant and retires the passphrase' => sub {
+    plan tests => 4;
+
+    my $vault = fresh();
+    $vault->set( 'api.token', 'tok01' );
+    $vault->grant( { key => 'ci', passphrase => 'ci-pass', names => ['api.token'] } );
+
+    $vault->rotate;
+    $vault->rekey('new-master');
+
+    is_deeply( [ map { $_->{key} } @{ $vault->keys } ], [$MASTERKEY], 'one key' );
+    is( refusal( sub { openas( $vault->file, 'ci', 'ci-pass' )->list } ),
+        'sekreto: minivault: no such key: ci', 'the grant is gone' );
+    is( refusal( sub { openas( $vault->file, undef, $MASTER )->list } ),
+        wrong($MASTERKEY), 'the old passphrase raises' );
+    is( openas( $vault->file, undef, 'new-master' )->get('api.token'), 'tok01', 'the new reads' );
+};
+
 # --- refusals --------------------------------------------------------------
 
 subtest 'a wrong passphrase an unknown key and a missing file all refuse' =>
@@ -934,6 +1178,45 @@ subtest 'every committed fixture reads' => sub {
         my $writer = openas( $file, 'writer', $FIXTUREWRITER );
         $writer->set( 'db.pass', 'changed' );
         is( $master->get('db.pass'), 'changed', $name . ': the writer wrote' );
+    }
+};
+
+subtest 'the committed fixture rekeys, and only the new passphrase opens it' => sub {
+    opendir( my $dir, $FIXTURES ) or die "no fixture directory: $!";
+    my @names = sort grep { m{\.skmv\z} } readdir($dir);
+    closedir($dir);
+
+    plan tests => 1 + 4 * scalar @names;
+
+    cmp_ok( scalar @names, '>', 1, 'more than one port wrote one' );
+
+    for my $name (@names) {
+        my $file = copyof($name);
+
+        openas( $file, undef, $FIXTUREMASTER )->rekey('fixture-rekeyed');
+
+        is( refusal( sub { openas( $file, undef, $FIXTUREMASTER )->list } ),
+            wrong($MASTERKEY), $name . ': the old passphrase raises' );
+        my $master = openas( $file, undef, 'fixture-rekeyed' );
+        is( $master->get('deep.nested.name'), 'fixture-deep', $name . ': the new opens' );
+        is( scalar @{ $master->keys }, 3, $name . ': every key' );
+        is( openas( $file, 'reader', $FIXTUREREADER )->get('api.token'),
+            'fixture-token', $name . ': the reader still reads' );
+    }
+};
+
+# THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+# reads: each key record carries a salt its base file does not.
+subtest 'the committed rekeyed fixture differs from its base in every salt' => sub {
+    my $base    = keyrecords( File::Spec->catfile( $FIXTURES, 'minivault-pl.skmv' ) );
+    my $rekeyed = keyrecords( File::Spec->catfile( $FIXTURES, 'minivault-pl-rekey.skmv' ) );
+
+    plan tests => 1 + 2 * scalar @{$rekeyed};
+
+    is_deeply( [ map { $_->{id} } @{$rekeyed} ], [ map { $_->{id} } @{$base} ], 'the ids' );
+    for my $index ( 0 .. $#{$rekeyed} ) {
+        is( $rekeyed->[$index]{iters}, $ROUNDS, $rekeyed->[$index]{id} . ': rounds' );
+        isnt( $rekeyed->[$index]{salt}, $base->[$index]{salt}, $rekeyed->[$index]{id} . ': salt' );
     }
 };
 

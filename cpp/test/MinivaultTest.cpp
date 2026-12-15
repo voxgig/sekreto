@@ -770,6 +770,285 @@ void readsthefixture() {
   same(master->get("db.pass").value_or(""), "rewritten", "the master sees it");
 }
 
+// ------------------------------------------------------------- rekey
+
+const char WRONGMASTER[] =
+    "sekreto: minivault: wrong passphrase for key master, or a damaged vault";
+
+/// Each key record's id, salt and rounds, read straight off the bytes:
+/// what `rekey` promises about the salt is invisible through the API.
+struct KeyRecordView {
+  std::string id;
+  std::string salt;
+  uint32_t iters = 0;
+};
+
+std::vector<KeyRecordView> keyrecords(const std::string& file) {
+  const std::vector<uint8_t> raw = slurp(file);
+  size_t at = 8;
+
+  auto number = [&](int width) {
+    uint32_t out = 0;
+    for (int step = 0; step < width; step++) {
+      if (at >= raw.size()) fail("truncated at " + std::to_string(at));
+      out = (out << 8) | raw[at++];
+    }
+    return out;
+  };
+  auto take = [&](size_t len) {
+    if (at + len > raw.size()) fail("truncated at " + std::to_string(at));
+    std::vector<uint8_t> out(raw.begin() + static_cast<long>(at),
+                             raw.begin() + static_cast<long>(at + len));
+    at += len;
+    return out;
+  };
+
+  std::vector<KeyRecordView> out;
+  for (uint32_t count = number(4); 0 < count; count--) {
+    KeyRecordView record;
+    const std::vector<uint8_t> id = take(number(1));
+    record.id.assign(id.begin(), id.end());
+    char hex[3];
+    for (uint8_t byte : take(number(1))) {
+      std::snprintf(hex, sizeof(hex), "%02x", byte);
+      record.salt += hex;
+    }
+    record.iters = number(4);
+    for (int blob = 0; blob < 2; blob++) {
+      take(number(1));
+      take(number(4));
+    }
+    out.push_back(record);
+  }
+  return out;
+}
+
+KeyRecordView recordof(const std::string& file, const std::string& id) {
+  for (const KeyRecordView& record : keyrecords(file)) {
+    if (id == record.id) return record;
+  }
+  fail("no record for " + id);
+  return KeyRecordView();
+}
+
+std::vector<std::string> recordids(const std::string& file) {
+  std::vector<std::string> out;
+  for (const KeyRecordView& record : keyrecords(file)) out.push_back(record.id);
+  return out;
+}
+
+std::vector<std::string> keyslines(const std::shared_ptr<MiniVault>& vault) {
+  std::vector<std::string> out;
+  for (const VaultKeyInfo& info : vault->keys()) {
+    out.push_back(info.key() + ":" + (info.master() ? "1" : "0") + ":" +
+                  (info.write() ? "1" : "0") + ":" + show(info.grants()));
+  }
+  return out;
+}
+
+sekreto::RekeyOptions rounds(int iterations) {
+  sekreto::RekeyOptions out;
+  out.iterations = iterations;
+  return out;
+}
+
+void rekeyretirestheoldpassphrase() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+
+  vault->rekey("new-master");
+
+  same(refusal("old", [&] { openas(vault->file(), "", MASTER)->get("api.token"); }), WRONGMASTER,
+       "old");
+  same(openas(vault->file(), "", "new-master")->get("api.token").value_or(""), "tok01", "new");
+}
+
+void rekeykeepstheidroleandgrants() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+  vault->set("db.pass", "hunter2");
+  vault->grant(grantof("ci", "ci-pass", {"api.token"}, false));
+  const std::vector<std::string> keys = keyslines(vault);
+
+  vault->rekey("new-master");
+
+  auto reopened = openas(vault->file(), "", "new-master");
+  const VaultKeyInfo info = reopened->open();
+  same(info.key(), "master", "open key");
+  truth(info.master() && info.write() && info.grants().empty(), "open role");
+  same(keyslines(reopened), keys, "keys");
+  same(reopened->list(), {"api.token", "db.pass"}, "list");
+  same(reopened->get("api.token").value_or(""), "tok01", "api.token");
+  same(reopened->get("db.pass").value_or(""), "hunter2", "db.pass");
+  same(recordids(vault->file()), {"master", "ci"}, "record order");
+}
+
+void rekeyleaveseveryotherkey() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+  vault->grant(grantof("ci", "ci-pass", {"api.token"}, false));
+  const KeyRecordView before = recordof(vault->file(), "ci");
+
+  vault->rekey("new-master");
+
+  const KeyRecordView after = recordof(vault->file(), "ci");
+  same(after.id + " " + after.salt + " " + std::to_string(after.iters),
+       before.id + " " + before.salt + " " + std::to_string(before.iters), "ci record");
+  same(openas(vault->file(), "ci", "ci-pass")->get("api.token").value_or(""), "tok01", "ci");
+}
+
+void rekeydrawsafreshsalt() {
+  auto vault = fresh();
+  const KeyRecordView before = recordof(vault->file(), "master");
+
+  vault->rekey(MASTER);
+
+  const KeyRecordView after = recordof(vault->file(), "master");
+  truth(after.salt != before.salt, "the salt did not change");
+  same(after.salt.size(), before.salt.size(), "salt length");
+  same(openas(vault->file(), "", MASTER)->list().size(), 0, "list");
+}
+
+void rekeykeepstheiterationcount() {
+  auto vault = fresh();
+  const std::string file = vault->file();
+
+  vault->rekey("second");
+  same(recordof(file, "master").iters, ROUNDS, "omitted");
+
+  vault->rekey("third", rounds(0));
+  same(recordof(file, "master").iters, ROUNDS, "zero");
+
+  vault->rekey("fourth", rounds(1500));
+  same(recordof(file, "master").iters, 1500, "1500");
+  same(openas(file, "", "fourth")->list().size(), 0, "opens");
+
+  vault->rekey("fifth", {});
+  same(recordof(file, "master").iters, 1500, "empty options");
+}
+
+void rekeyrefusesbadarguments() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+  const std::vector<uint8_t> before = slurp(vault->file());
+
+  same(refusal("empty", [&] { vault->rekey(""); }),
+       "sekreto: minivault: a rekey needs a passphrase", "empty");
+  // An int holds neither a fraction nor 2^32: a negative is the one bad
+  // count this API can be handed.
+  same(refusal("-1", [&] { vault->rekey("new-master", rounds(-1)); }),
+       "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295", "-1");
+
+  truth(slurp(vault->file()) == before, "the file changed");
+  same(vault->get("api.token").value_or(""), "tok01", "still reads");
+}
+
+void rekeythroughawrongpassphrase() {
+  auto vault = fresh();
+  const std::vector<uint8_t> before = slurp(vault->file());
+
+  same(refusal("wrong", [&] { openas(vault->file(), "", "not it")->rekey("mine now"); }),
+       WRONGMASTER, "wrong");
+  truth(slurp(vault->file()) == before, "the file changed");
+}
+
+void ahandlekeepsworkingafteritsownrekey() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+
+  auto other = openas(vault->file(), "", MASTER);
+  same(other->get("api.token").value_or(""), "tok01", "other before");
+
+  vault->rekey("new-master");
+
+  same(vault->get("api.token").value_or(""), "tok01", "after its own rekey");
+  vault->set("db.pass", "hunter2");
+  vault->close();
+  same(vault->get("db.pass").value_or(""), "hunter2", "after close");
+
+  // A RAISE, never a miss: a vault that missed here would send a chain
+  // on to a weaker store.
+  same(refusal("other", [&] { other->get("api.token"); }), WRONGMASTER, "other");
+  same(refusal("has", [&] { openas(vault->file(), "", MASTER)->has("api.token"); }), WRONGMASTER,
+       "has");
+}
+
+void arestrictedkeyrekeysitself() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+  vault->set("db.pass", "hunter2");
+  vault->grant(grantof("ro", "ro-pass", {"api.token"}, false));
+  vault->grant(grantof("rw", "rw-pass", {"db.pass"}, true));
+  const std::vector<std::string> keys = keyslines(vault);
+
+  auto readonly = openas(vault->file(), "ro", "ro-pass");
+  readonly->rekey("ro-new");
+  same(readonly->get("api.token").value_or(""), "tok01", "ro reads");
+  same(refusal("ro writes", [&] { readonly->set("api.token", "x"); }),
+       "sekreto: minivault: key ro is read-only", "ro writes");
+
+  auto writable = openas(vault->file(), "rw", "rw-pass");
+  writable->rekey("rw-new", rounds(1200));
+  writable->set("db.pass", "rotated");
+
+  same(refusal("old ro", [&] { openas(vault->file(), "ro", "ro-pass")->list(); }),
+       "sekreto: minivault: wrong passphrase for key ro, or a damaged vault", "old ro");
+  const VaultKeyInfo info = openas(vault->file(), "ro", "ro-new")->open();
+  same(info.key(), "ro", "ro key");
+  truth(!info.master() && !info.write(), "ro role");
+  same(info.grants(), {"api.token"}, "ro grants");
+  same(recordof(vault->file(), "rw").iters, 1200, "rw rounds");
+
+  // The master's view is untouched: rekeying needs no root, and the
+  // metadata a master sealed is carried over as it was.
+  same(keyslines(vault), keys, "keys");
+  same(vault->get("db.pass").value_or(""), "rotated", "master sees rw's write");
+  same(openas(vault->file(), "", MASTER)->get("api.token").value_or(""), "tok01", "master");
+}
+
+void rotatethenrekey() {
+  auto vault = fresh();
+  vault->set("api.token", "tok01");
+  vault->grant(grantof("ci", "ci-pass", {"api.token"}, false));
+
+  vault->rotate();
+  vault->rekey("new-master");
+
+  same(keyslines(vault), {"master:1:1:[]"}, "keys");
+  same(refusal("ci", [&] { openas(vault->file(), "ci", "ci-pass")->list(); }),
+       "sekreto: minivault: no such key: ci", "ci");
+  same(refusal("old", [&] { openas(vault->file(), "", MASTER)->list(); }), WRONGMASTER, "old");
+  same(openas(vault->file(), "", "new-master")->get("api.token").value_or(""), "tok01", "new");
+}
+
+void thecommittedfixturerekeys() {
+  const std::string file = fixture(FIXTURE);
+
+  openas(file, "", "fixture-master")->rekey("fixture-rekeyed");
+
+  same(refusal("old", [&] { openas(file, "", "fixture-master")->list(); }), WRONGMASTER, "old");
+  auto master = openas(file, "", "fixture-rekeyed");
+  same(master->get("deep.nested.name").value_or(""), "fixture-deep", "deep.nested.name");
+  same(master->keys().size(), 3, "keys");
+  same(openas(file, "reader", "fixture-reader")->get("api.token").value_or(""), "fixture-token",
+       "reader");
+}
+
+/// THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+/// reads: each key record carries a salt its base file does not.
+void thecommittedrekeyedfixture() {
+  const std::vector<KeyRecordView> base = keyrecords(fixturedir() + "/minivault-cpp.skmv");
+  const std::vector<KeyRecordView> rekeyed =
+      keyrecords(fixturedir() + "/minivault-cpp-rekey.skmv");
+
+  same(recordids(fixturedir() + "/minivault-cpp-rekey.skmv"),
+       recordids(fixturedir() + "/minivault-cpp.skmv"), "ids");
+  for (size_t at = 0; at < rekeyed.size(); at++) {
+    same(rekeyed[at].iters, ROUNDS, rekeyed[at].id + " rounds");
+    truth(rekeyed[at].salt != base[at].salt, rekeyed[at].id + " kept its salt");
+  }
+}
+
 // ------------------------------------------------------------ the chain
 
 void avaultisonestoreinachain() {
@@ -927,6 +1206,16 @@ int main(int argc, char** argv) {
   testcase("revokedcached", arevokedkeystopsreading);
   testcase("regranted", aregrantedkeyid);
   testcase("close", closeforgetsthederivedkeys);
+  testcase("rekey", rekeyretirestheoldpassphrase);
+  testcase("rekeykeeps", rekeykeepstheidroleandgrants);
+  testcase("rekeyothers", rekeyleaveseveryotherkey);
+  testcase("rekeysalt", rekeydrawsafreshsalt);
+  testcase("rekeyrounds", rekeykeepstheiterationcount);
+  testcase("rekeyrefuses", rekeyrefusesbadarguments);
+  testcase("rekeywrong", rekeythroughawrongpassphrase);
+  testcase("rekeyhandle", ahandlekeepsworkingafteritsownrekey);
+  testcase("rekeyrestricted", arestrictedkeyrekeysitself);
+  testcase("rotaterekey", rotatethenrekey);
 
   const std::vector<std::string> files = fixtures();
   if (files.empty()) {
@@ -936,7 +1225,9 @@ int main(int argc, char** argv) {
   for (const std::string& name : files) {
     FIXTURE = name;
     testcase("fixture:" + name, readsthefixture);
+    testcase("fixturerekey:" + name, thecommittedfixturerekeys);
   }
+  testcase("rekeyedfixture", thecommittedrekeyedfixture);
 
   testcase("chain", avaultisonestoreinachain);
   testcase("chainfallthrough", arestrictedkeyinachainfallsthrough);

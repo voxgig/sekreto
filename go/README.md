@@ -98,6 +98,15 @@ off `Host()`. What each key may do, what the file holds, and what the
 whole thing does and does not protect are in
 [DOCS.md](../DOCS.md#minivault--a-local-mini-vault--plugin-minivault).
 
+`vault.Rekey(passphrase, &minivault.RekeyOptions{Iterations: n})` changes
+the passphrase of the key the handle opened, master or restricted: a fresh
+salt, the same id, role and grants, and every other key and secret left
+as they were. A nil options value, or zero iterations, keeps the key's
+current count. The handle keeps working; the old passphrase raises from
+then on. This port writes `test/fixture/minivault-go-rekey.skmv`, its own
+`minivault-go.skmv` after a `Rekey` of each of its three keys, and its
+suite calls `Rekey` on a copy of every committed vault.
+
 This package is where the port's crypto lives, which is the reason the
 kind is a plugin rather than a built-in. PBKDF2-HMAC-SHA256 is written
 out in `format.go`: `crypto/pbkdf2` arrived in Go 1.24 and this module

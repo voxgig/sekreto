@@ -85,6 +85,10 @@ MANIFEST = [
     # below is the same declaration under dev_dependencies, which is not.
     ('dart', 'dart/pubspec.yaml', 'environment:',
      'dependencies:\n  voxgig_omni:\n    path: ../../omni/dart\nenvironment:'),
+    ('php', 'php/composer.json', '"require": {',
+     '"require": {\n        "voxgig/omni": "*",'),
+    ('ruby', 'ruby/voxgig_sekreto.gemspec', "  spec.require_paths = ['lib']",
+     "  spec.require_paths = ['lib']\n  spec.add_dependency 'voxgig_omni'"),
 
     # THE FIVE EVASIONS Codex found after the first version shipped. Each
     # declares omni in a way that read clean, and each is here so it cannot
@@ -126,6 +130,12 @@ EXEMPT = [
     ('dart', 'dart/pubspec.yaml', 'environment:',
      'dev_dependencies:\n  voxgig_omni:\n    path: ../../omni/dart\nenvironment:',
      'pub never resolves a dependency\'s dev_dependencies'),
+    ('php', 'php/composer.json', '"require": {',
+     '"require-dev": {\n        "voxgig/omni": "*"\n    },\n    "require": {',
+     'Composer never installs a dependency\'s require-dev'),
+    ('ruby', 'ruby/voxgig_sekreto.gemspec', "  spec.require_paths = ['lib']",
+     "  spec.require_paths = ['lib']\n  spec.add_development_dependency 'voxgig_omni'",
+     'RubyGems never installs a dependency\'s development dependencies'),
 ]
 
 

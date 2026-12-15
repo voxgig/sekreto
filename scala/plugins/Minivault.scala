@@ -422,6 +422,9 @@ final case class GrantSpec(
 )
 
 /** How a vault handle is configured. */
+/** What a caller may ask of a `rekey`. */
+final case class RekeyOptions(iterations: Option[Int] = None)
+
 final case class VaultOptions(
     file: String,
     passphrase: String,
@@ -498,7 +501,7 @@ final class MiniVault private[plugins] (options: VaultOptions):
 
   private val thefile = options.file
   private val thekey = mvcheckid(Some(mvwantkey(options.key)), "a vault needs a key id")
-  private val thephrase = options.passphrase
+  private var thephrase = options.passphrase
   private val theiters = options.iterations
   private val thecreate = options.create
 
@@ -733,6 +736,43 @@ final class MiniVault private[plugins] (options: VaultOptions):
       opened = Some(
         Opened(VaultKeyInfo(thekey, true, true, Nil), Some(root), Map.empty, record.ring),
       )
+
+  /** A new passphrase and a fresh salt for the key this handle opened. Any key
+    * may change its own; no other record changes.
+    */
+  def rekey(phrase: String, options: RekeyOptions = RekeyOptions()): Unit =
+    if null == phrase || phrase.isEmpty then mvfail("a rekey needs a passphrase")
+
+    // An Int reaches no further than the u32 rounds field, so only a negative
+    // count is out of range; 0 keeps the key's own.
+    val asked = Option(options).flatMap(_.iterations)
+    if asked.exists(_ < 0) then
+      mvfail("rekey iterations must be a whole number from 1 to 4294967295")
+
+    // Every write on this file, from any handle in this process,
+    // serializes here; see mvlockfor.
+    mvlockfor(file).synchronized:
+      val (vault, state) = load
+      val at = vault.keys.indexWhere(_.id == thekey)
+      val record = vault.keys(at)
+
+      // The ring's own bytes, so that a key's role and grants are carried over
+      // exactly rather than rebuilt from what this handle derived.
+      val plain = mvunseal(
+        mvkek(thephrase, record.salt, record.iters),
+        record.ring,
+        AAD_RING + thekey,
+        s"wrong passphrase for key $thekey, or a damaged vault",
+      )
+
+      val iters = asked.filter(0 != _).getOrElse(record.iters)
+      val salt = mvrandom(SALTLEN)
+      val ring = mvseal(mvkek(phrase, salt, iters), plain, AAD_RING + thekey)
+
+      write(vault.copy(keys = vault.keys.updated(at, KeyRecord(thekey, salt, iters, ring, record.meta))))
+
+      thephrase = phrase
+      opened = Some(state.copy(ring = ring))
 
   // --- the inside ----------------------------------------------------
 

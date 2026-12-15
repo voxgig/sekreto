@@ -370,6 +370,236 @@ testcase('rotatekeepsthesecrets', function (): void {
     threw(SekretoError::class, fn() => $ci->get('api.token'));
 });
 
+// --- rekey -----------------------------------------------------------
+
+function wrong(string $key): string
+{
+    return 'sekreto: minivault: wrong passphrase for key ' . $key . ', or a damaged vault';
+}
+
+function openas(string $file, ?string $key, string $passphrase): \Voxgig\Sekreto\Plugins\MiniVault
+{
+    return openvault(['file' => $file, 'key' => $key, 'passphrase' => $passphrase]);
+}
+
+function refusal(callable $body): string
+{
+    return threw(SekretoError::class, $body)->getMessage();
+}
+
+/**
+ * Each key record's id, salt and rounds, read straight off the bytes:
+ * what `rekey` promises about the salt is invisible through the API.
+ *
+ * @return array<int, array{id: string, salt: string, iters: int}>
+ */
+function keyrecords(string $file): array
+{
+    $raw = file_get_contents($file);
+    $at = 8;
+    $take = function (int $len) use ($raw, &$at): string {
+        $at += $len;
+
+        return substr($raw, $at - $len, $len);
+    };
+    $u8 = fn(): int => ord($take(1));
+    $u32 = fn(): int => unpack('N', $take(4))[1];
+
+    $out = [];
+    for ($count = $u32(); 0 < $count; $count--) {
+        $id = $take($u8());
+        $salt = bin2hex($take($u8()));
+        $iters = $u32();
+        $take($u8());
+        $take($u32());
+        $take($u8());
+        $take($u32());
+        $out[] = ['id' => $id, 'salt' => $salt, 'iters' => $iters];
+    }
+
+    return $out;
+}
+
+/** @return array{id: string, salt: string, iters: int} */
+function recordof(string $file, string $id): array
+{
+    foreach (keyrecords($file) as $record) {
+        if ($record['id'] === $id) {
+            return $record;
+        }
+    }
+
+    throw new \RuntimeException('no key record: ' . $id);
+}
+
+testcase('rekeyretirestheoldpassphrase', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+
+    $vault->rekey('new-master');
+
+    same(wrong('master'), refusal(fn() => openas($vault->file(), null, MASTER)->get('api.token')));
+    same('tok01', openas($vault->file(), null, 'new-master')->get('api.token'));
+});
+
+testcase('rekeykeepsthekeyiditsroleeverygrantandeverysecret', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+    $vault->set('db.pass', 'hunter2');
+    $vault->grant(['key' => 'ci', 'passphrase' => 'ci-pass', 'names' => ['api.token'],
+                   'iterations' => ROUNDS]);
+    $keys = $vault->keys();
+
+    $vault->rekey('new-master');
+
+    $reopened = openas($vault->file(), null, 'new-master');
+    same(['key' => 'master', 'master' => true, 'write' => true, 'grants' => []],
+         $reopened->open());
+    same($keys, $reopened->keys());
+    same(['api.token', 'db.pass'], $reopened->list());
+    same('tok01', $reopened->get('api.token'));
+    same('hunter2', $reopened->get('db.pass'));
+    same(['master', 'ci'], array_column(keyrecords($vault->file()), 'id'));
+});
+
+testcase('rekeyleaveseveryotherkeyopening', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+    $vault->grant(['key' => 'ci', 'passphrase' => 'ci-pass', 'names' => ['api.token'],
+                   'iterations' => ROUNDS]);
+    $before = recordof($vault->file(), 'ci');
+
+    $vault->rekey('new-master');
+
+    same($before, recordof($vault->file(), 'ci'));
+    same('tok01', openas($vault->file(), 'ci', 'ci-pass')->get('api.token'));
+});
+
+testcase('rekeydrawsafreshsalt', function (): void {
+    $vault = fresh();
+    $before = recordof($vault->file(), 'master');
+
+    $vault->rekey(MASTER);
+
+    $after = recordof($vault->file(), 'master');
+    same(true, $before['salt'] !== $after['salt'], 'salt changed');
+    same(strlen($before['salt']), strlen($after['salt']));
+    same([], openas($vault->file(), null, MASTER)->list());
+});
+
+testcase('rekeykeepstheiterationcountunlessgivenone', function (): void {
+    $vault = fresh();
+
+    $vault->rekey('second');
+    same(ROUNDS, recordof($vault->file(), 'master')['iters']);
+
+    $vault->rekey('third', ['iterations' => 0]);
+    same(ROUNDS, recordof($vault->file(), 'master')['iters']);
+
+    $vault->rekey('fourth', ['iterations' => 1500]);
+    same(1500, recordof($vault->file(), 'master')['iters']);
+    same([], openas($vault->file(), null, 'fourth')->list());
+
+    $vault->rekey('fifth', []);
+    same(1500, recordof($vault->file(), 'master')['iters']);
+});
+
+testcase('rekeyrefusesabadpassphraseoriterationcount', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+    $before = file_get_contents($vault->file());
+
+    $nopass = 'sekreto: minivault: a rekey needs a passphrase';
+    same($nopass, refusal(fn() => $vault->rekey('')));
+    same($nopass, refusal(fn() => $vault->rekey(null)));
+    same($nopass, refusal(fn() => $vault->rekey(42)));
+
+    $badrounds = 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295';
+    foreach ([-1, 1.5, 2 ** 32, NAN, '1000', true, 1000.0] as $iterations) {
+        same($badrounds, refusal(fn() => $vault->rekey('new-master', ['iterations' => $iterations])),
+             var_export($iterations, true));
+    }
+
+    same($before, file_get_contents($vault->file()));
+    same('tok01', $vault->get('api.token'));
+});
+
+testcase('rekeythroughawrongpassphraseraisesandwritesnothing', function (): void {
+    $vault = fresh();
+    $before = file_get_contents($vault->file());
+
+    same(wrong('master'), refusal(fn() => openas($vault->file(), null, 'not it')->rekey('mine now')));
+    same($before, file_get_contents($vault->file()));
+});
+
+testcase('ahandlekeepsworkingafteritsownrekey', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+
+    $other = openas($vault->file(), null, MASTER);
+    same('tok01', $other->get('api.token'));
+
+    $vault->rekey('new-master');
+
+    same('tok01', $vault->get('api.token'));
+    $vault->set('db.pass', 'hunter2');
+    $vault->close();
+    same('hunter2', $vault->get('db.pass'));
+
+    // A RAISE, never a miss: a vault that missed here would send a chain
+    // on to a weaker store.
+    same(wrong('master'), refusal(fn() => $other->get('api.token')));
+    same(wrong('master'), refusal(fn() => openas($vault->file(), null, MASTER)->has('api.token')));
+});
+
+testcase('arestrictedkeyrekeysitself', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+    $vault->set('db.pass', 'hunter2');
+    $vault->grant(['key' => 'ro', 'passphrase' => 'ro-pass', 'names' => ['api.token'],
+                   'iterations' => ROUNDS]);
+    $vault->grant(['key' => 'rw', 'passphrase' => 'rw-pass', 'names' => ['db.pass'],
+                   'write' => true, 'iterations' => ROUNDS]);
+    $keys = $vault->keys();
+
+    $readonly = openas($vault->file(), 'ro', 'ro-pass');
+    $readonly->rekey('ro-new');
+    same('tok01', $readonly->get('api.token'));
+    same('sekreto: minivault: key ro is read-only',
+         refusal(fn() => $readonly->set('api.token', 'x')));
+
+    $writable = openas($vault->file(), 'rw', 'rw-pass');
+    $writable->rekey('rw-new', ['iterations' => 1200]);
+    $writable->set('db.pass', 'rotated');
+
+    same(wrong('ro'), refusal(fn() => openas($vault->file(), 'ro', 'ro-pass')->list()));
+    same(['key' => 'ro', 'master' => false, 'write' => false, 'grants' => ['api.token']],
+         openas($vault->file(), 'ro', 'ro-new')->open());
+    same(1200, recordof($vault->file(), 'rw')['iters']);
+
+    // The master's view is untouched: rekeying needs no root, and the
+    // metadata a master sealed is carried over as it was.
+    same($keys, $vault->keys());
+    same('rotated', $vault->get('db.pass'));
+    same('tok01', openas($vault->file(), null, MASTER)->get('api.token'));
+});
+
+testcase('rotatethenrekeywithdrawseverygrant', function (): void {
+    $vault = fresh();
+    $vault->set('api.token', 'tok01');
+    $vault->grant(['key' => 'ci', 'passphrase' => 'ci-pass', 'names' => ['api.token'],
+                   'iterations' => ROUNDS]);
+
+    $vault->rotate();
+    $vault->rekey('new-master');
+
+    same(['master'], array_map(fn(array $k) => $k['key'], $vault->keys()));
+    same('sekreto: minivault: no such key: ci',
+         refusal(fn() => openas($vault->file(), 'ci', 'ci-pass')->list()));
+    same(wrong('master'), refusal(fn() => openas($vault->file(), null, MASTER)->list()));
+    same('tok01', openas($vault->file(), null, 'new-master')->get('api.token'));
+});
+
 // --- refusals --------------------------------------------------------
 
 testcase('awrongpassphraseandamissingfilerefuse', function (): void {
@@ -591,6 +821,34 @@ foreach (fixtures() as $name) {
             same('written by this port', $master->get('db.pass'));
         });
 }
+
+foreach (fixtures() as $name) {
+    testcase('thecommittedfixturerekeys_' . str_replace(['-', '.'], '_', $name),
+        function () use ($name): void {
+            $file = fixture($name);
+
+            openas($file, null, 'fixture-master')->rekey('fixture-rekeyed');
+
+            same(wrong('master'), refusal(fn() => openas($file, null, 'fixture-master')->list()));
+            $master = openas($file, null, 'fixture-rekeyed');
+            same('fixture-deep', $master->get('deep.nested.name'));
+            same(3, count($master->keys()));
+            same('fixture-token', openas($file, 'reader', 'fixture-reader')->get('api.token'));
+        });
+}
+
+// THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+// reads: each key record carries a salt its base file does not.
+testcase('thecommittedrekeyedfixturediffersfromitsbaseineverysalt', function (): void {
+    $base = keyrecords(fixturedir() . '/minivault-php.skmv');
+    $rekeyed = keyrecords(fixturedir() . '/minivault-php-rekey.skmv');
+
+    same(array_column($base, 'id'), array_column($rekeyed, 'id'));
+    foreach ($rekeyed as $index => $record) {
+        same(ROUNDS, $record['iters']);
+        same(true, $base[$index]['salt'] !== $record['salt'], 'salt ' . $record['id']);
+    }
+});
 
 // --- the chain -------------------------------------------------------
 

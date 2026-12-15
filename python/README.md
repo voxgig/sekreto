@@ -61,7 +61,9 @@ A custom store is `providerplugin(kind, make)`; see
 [DOCS.md](../DOCS.md#plugins).
 
 The one dependency is `voxgig-plugin`, which itself has none. It is not
-on PyPI yet, so `pyproject.toml` declares it from git; a checkout that
+on PyPI yet, so `pyproject.toml` declares it from git, pinned to plugin's
+`python/v0.3.0` tag so that one sekreto commit always installs the same
+plugin; a checkout that
 has not pip-installed it finds a sibling `plugin` checkout the way the
 tests find omni — `PLUGIN_HOME`, then the usual places
 (`tests/pluginhome.py`) — for the tests and the CLI, and `make deps`
@@ -127,6 +129,14 @@ success. The lock is keyed by the absolute path, so two handles spelled
 differently still meet. The GIL does not make this safe: it is released
 around every file read and write, which is exactly where the two handles
 interleave.
+
+`vault.rekey(passphrase, {'iterations': n})` changes the passphrase of
+the key the handle opened, master or restricted: a fresh salt, the same
+id, role and grants, and every other key and secret left as they were.
+The handle keeps working; the old passphrase raises from then on. This
+port writes `test/fixture/minivault-py-rekey.skmv`, its own
+`minivault-py.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault.
 
 Ports carrying this kind read each other's files, which
 `tests/test_minivault.py` checks against every committed vault in

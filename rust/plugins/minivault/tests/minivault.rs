@@ -400,6 +400,252 @@ fn rotate_keeps_the_secrets() {
     holds("ci is gone", "no such key: ci", &refusal("ci is gone", ci.get("api.token")));
 }
 
+// --- rekey -----------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+struct Record {
+    id: String,
+    salt: Vec<u8>,
+    iters: u32,
+}
+
+/// Each key record's id, salt and rounds, read straight off the bytes:
+/// what `rekey` promises about the salt is invisible through the API.
+fn keyrecords(file: &str) -> Vec<Record> {
+    let bytes = std::fs::read(file).expect("read");
+    let mut at = 8;
+    let mut take = |len: usize| {
+        at += len;
+        bytes[at - len..at].to_vec()
+    };
+    let u32of = |raw: Vec<u8>| u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
+
+    let mut out = Vec::new();
+    for _ in 0..u32of(take(4)) {
+        let idlen = take(1)[0] as usize;
+        let id = String::from_utf8(take(idlen)).expect("id");
+        let saltlen = take(1)[0] as usize;
+        let salt = take(saltlen);
+        let iters = u32of(take(4));
+        for _ in 0..2 {
+            let ivlen = take(1)[0] as usize;
+            take(ivlen);
+            let bloblen = u32of(take(4)) as usize;
+            take(bloblen);
+        }
+        out.push(Record { id, salt, iters });
+    }
+    out
+}
+
+fn recordof(file: &str, id: &str) -> Record {
+    keyrecords(file)
+        .into_iter()
+        .find(|record| id == record.id)
+        .expect("key record")
+}
+
+fn wrong(key: &str) -> String {
+    format!("sekreto: minivault: wrong passphrase for key {}, or a damaged vault", key)
+}
+
+fn rounds(iterations: u32) -> RekeyOptions {
+    RekeyOptions { iterations }
+}
+
+fn keep() -> RekeyOptions {
+    RekeyOptions::default()
+}
+
+#[test]
+fn rekey_retires_the_old_passphrase_and_the_new_one_opens_the_key() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+
+    v.rekey("new-master", &keep()).expect("rekey");
+
+    assert_eq!(wrong("master"), refusal("old", openas(v.file(), "", MASTER).get("api.token")));
+    assert_eq!("tok01", valueof(&openas(v.file(), "", "new-master"), "api.token"));
+}
+
+#[test]
+fn rekey_keeps_the_key_id_its_role_every_grant_and_every_secret() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+    v.set("db.pass", "hunter2").expect("set");
+    v.grant(&grantof("ci", "ci-pass", &["api.token"], false)).expect("grant");
+    let keys = v.keys().expect("keys");
+
+    v.rekey("new-master", &keep()).expect("rekey");
+
+    let reopened = openas(v.file(), "", "new-master");
+    assert_eq!(
+        VaultKeyInfo { key: "master".to_string(), master: true, write: true, grants: vec![] },
+        reopened.open().expect("open")
+    );
+    assert_eq!(keys, reopened.keys().expect("keys"));
+    assert_eq!(vec!["api.token", "db.pass"], reopened.list().expect("list"));
+    assert_eq!("tok01", valueof(&reopened, "api.token"));
+    assert_eq!("hunter2", valueof(&reopened, "db.pass"));
+    assert_eq!(
+        vec!["master", "ci"],
+        keyrecords(v.file()).into_iter().map(|record| record.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn rekey_leaves_every_other_key_opening_with_its_own_passphrase() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+    v.grant(&grantof("ci", "ci-pass", &["api.token"], false)).expect("grant");
+    let before = recordof(v.file(), "ci");
+
+    v.rekey("new-master", &keep()).expect("rekey");
+
+    assert_eq!(before, recordof(v.file(), "ci"));
+    assert_eq!("tok01", valueof(&openas(v.file(), "ci", "ci-pass"), "api.token"));
+}
+
+#[test]
+fn rekey_draws_a_fresh_salt_even_for_the_same_passphrase() {
+    let v = fresh();
+    let before = recordof(v.file(), "master");
+
+    v.rekey(MASTER, &keep()).expect("rekey");
+
+    let after = recordof(v.file(), "master");
+    assert_ne!(before.salt, after.salt);
+    assert_eq!(before.salt.len(), after.salt.len());
+    assert!(openas(v.file(), "", MASTER).list().expect("list").is_empty());
+}
+
+#[test]
+fn rekey_keeps_the_iteration_count_unless_it_is_given_one() {
+    let v = fresh();
+
+    v.rekey("second", &keep()).expect("rekey");
+    assert_eq!(ROUNDS, recordof(v.file(), "master").iters);
+
+    v.rekey("third", &rounds(0)).expect("rekey");
+    assert_eq!(ROUNDS, recordof(v.file(), "master").iters);
+
+    v.rekey("fourth", &rounds(1500)).expect("rekey");
+    assert_eq!(1500, recordof(v.file(), "master").iters);
+    assert!(openas(v.file(), "", "fourth").list().expect("list").is_empty());
+
+    v.rekey("fifth", &RekeyOptions { ..Default::default() }).expect("rekey");
+    assert_eq!(1500, recordof(v.file(), "master").iters);
+}
+
+#[test]
+fn rekey_refuses_a_bad_passphrase_or_iteration_count_and_changes_nothing() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+    let before = std::fs::read(v.file()).expect("read");
+
+    // A u32 holds no count outside 0..=4294967295, so only the passphrase
+    // can be refused here.
+    assert_eq!(
+        "sekreto: minivault: a rekey needs a passphrase",
+        refusal("empty", v.rekey("", &keep()))
+    );
+
+    assert_eq!(before, std::fs::read(v.file()).expect("read"));
+    assert_eq!("tok01", valueof(&v, "api.token"));
+}
+
+#[test]
+fn rekey_through_a_wrong_passphrase_raises_and_writes_nothing() {
+    let v = fresh();
+    let before = std::fs::read(v.file()).expect("read");
+
+    assert_eq!(
+        wrong("master"),
+        refusal("wrong", openas(v.file(), "", "not it").rekey("mine now", &keep()))
+    );
+    assert_eq!(before, std::fs::read(v.file()).expect("read"));
+}
+
+#[test]
+fn a_handle_keeps_working_after_its_own_rekey_and_the_old_passphrase_raises() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+
+    let other = openas(v.file(), "", MASTER);
+    assert_eq!("tok01", valueof(&other, "api.token"));
+
+    v.rekey("new-master", &keep()).expect("rekey");
+
+    assert_eq!("tok01", valueof(&v, "api.token"));
+    v.set("db.pass", "hunter2").expect("set");
+    v.close();
+    assert_eq!("hunter2", valueof(&v, "db.pass"));
+
+    // A RAISE, never a miss: a vault that missed here would send a chain
+    // on to a weaker store.
+    assert_eq!(wrong("master"), refusal("other", other.get("api.token")));
+    assert_eq!(wrong("master"), refusal("fresh", openas(v.file(), "", MASTER).has("api.token")));
+}
+
+#[test]
+fn a_restricted_key_rekeys_itself_read_only_or_not() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+    v.set("db.pass", "hunter2").expect("set");
+    v.grant(&grantof("ro", "ro-pass", &["api.token"], false)).expect("grant");
+    v.grant(&grantof("rw", "rw-pass", &["db.pass"], true)).expect("grant");
+    let keys = v.keys().expect("keys");
+
+    let readonly = openas(v.file(), "ro", "ro-pass");
+    readonly.rekey("ro-new", &keep()).expect("rekey");
+    assert_eq!("tok01", valueof(&readonly, "api.token"));
+    assert_eq!(
+        "sekreto: minivault: key ro is read-only",
+        refusal("ro writes", readonly.set("api.token", "x"))
+    );
+
+    let writable = openas(v.file(), "rw", "rw-pass");
+    writable.rekey("rw-new", &rounds(1200)).expect("rekey");
+    writable.set("db.pass", "rotated").expect("set");
+
+    assert_eq!(wrong("ro"), refusal("old ro", openas(v.file(), "ro", "ro-pass").list()));
+    assert_eq!(
+        VaultKeyInfo {
+            key: "ro".to_string(),
+            master: false,
+            write: false,
+            grants: vec!["api.token".to_string()],
+        },
+        openas(v.file(), "ro", "ro-new").open().expect("open")
+    );
+    assert_eq!(1200, recordof(v.file(), "rw").iters);
+
+    // The master's view is untouched: rekeying needs no root, and the
+    // metadata a master sealed is carried over as it was.
+    assert_eq!(keys, v.keys().expect("keys"));
+    assert_eq!("rotated", valueof(&v, "db.pass"));
+    assert_eq!("tok01", valueof(&openas(v.file(), "", MASTER), "api.token"));
+}
+
+#[test]
+fn rotate_then_rekey_withdraws_every_grant_and_retires_the_passphrase() {
+    let v = fresh();
+    v.set("api.token", "tok01").expect("set");
+    v.grant(&grantof("ci", "ci-pass", &["api.token"], false)).expect("grant");
+
+    v.rotate().expect("rotate");
+    v.rekey("new-master", &keep()).expect("rekey");
+
+    let keys: Vec<String> = v.keys().expect("keys").into_iter().map(|one| one.key).collect();
+    assert_eq!(vec!["master"], keys);
+    assert_eq!(
+        "sekreto: minivault: no such key: ci",
+        refusal("ci", openas(v.file(), "ci", "ci-pass").list())
+    );
+    assert_eq!(wrong("master"), refusal("old", openas(v.file(), "", MASTER).list()));
+    assert_eq!("tok01", valueof(&openas(v.file(), "", "new-master"), "api.token"));
+}
+
 // --- the refusals ----------------------------------------------------
 
 #[test]
@@ -673,6 +919,54 @@ fn every_committed_fixture_reads() {
         // without touching the committed bytes.
         writer.set("db.pass", "rewritten").expect("set");
         assert_eq!("rewritten", valueof(&owner, "db.pass"), "{}", name);
+    }
+}
+
+#[test]
+fn the_committed_fixture_rekeys_and_only_the_new_passphrase_opens_it() {
+    let names = fixtures();
+    assert!(!names.is_empty(), "no committed vault was found");
+
+    for name in &names {
+        let file = fixture(name);
+
+        openas(&file, "", "fixture-master")
+            .rekey("fixture-rekeyed", &keep())
+            .unwrap_or_else(|err| panic!("{}: {}", name, err.message));
+
+        assert_eq!(
+            wrong("master"),
+            refusal(name, openas(&file, "", "fixture-master").list()),
+            "{}",
+            name
+        );
+        let rekeyed = openas(&file, "", "fixture-rekeyed");
+        assert_eq!("fixture-deep", valueof(&rekeyed, "deep.nested.name"), "{}", name);
+        assert_eq!(3, rekeyed.keys().expect("keys").len(), "{}", name);
+        assert_eq!(
+            "fixture-token",
+            valueof(&openas(&file, "reader", "fixture-reader"), "api.token"),
+            "{}",
+            name
+        );
+    }
+}
+
+/// THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+/// reads: each key record carries a salt its base file does not.
+#[test]
+fn the_committed_rekeyed_fixture_differs_from_its_base_in_every_salt() {
+    let dir = fixturedir();
+    let base = keyrecords(&dir.join("minivault-rs.skmv").to_string_lossy());
+    let rekeyed = keyrecords(&dir.join("minivault-rs-rekey.skmv").to_string_lossy());
+
+    assert_eq!(
+        base.iter().map(|record| &record.id).collect::<Vec<_>>(),
+        rekeyed.iter().map(|record| &record.id).collect::<Vec<_>>()
+    );
+    for (index, record) in rekeyed.iter().enumerate() {
+        assert_eq!(ROUNDS, record.iters, "{}", record.id);
+        assert_ne!(base[index].salt, record.salt, "{}", record.id);
     }
 }
 

@@ -553,6 +553,16 @@ public final class Minivault {
     }
   }
 
+  /** What a caller may ask of a {@code rekey}. */
+  public static final class RekeyOptions {
+    Integer iterations;
+
+    public RekeyOptions iterations(int value) {
+      this.iterations = value;
+      return this;
+    }
+  }
+
   /**
    * The key a caller asked for, or {@code master}: an EMPTY key is no key.
    * The canonical's {@code opts.key || MASTERKEY} answers for both null
@@ -747,7 +757,7 @@ public final class Minivault {
   public static final class Vault {
     private final String file;
     private final String keyid;
-    private final String passphrase;
+    private String passphrase;
     private final int iterations;
     private final boolean create;
 
@@ -1110,6 +1120,66 @@ public final class Minivault {
         next.root = root;
         next.ring = record.ring;
         opened = next;
+      }
+    }
+
+    /** A new passphrase for the key this handle opened, keeping its current rounds. */
+    public void rekey(String phrase) {
+      rekey(phrase, null);
+    }
+
+    /**
+     * A new passphrase and a fresh salt for the key this handle opened. Any key may change its own;
+     * no other record changes.
+     */
+    public void rekey(String phrase, RekeyOptions options) {
+      if (null == phrase || phrase.isEmpty()) {
+        throw fail("a rekey needs a passphrase");
+      }
+
+      // An int reaches no further than the u32 rounds field, so only a
+      // negative count is out of range; 0 keeps the key's own.
+      Integer asked = null == options ? null : options.iterations;
+      if (null != asked && asked < 0) {
+        throw fail("rekey iterations must be a whole number from 1 to 4294967295");
+      }
+
+      // Every write on this file, from any handle in this process,
+      // serializes here; see lockfor.
+      synchronized (lockfor(file)) {
+        Loaded state = load();
+        int at = 0;
+        while (!state.vault.keys.get(at).id.equals(keyid)) {
+          at++;
+        }
+        KeyRecord record = state.vault.keys.get(at);
+
+        // The ring's own bytes, so that a key's role and grants are carried
+        // over exactly rather than rebuilt from what this handle derived.
+        byte[] plain =
+            unseal(
+                kek(passphrase, record.salt, record.iters),
+                record.ring,
+                AAD_RING + keyid,
+                "wrong passphrase for key " + keyid + ", or a damaged vault");
+
+        KeyRecord next = new KeyRecord();
+        next.id = keyid;
+        next.salt = random(SALTLEN);
+        next.iters = null == asked || 0 == asked ? record.iters : asked;
+        next.ring = seal(kek(phrase, next.salt, next.iters), plain, AAD_RING + keyid);
+        next.meta = record.meta;
+
+        state.vault.keys.set(at, next);
+        save(state.vault);
+
+        passphrase = phrase;
+        Opened adopted = new Opened();
+        adopted.info = state.opened.info;
+        adopted.root = state.opened.root;
+        adopted.grants = state.opened.grants;
+        adopted.ring = next.ring;
+        opened = adopted;
       }
     }
 

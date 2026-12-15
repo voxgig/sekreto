@@ -97,6 +97,14 @@ off `secrets.host`. What each key may do, what the file holds, and what
 the whole thing does and does not protect are in
 [DOCS.md](../DOCS.md#minivault--a-local-mini-vault--plugin-minivault).
 
+`vault.rekey(passphrase, { iterations })` changes the passphrase of the
+key the handle opened, master or restricted: a fresh salt, the same id,
+role and grants, and every other key and secret left as they were. The
+handle keeps working; the old passphrase raises from then on. This port
+writes `test/fixture/minivault-js-rekey.skmv`, its own `minivault-js.skmv` after a `rekey` of
+each of its three keys, and its suite calls `rekey` on a copy of every
+committed vault.
+
 Ports carrying this kind read each other's files, which
 `test/minivault.test.js` checks against every committed vault in
 `test/fixture/`, including the one this port wrote.

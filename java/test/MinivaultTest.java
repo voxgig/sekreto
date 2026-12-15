@@ -121,6 +121,53 @@ public final class MinivaultTest {
     return out;
   }
 
+  /**
+   * Each key record's id, salt and rounds, read straight off the bytes: what {@code rekey} promises
+   * about the salt is invisible through the API.
+   */
+  static List<String> keyrecords(String file) throws IOException {
+    java.nio.ByteBuffer read = java.nio.ByteBuffer.wrap(Files.readAllBytes(Path.of(file)));
+    read.position(8);
+    List<String> out = new ArrayList<>();
+    for (long count = read.getInt() & 0xffffffffL; 0 < count; count--) {
+      byte[] id = new byte[read.get() & 0xff];
+      read.get(id);
+      byte[] salt = new byte[read.get() & 0xff];
+      read.get(salt);
+      long iters = read.getInt() & 0xffffffffL;
+      for (int blob = 0; blob < 2; blob++) {
+        int ivlen = read.get() & 0xff;
+        read.position(read.position() + ivlen);
+        int bloblen = read.getInt();
+        read.position(read.position() + bloblen);
+      }
+      out.add(
+          new String(id, StandardCharsets.UTF_8)
+              + "/"
+              + java.util.HexFormat.of().formatHex(salt)
+              + "/"
+              + iters);
+    }
+    return out;
+  }
+
+  static String recordof(String file, String id) throws IOException {
+    for (String record : keyrecords(file)) {
+      if (record.startsWith(id + "/")) {
+        return record;
+      }
+    }
+    return null;
+  }
+
+  static String part(String record, int index) {
+    return record.split("/")[index];
+  }
+
+  static String wrong(String key) {
+    return "sekreto: minivault: wrong passphrase for key " + key + ", or a damaged vault";
+  }
+
   // --- the file --------------------------------------------------------
 
   static void anewvaultholdsnothing() {
@@ -632,6 +679,238 @@ public final class MinivaultTest {
     }
   }
 
+  // --- rekey -----------------------------------------------------------
+
+  static Minivault.RekeyOptions rounds(int value) {
+    return new Minivault.RekeyOptions().iterations(value);
+  }
+
+  static void rekeyretirestheoldpassphrase() {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+
+    vault.rekey("new-master");
+
+    same(wrong("master"), threw(() -> open(vault.file(), null, MASTER).get("api.token")), "old");
+    same("tok01", open(vault.file(), null, "new-master").get("api.token"), "new");
+  }
+
+  static void rekeykeepstheidroleandgrants() throws IOException {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+    vault.set("db.pass", "hunter2");
+    vault.grant(
+        new Minivault.Grant()
+            .key("ci")
+            .passphrase("ci-pass")
+            .names(List.of("api.token"))
+            .iterations(ROUNDS));
+    List<String> keys = show(vault.keys());
+
+    vault.rekey("new-master");
+
+    Minivault.Vault reopened = open(vault.file(), null, "new-master");
+    same("master/true/true/[]", show(reopened.open()), "open()");
+    same(keys, show(reopened.keys()), "keys()");
+    same(List.of("api.token", "db.pass"), reopened.list(), "list()");
+    same("tok01", reopened.get("api.token"), "api.token");
+    same("hunter2", reopened.get("db.pass"), "db.pass");
+    List<String> ids = new ArrayList<>();
+    for (String record : keyrecords(vault.file())) {
+      ids.add(part(record, 0));
+    }
+    same(List.of("master", "ci"), ids, "record order");
+  }
+
+  static void rekeyleaveseveryotherkey() throws IOException {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+    vault.grant(
+        new Minivault.Grant()
+            .key("ci")
+            .passphrase("ci-pass")
+            .names(List.of("api.token"))
+            .iterations(ROUNDS));
+    String before = recordof(vault.file(), "ci");
+
+    vault.rekey("new-master");
+
+    same(before, recordof(vault.file(), "ci"), "the ci record");
+    same("tok01", open(vault.file(), "ci", "ci-pass").get("api.token"), "ci reads");
+  }
+
+  static void rekeydrawsafreshsalt() throws IOException {
+    Minivault.Vault vault = fresh();
+    String before = part(recordof(vault.file(), "master"), 1);
+
+    vault.rekey(MASTER);
+
+    String after = part(recordof(vault.file(), "master"), 1);
+    same(false, after.equals(before), "a new salt");
+    same(before.length(), after.length(), "the same length");
+    same(0, open(vault.file(), null, MASTER).list().size(), "opens");
+  }
+
+  static void rekeykeepstheiterationcount() throws IOException {
+    Minivault.Vault vault = fresh();
+
+    vault.rekey("second");
+    same("1000", part(recordof(vault.file(), "master"), 2), "none");
+
+    vault.rekey("third", rounds(0));
+    same("1000", part(recordof(vault.file(), "master"), 2), "zero");
+
+    vault.rekey("fourth", rounds(1500));
+    same("1500", part(recordof(vault.file(), "master"), 2), "1500");
+    same(List.of(), open(vault.file(), null, "fourth").list(), "opens");
+
+    vault.rekey("fifth", new Minivault.RekeyOptions());
+    same("1500", part(recordof(vault.file(), "master"), 2), "empty options");
+  }
+
+  static void rekeyrefusesbadargumentsandchangesnothing() throws IOException {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+    byte[] before = Files.readAllBytes(Path.of(vault.file()));
+
+    String nopass = "sekreto: minivault: a rekey needs a passphrase";
+    same(nopass, threw(() -> vault.rekey("")), "empty");
+    same(nopass, threw(() -> vault.rekey(null)), "null");
+    same(nopass, threw(() -> vault.rekey(null, rounds(1000))), "null, with options");
+
+    // An int cannot carry 1.5, NaN, 2^32 or the text "1000"; a negative is
+    // what is left to refuse.
+    String badrounds =
+        "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295";
+    same(badrounds, threw(() -> vault.rekey("new-master", rounds(-1))), "-1");
+    same(badrounds, threw(() -> vault.rekey("new-master", rounds(Integer.MIN_VALUE))), "min");
+
+    same(true, Arrays.equals(before, Files.readAllBytes(Path.of(vault.file()))), "bytes");
+    same("tok01", vault.get("api.token"), "still reads");
+  }
+
+  static void rekeythroughawrongpassphraseraises() throws IOException {
+    Minivault.Vault vault = fresh();
+    byte[] before = Files.readAllBytes(Path.of(vault.file()));
+
+    same(
+        wrong("master"),
+        threw(() -> open(vault.file(), null, "not it").rekey("mine now")),
+        "the refusal");
+    same(true, Arrays.equals(before, Files.readAllBytes(Path.of(vault.file()))), "bytes");
+  }
+
+  static void ahandlekeepsworkingafteritsownrekey() {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+
+    Minivault.Vault other = open(vault.file(), null, MASTER);
+    same("tok01", other.get("api.token"), "other before");
+
+    vault.rekey("new-master");
+
+    same("tok01", vault.get("api.token"), "get after");
+    vault.set("db.pass", "hunter2");
+    vault.close();
+    same("hunter2", vault.get("db.pass"), "after close");
+
+    // A RAISE, never a miss: a vault that missed here would send a chain
+    // on to a weaker store.
+    same(wrong("master"), threw(() -> other.get("api.token")), "the other handle");
+    same(wrong("master"), threw(() -> open(vault.file(), null, MASTER).has("api.token")), "has");
+  }
+
+  static void arestrictedkeyrekeysitself() throws IOException {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+    vault.set("db.pass", "hunter2");
+    vault.grant(
+        new Minivault.Grant()
+            .key("ro")
+            .passphrase("ro-pass")
+            .names(List.of("api.token"))
+            .iterations(ROUNDS));
+    vault.grant(
+        new Minivault.Grant()
+            .key("rw")
+            .passphrase("rw-pass")
+            .names(List.of("db.pass"))
+            .write(true)
+            .iterations(ROUNDS));
+    List<String> keys = show(vault.keys());
+
+    Minivault.Vault readonly = open(vault.file(), "ro", "ro-pass");
+    readonly.rekey("ro-new");
+    same("tok01", readonly.get("api.token"), "ro reads");
+    same(
+        "sekreto: minivault: key ro is read-only",
+        threw(() -> readonly.set("api.token", "x")),
+        "ro refuses set");
+
+    Minivault.Vault writable = open(vault.file(), "rw", "rw-pass");
+    writable.rekey("rw-new", rounds(1200));
+    writable.set("db.pass", "rotated");
+
+    same(wrong("ro"), threw(() -> open(vault.file(), "ro", "ro-pass").list()), "old ro");
+    same("ro/false/false/[api.token]", show(open(vault.file(), "ro", "ro-new").open()), "new ro");
+    same("1200", part(recordof(vault.file(), "rw"), 2), "rw rounds");
+
+    // The master's view is untouched: a rekey needs no root, and the
+    // metadata a master sealed is carried over as it was.
+    same(keys, show(vault.keys()), "keys()");
+    same("rotated", vault.get("db.pass"), "db.pass");
+    same("tok01", open(vault.file(), null, MASTER).get("api.token"), "master reads");
+  }
+
+  static void rotatethenrekeywithdrawseverygrant() {
+    Minivault.Vault vault = fresh();
+    vault.set("api.token", "tok01");
+    vault.grant(
+        new Minivault.Grant()
+            .key("ci")
+            .passphrase("ci-pass")
+            .names(List.of("api.token"))
+            .iterations(ROUNDS));
+
+    vault.rotate();
+    vault.rekey("new-master");
+
+    same(List.of("master/true/true/[]"), show(vault.keys()), "keys()");
+    same(
+        "sekreto: minivault: no such key: ci",
+        threw(() -> open(vault.file(), "ci", "ci-pass").list()),
+        "ci is gone");
+    same(wrong("master"), threw(() -> open(vault.file(), null, MASTER).list()), "old");
+    same("tok01", open(vault.file(), null, "new-master").get("api.token"), "new");
+  }
+
+  static void thecommittedfixturerekeys(String name) throws IOException {
+    String file = fixture(name);
+
+    open(file, null, "fixture-master").rekey("fixture-rekeyed");
+
+    same(wrong("master"), threw(() -> open(file, null, "fixture-master").list()), "old");
+    Minivault.Vault master = open(file, null, "fixture-rekeyed");
+    same("fixture-deep", master.get("deep.nested.name"), "deep");
+    same(3, master.keys().size(), "keys()");
+    same("fixture-token", open(file, "reader", "fixture-reader").get("api.token"), "reader");
+  }
+
+  // THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+  // reads: each key record carries a salt its base file does not.
+  static void thecommittedrekeyedfixturediffersineverysalt() throws IOException {
+    List<String> base = keyrecords(fixturedir().resolve("minivault-java.skmv").toString());
+    List<String> rekeyed =
+        keyrecords(fixturedir().resolve("minivault-java-rekey.skmv").toString());
+
+    same(base.size(), rekeyed.size(), "record count");
+    for (int index = 0; index < base.size(); index++) {
+      same(part(base.get(index), 0), part(rekeyed.get(index), 0), "id " + index);
+      same("1000", part(rekeyed.get(index), 2), "rounds " + index);
+      same(false, part(base.get(index), 1).equals(part(rekeyed.get(index), 1)), "salt " + index);
+    }
+  }
+
   // --- the chain -------------------------------------------------------
 
   static void avaultisonestoreinachain() {
@@ -858,6 +1137,20 @@ public final class MinivaultTest {
     testcase("regranted", MinivaultTest::aregrantedkeyiddoesnotkeeptheoldpassphraseworking);
     testcase("close", MinivaultTest::closeforgetsthederivedkeys);
     testcase("fixtures", MinivaultTest::thecommittedfixturesread);
+    testcase("rekey", MinivaultTest::rekeyretirestheoldpassphrase);
+    testcase("rekeykeeps", MinivaultTest::rekeykeepstheidroleandgrants);
+    testcase("rekeyothers", MinivaultTest::rekeyleaveseveryotherkey);
+    testcase("rekeysalt", MinivaultTest::rekeydrawsafreshsalt);
+    testcase("rekeyrounds", MinivaultTest::rekeykeepstheiterationcount);
+    testcase("rekeyrefuses", MinivaultTest::rekeyrefusesbadargumentsandchangesnothing);
+    testcase("rekeywrong", MinivaultTest::rekeythroughawrongpassphraseraises);
+    testcase("rekeyhandle", MinivaultTest::ahandlekeepsworkingafteritsownrekey);
+    testcase("rekeyrestricted", MinivaultTest::arestrictedkeyrekeysitself);
+    testcase("rotaterekey", MinivaultTest::rotatethenrekeywithdrawseverygrant);
+    for (String name : fixtures()) {
+      testcase("fixturerekey " + name, () -> thecommittedfixturerekeys(name));
+    }
+    testcase("rekeyedfixture", MinivaultTest::thecommittedrekeyedfixturediffersineverysalt);
     testcase("chain", MinivaultTest::avaultisonestoreinachain);
     testcase("chainfallthrough", MinivaultTest::arestrictedkeyinachainfallsthrough);
     testcase("api", MinivaultTest::thevaultbehindastoreisreachableasanapi);

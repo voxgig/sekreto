@@ -13,6 +13,7 @@
             [voxgig.sekreto :as sekreto]
             [voxgig.sekreto.plugins.minivault :as mv])
   (:import [java.io File FilenameFilter]
+           [java.nio ByteBuffer]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files Path StandardCopyOption]))
 
@@ -93,6 +94,31 @@
 
 (defn thechain [& providers]
   (sekreto/sekreto (vec providers) {:plugins [mv/minivault]}))
+
+(defn keyrecords
+  "Each key record's id, salt and rounds, read straight off the bytes: what
+  `vaultrekey` promises about the salt is invisible through the API."
+  [file]
+  (let [read (ByteBuffer/wrap (Files/readAllBytes (Path/of ^String file (into-array String []))))
+        take! (fn [len] (let [out (byte-array len)] (.get read out) out))
+        u8 (fn [] (bit-and (.get read) 0xff))
+        u32 (fn [] (bit-and (.getInt read) 0xffffffff))]
+    (.position read 8)
+    (vec (for [_ (range (u32))]
+           (let [id (String. ^bytes (take! (u8)) StandardCharsets/UTF_8)
+                 salt (apply str (map #(format "%02x" %) (take! (u8))))
+                 iters (u32)]
+             (dotimes [_ 2] (take! (u8)) (take! (u32)))
+             {:id id :salt salt :iters iters})))))
+
+(defn recordof [file id]
+  (first (filter #(= id (:id %)) (keyrecords file))))
+
+(defn wrong [key]
+  (str "sekreto: minivault: wrong passphrase for key " key ", or a damaged vault"))
+
+(defn bytesof [file]
+  (vec (Files/readAllBytes (Path/of ^String file (into-array String [])))))
 
 ;; --- the file --------------------------------------------------------
 
@@ -459,6 +485,177 @@
       (mv/vaultset (openas file "writer" "fixture-writer") "db.pass" "written by this port")
       (same "written by this port" (mv/vaultget master "db.pass") "writer"))))
 
+;; --- rekey -----------------------------------------------------------
+
+(defn rekeyretirestheoldpassphrase []
+  (let [vault (fresh)]
+    (mv/vaultset vault "api.token" "tok01")
+    (mv/vaultrekey vault "new-master")
+    (same (wrong "master")
+          (refused #(mv/vaultget (openas (mv/vaultfile vault) nil MASTER) "api.token")) "old")
+    (same "tok01" (mv/vaultget (openas (mv/vaultfile vault) nil "new-master") "api.token")
+          "new")))
+
+(defn rekeykeepstheidroleandgrants []
+  (let [vault (fresh)]
+    (mv/vaultset vault "api.token" "tok01")
+    (mv/vaultset vault "db.pass" "hunter2")
+    (mv/vaultgrant vault {:key "ci" :passphrase "ci-pass" :names ["api.token"]
+                          :iterations ROUNDS})
+    (let [keys (mv/vaultkeys vault)]
+      (mv/vaultrekey vault "new-master")
+      (let [reopened (openas (mv/vaultfile vault) nil "new-master")]
+        (same {"key" "master" "master" true "write" true "grants" []}
+              (mv/vaultopen reopened) "open")
+        (same keys (mv/vaultkeys reopened) "keys")
+        (same ["api.token" "db.pass"] (mv/vaultlist reopened) "list")
+        (same "tok01" (mv/vaultget reopened "api.token") "api.token")
+        (same "hunter2" (mv/vaultget reopened "db.pass") "db.pass")
+        (same ["master" "ci"] (mapv :id (keyrecords (mv/vaultfile vault))) "record order")))))
+
+(defn rekeyleaveseveryotherkey []
+  (let [vault (fresh)]
+    (mv/vaultset vault "api.token" "tok01")
+    (mv/vaultgrant vault {:key "ci" :passphrase "ci-pass" :names ["api.token"]
+                          :iterations ROUNDS})
+    (let [before (recordof (mv/vaultfile vault) "ci")]
+      (mv/vaultrekey vault "new-master")
+      (same before (recordof (mv/vaultfile vault) "ci") "the ci record")
+      (same "tok01" (mv/vaultget (openas (mv/vaultfile vault) "ci" "ci-pass") "api.token")
+            "ci reads"))))
+
+(defn rekeydrawsafreshsalt []
+  (let [vault (fresh)
+        before (recordof (mv/vaultfile vault) "master")]
+    (mv/vaultrekey vault MASTER)
+    (let [after (recordof (mv/vaultfile vault) "master")]
+      (same false (= (:salt before) (:salt after)) "a new salt")
+      (same (count (:salt before)) (count (:salt after)) "the same length")
+      (same 0 (count (mv/vaultlist (openas (mv/vaultfile vault) nil MASTER))) "opens"))))
+
+(defn rekeykeepstheiterationcount []
+  (let [vault (fresh)
+        iters #(:iters (recordof (mv/vaultfile vault) "master"))]
+    (mv/vaultrekey vault "second")
+    (same ROUNDS (iters) "none")
+    (mv/vaultrekey vault "third" {:iterations 0})
+    (same ROUNDS (iters) "zero")
+    (mv/vaultrekey vault "fourth" {:iterations 1500})
+    (same 1500 (iters) "1500")
+    (same [] (mv/vaultlist (openas (mv/vaultfile vault) nil "fourth")) "opens")
+    (mv/vaultrekey vault "fifth" {})
+    (same 1500 (iters) "empty options")))
+
+(defn rekeyrefusesbadarguments []
+  (let [vault (fresh)]
+    (mv/vaultset vault "api.token" "tok01")
+    (let [before (bytesof (mv/vaultfile vault))
+          nopass "sekreto: minivault: a rekey needs a passphrase"
+          badrounds (str "sekreto: minivault: rekey iterations must be a whole number "
+                         "from 1 to 4294967295")]
+      (same nopass (refused #(mv/vaultrekey vault "")) "empty")
+      (same nopass (refused #(mv/vaultrekey vault nil)) "nil")
+      (same nopass (refused #(mv/vaultrekey vault 42)) "not text")
+      (doseq [iterations [-1 1.5 4294967296 Double/NaN "1000"]]
+        (same badrounds (refused #(mv/vaultrekey vault "new-master" {:iterations iterations}))
+              (pr-str iterations)))
+      (same before (bytesof (mv/vaultfile vault)) "bytes")
+      (same "tok01" (mv/vaultget vault "api.token") "still reads"))))
+
+(defn rekeythroughawrongpassphrase []
+  (let [vault (fresh)
+        before (bytesof (mv/vaultfile vault))]
+    (same (wrong "master")
+          (refused #(mv/vaultrekey (openas (mv/vaultfile vault) nil "not it") "mine now"))
+          "raise")
+    (same before (bytesof (mv/vaultfile vault)) "bytes")))
+
+(defn ahandlekeepsworkingafteritsownrekey []
+  (let [vault (fresh)]
+    (mv/vaultset vault "api.token" "tok01")
+    (let [other (openas (mv/vaultfile vault) nil MASTER)]
+      (same "tok01" (mv/vaultget other "api.token") "other before")
+
+      (mv/vaultrekey vault "new-master")
+
+      (same "tok01" (mv/vaultget vault "api.token") "get after")
+      (mv/vaultset vault "db.pass" "hunter2")
+      (mv/vaultclose vault)
+      (same "hunter2" (mv/vaultget vault "db.pass") "after close")
+
+      ;; A RAISE, never a miss: a vault that missed here would send a chain
+      ;; on to a weaker store.
+      (same (wrong "master") (refused #(mv/vaultget other "api.token")) "the other handle")
+      (same (wrong "master")
+            (refused #(mv/vaulthas? (openas (mv/vaultfile vault) nil MASTER) "api.token"))
+            "has"))))
+
+(defn arestrictedkeyrekeysitself []
+  (let [vault (fresh)
+        file (mv/vaultfile vault)]
+    (mv/vaultset vault "api.token" "tok01")
+    (mv/vaultset vault "db.pass" "hunter2")
+    (mv/vaultgrant vault {:key "ro" :passphrase "ro-pass" :names ["api.token"]
+                          :iterations ROUNDS})
+    (mv/vaultgrant vault {:key "rw" :passphrase "rw-pass" :names ["db.pass"] :write true
+                          :iterations ROUNDS})
+    (let [keys (mv/vaultkeys vault)
+          readonly (openas file "ro" "ro-pass")]
+      (mv/vaultrekey readonly "ro-new")
+      (same "tok01" (mv/vaultget readonly "api.token") "ro reads")
+      (same "sekreto: minivault: key ro is read-only"
+            (refused #(mv/vaultset readonly "api.token" "x")) "ro refuses set")
+
+      (let [writable (openas file "rw" "rw-pass")]
+        (mv/vaultrekey writable "rw-new" {:iterations 1200})
+        (mv/vaultset writable "db.pass" "rotated"))
+
+      (same (wrong "ro") (refused #(mv/vaultlist (openas file "ro" "ro-pass"))) "old ro")
+      (same {"key" "ro" "master" false "write" false "grants" ["api.token"]}
+            (mv/vaultopen (openas file "ro" "ro-new")) "new ro")
+      (same 1200 (:iters (recordof file "rw")) "rw rounds")
+
+      ;; The master's view is untouched: a rekey needs no root, and the
+      ;; metadata a master sealed is carried over as it was.
+      (same keys (mv/vaultkeys vault) "keys")
+      (same "rotated" (mv/vaultget vault "db.pass") "db.pass")
+      (same "tok01" (mv/vaultget (openas file nil MASTER) "api.token") "master reads"))))
+
+(defn rotatethenrekey []
+  (let [vault (fresh)
+        file (mv/vaultfile vault)]
+    (mv/vaultset vault "api.token" "tok01")
+    (mv/vaultgrant vault {:key "ci" :passphrase "ci-pass" :names ["api.token"]
+                          :iterations ROUNDS})
+    (mv/vaultrotate vault)
+    (mv/vaultrekey vault "new-master")
+    (same ["master"] (mapv #(get % "key") (mv/vaultkeys vault)) "keys")
+    (same "sekreto: minivault: no such key: ci"
+          (refused #(mv/vaultlist (openas file "ci" "ci-pass"))) "ci is gone")
+    (same (wrong "master") (refused #(mv/vaultlist (openas file nil MASTER))) "old")
+    (same "tok01" (mv/vaultget (openas file nil "new-master") "api.token") "new")))
+
+(defn rekeysfixture [name]
+  (fn []
+    (let [file (fixture name)]
+      (mv/vaultrekey (openas file nil "fixture-master") "fixture-rekeyed")
+      (same (wrong "master") (refused #(mv/vaultlist (openas file nil "fixture-master"))) "old")
+      (let [master (openas file nil "fixture-rekeyed")]
+        (same "fixture-deep" (mv/vaultget master "deep.nested.name") "deep")
+        (same 3 (count (mv/vaultkeys master)) "keys"))
+      (same "fixture-token" (mv/vaultget (openas file "reader" "fixture-reader") "api.token")
+            "reader"))))
+
+;; THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+;; reads: each key record carries a salt its base file does not.
+(defn therekeyedfixturediffersineverysalt []
+  (let [base (keyrecords (.getPath (File. ^File (fixturedir) "minivault-clj.skmv")))
+        rekeyed (keyrecords (.getPath (File. ^File (fixturedir) "minivault-clj-rekey.skmv")))]
+    (same (mapv :id base) (mapv :id rekeyed) "ids")
+    (doseq [[record was] (map vector rekeyed base)]
+      (same ROUNDS (:iters record) (str "rounds " (:id record)))
+      (same false (= (:salt record) (:salt was)) (str "salt " (:id record))))))
+
 ;; --- the chain -------------------------------------------------------
 
 (defn avaultisonestoreinachain []
@@ -570,6 +767,20 @@
 
   (doseq [name (fixtures)]
     (testcase (str "fixture:" name) (readsfixture name)))
+
+  (testcase "rekey" rekeyretirestheoldpassphrase)
+  (testcase "rekeykeeps" rekeykeepstheidroleandgrants)
+  (testcase "rekeyothers" rekeyleaveseveryotherkey)
+  (testcase "rekeysalt" rekeydrawsafreshsalt)
+  (testcase "rekeyrounds" rekeykeepstheiterationcount)
+  (testcase "rekeyrefuses" rekeyrefusesbadarguments)
+  (testcase "rekeywrong" rekeythroughawrongpassphrase)
+  (testcase "rekeyhandle" ahandlekeepsworkingafteritsownrekey)
+  (testcase "rekeyrestricted" arestrictedkeyrekeysitself)
+  (testcase "rotaterekey" rotatethenrekey)
+  (doseq [name (fixtures)]
+    (testcase (str "fixturerekey:" name) (rekeysfixture name)))
+  (testcase "rekeyedfixture" therekeyedfixturediffersineverysalt)
 
   (testcase "chain" avaultisonestoreinachain)
   (testcase "chainfallthrough" arestrictedkeyinachainfallsthrough)

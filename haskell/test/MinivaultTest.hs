@@ -36,7 +36,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Bits (xor)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, sort)
+import Data.List (find, isInfixOf, sort)
 import Minivault
 import Provider (SekretoError (..))
 import Providers (ProviderSpec (..), emptyspec)
@@ -161,6 +161,42 @@ fixture name = do
   mine <- vaultpath
   B.writeFile mine raw
   pure mine
+
+-- | Each key record's id, salt and rounds, read straight off the bytes:
+-- what 'vaultrekey' promises about the salt is invisible through the API.
+data KeyRecord = KeyRecord {recordid :: String, recordsalt :: B.ByteString, recorditers :: Int}
+  deriving (Eq, Show)
+
+keyrecords :: String -> IO [KeyRecord]
+keyrecords file = do
+  raw <- B.readFile file
+  let byte at = fromIntegral (B.index raw at) :: Int
+      u32 at = foldl (\acc step -> acc * 256 + byte (at + step)) 0 [0 .. 3]
+      sealedend at = let blob = at + 1 + byte at in blob + 4 + u32 blob
+      records 0 _ = []
+      records count at =
+        let saltat = at + 1 + byte at
+            itersat = saltat + 1 + byte saltat
+         in KeyRecord
+              (C.unpack (B.take (byte at) (B.drop (at + 1) raw)))
+              (B.take (byte saltat) (B.drop (saltat + 1) raw))
+              (u32 itersat)
+              : records (count - 1 :: Int) (sealedend (sealedend (itersat + 4)))
+  let found = records (u32 8) 12
+  _ <- pure $! length (show found)
+  pure found
+
+recordof :: String -> String -> IO KeyRecord
+recordof file held = do
+  found <- find ((held ==) . recordid) <$> keyrecords file
+  maybe (throwIO (Failed ("no key record for " ++ held))) pure found
+
+wrong :: String -> String
+wrong key = "sekreto: minivault: wrong passphrase for key " ++ key ++ ", or a damaged vault"
+
+-- | The full message, so that the prefix is part of the assertion.
+refusedwith :: String -> String -> IO a -> IO ()
+refusedwith what want body = same what want =<< refusal what body
 
 vaultspec :: String -> String -> String -> ProviderSpec
 vaultspec file key passphrase =
@@ -398,6 +434,179 @@ rotatekeepsthesecrets = do
   ci <- openas (vaultfile v) "ci" "ci-passphrase"
   holds "ci is gone" "no such key: ci" =<< refusal "ci is gone" (vaultget ci "api.token")
 
+-- ---------------------------------------------------------------- rekey
+
+rekeyretirestheoldpassphrase :: IO ()
+rekeyretirestheoldpassphrase = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+
+  vaultrekey v "new-master" norekey
+
+  old <- openas (vaultfile v) "" master
+  refusedwith "the old passphrase" (wrong "master") (vaultget old "api.token")
+  new <- openas (vaultfile v) "" "new-master"
+  same "the new passphrase" (Just "tok01") =<< vaultget new "api.token"
+
+rekeykeepstheidroleandgrants :: IO ()
+rekeykeepstheidroleandgrants = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+  vaultset v "db.pass" "hunter2"
+  vaultgrant v (grantof "ci" "ci-pass" ["api.token"] False)
+  keys <- vaultkeys v
+
+  vaultrekey v "new-master" norekey
+
+  reopened <- openas (vaultfile v) "" "new-master"
+  same "open" (VaultKeyInfo "master" True True []) =<< vaultopen reopened
+  same "keys" keys =<< vaultkeys reopened
+  same "list" ["api.token", "db.pass"] =<< vaultlist reopened
+  same "api.token" (Just "tok01") =<< vaultget reopened "api.token"
+  same "db.pass" (Just "hunter2") =<< vaultget reopened "db.pass"
+  same "key order" ["master", "ci"] . map recordid =<< keyrecords (vaultfile v)
+
+rekeyleavesotherkeys :: IO ()
+rekeyleavesotherkeys = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+  vaultgrant v (grantof "ci" "ci-pass" ["api.token"] False)
+  before <- recordof (vaultfile v) "ci"
+
+  vaultrekey v "new-master" norekey
+
+  same "the ci record" before =<< recordof (vaultfile v) "ci"
+  ci <- openas (vaultfile v) "ci" "ci-pass"
+  same "ci reads" (Just "tok01") =<< vaultget ci "api.token"
+
+rekeydrawsafreshsalt :: IO ()
+rekeydrawsafreshsalt = do
+  v <- fresh
+  before <- recordof (vaultfile v) "master"
+
+  vaultrekey v master norekey
+
+  after <- recordof (vaultfile v) "master"
+  truth "the salt did not change" (recordsalt before /= recordsalt after)
+  same "salt length" (B.length (recordsalt before)) (B.length (recordsalt after))
+  same "opens" [] =<< vaultlist =<< openas (vaultfile v) "" master
+
+rekeykeepstheiterationcount :: IO ()
+rekeykeepstheiterationcount = do
+  v <- fresh
+  let iters = fmap recorditers (recordof (vaultfile v) "master")
+
+  vaultrekey v "second" norekey
+  same "none" rounds =<< iters
+
+  vaultrekey v "third" norekey {rekeyiterations = 0}
+  same "zero" rounds =<< iters
+
+  vaultrekey v "fourth" norekey {rekeyiterations = 1500}
+  same "1500" 1500 =<< iters
+  same "opens" [] =<< vaultlist =<< openas (vaultfile v) "" "fourth"
+
+  vaultrekey v "fifth" norekey
+  same "kept" 1500 =<< iters
+
+-- | Haskell's String cannot be missing or hold a non-text, and an Int
+-- cannot hold 1.5, NaN or "1000"; what is left to refuse is here.
+rekeyrefusesbadarguments :: IO ()
+rekeyrefusesbadarguments = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+  before <- B.readFile (vaultfile v)
+
+  refusedwith "empty" "sekreto: minivault: a rekey needs a passphrase" (vaultrekey v "" norekey)
+
+  forM_ [-1, 4294967296, 9223372036854775807, minBound] $ \count ->
+    refusedwith
+      ("iterations " ++ show count)
+      "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295"
+      (vaultrekey v "new-master" norekey {rekeyiterations = count})
+
+  same "the file" before =<< B.readFile (vaultfile v)
+  same "still reads" (Just "tok01") =<< vaultget v "api.token"
+
+rekeythroughawrongpassphrase :: IO ()
+rekeythroughawrongpassphrase = do
+  v <- fresh
+  before <- B.readFile (vaultfile v)
+
+  notit <- openas (vaultfile v) "" "not it"
+  refusedwith "wrong passphrase" (wrong "master") (vaultrekey notit "mine now" norekey)
+  same "the file" before =<< B.readFile (vaultfile v)
+
+ahandlekeepsworkingafteritsownrekey :: IO ()
+ahandlekeepsworkingafteritsownrekey = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+
+  other <- openas (vaultfile v) "" master
+  same "other reads" (Just "tok01") =<< vaultget other "api.token"
+
+  vaultrekey v "new-master" norekey
+
+  same "after" (Just "tok01") =<< vaultget v "api.token"
+  vaultset v "db.pass" "hunter2"
+  vaultclose v
+  same "after close" (Just "hunter2") =<< vaultget v "db.pass"
+
+  -- A RAISE, never a miss: a vault that missed here would send a chain
+  -- on to a weaker store.
+  refusedwith "the other handle" (wrong "master") (vaultget other "api.token")
+  old <- openas (vaultfile v) "" master
+  refusedwith "has" (wrong "master") (vaulthas old "api.token")
+
+arestrictedkeyrekeysitself :: IO ()
+arestrictedkeyrekeysitself = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+  vaultset v "db.pass" "hunter2"
+  vaultgrant v (grantof "ro" "ro-pass" ["api.token"] False)
+  vaultgrant v (grantof "rw" "rw-pass" ["db.pass"] True)
+  keys <- vaultkeys v
+
+  readonly <- openas (vaultfile v) "ro" "ro-pass"
+  vaultrekey readonly "ro-new" norekey
+  same "ro reads" (Just "tok01") =<< vaultget readonly "api.token"
+  refusedwith "ro writes" "sekreto: minivault: key ro is read-only"
+    (vaultset readonly "api.token" "x")
+
+  writable <- openas (vaultfile v) "rw" "rw-pass"
+  vaultrekey writable "rw-new" norekey {rekeyiterations = 1200}
+  vaultset writable "db.pass" "rotated"
+
+  oldro <- openas (vaultfile v) "ro" "ro-pass"
+  refusedwith "the old ro passphrase" (wrong "ro") (vaultlist oldro)
+  newro <- openas (vaultfile v) "ro" "ro-new"
+  same "ro info" (VaultKeyInfo "ro" False False ["api.token"]) =<< vaultopen newro
+  same "rw rounds" 1200 . recorditers =<< recordof (vaultfile v) "rw"
+
+  -- The master's view is untouched: rekeying needs no root, and the
+  -- metadata a master sealed is carried over as it was.
+  same "keys" keys =<< vaultkeys v
+  same "db.pass" (Just "rotated") =<< vaultget v "db.pass"
+  again <- openas (vaultfile v) "" master
+  same "api.token" (Just "tok01") =<< vaultget again "api.token"
+
+rotatethenrekey :: IO ()
+rotatethenrekey = do
+  v <- fresh
+  vaultset v "api.token" "tok01"
+  vaultgrant v (grantof "ci" "ci-pass" ["api.token"] False)
+
+  vaultrotate v
+  vaultrekey v "new-master" norekey
+
+  same "keys" ["master"] . map vaultinfokey =<< vaultkeys v
+  ci <- openas (vaultfile v) "ci" "ci-pass"
+  refusedwith "ci" "sekreto: minivault: no such key: ci" (vaultlist ci)
+  old <- openas (vaultfile v) "" master
+  refusedwith "the old passphrase" (wrong "master") (vaultlist old)
+  new <- openas (vaultfile v) "" "new-master"
+  same "the new passphrase" (Just "tok01") =<< vaultget new "api.token"
+
 -- --------------------------------------------------------- the refusals
 
 awrongpassphraseandamissingfile :: IO ()
@@ -632,6 +841,33 @@ readsthefixture name = do
   vaultset writer "db.pass" "rewritten"
   same "the master sees it" (Just "rewritten") =<< vaultget owner "db.pass"
 
+rekeysthefixture :: String -> IO ()
+rekeysthefixture name = do
+  file <- fixture name
+
+  owner <- openas file "" "fixture-master"
+  vaultrekey owner "fixture-rekeyed" norekey
+
+  old <- openas file "" "fixture-master"
+  refusedwith "the old passphrase" (wrong "master") (vaultlist old)
+  rekeyed <- openas file "" "fixture-rekeyed"
+  same "deep.nested.name" (Just "fixture-deep") =<< vaultget rekeyed "deep.nested.name"
+  same "keys" 3 . length =<< vaultkeys rekeyed
+  reader <- openas file "reader" "fixture-reader"
+  same "reader" (Just "fixture-token") =<< vaultget reader "api.token"
+
+-- | THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+-- reads: each key record carries a salt its base file does not.
+therekeyedfixturediffersineverysalt :: IO ()
+therekeyedfixturediffersineverysalt = do
+  base <- keyrecords =<< fixture "minivault-hs.skmv"
+  rekeyed <- keyrecords =<< fixture "minivault-hs-rekey.skmv"
+
+  same "ids" (map recordid base) (map recordid rekeyed)
+  forM_ (zip base rekeyed) $ \(old, new) -> do
+    same ("rounds of " ++ recordid new) rounds (recorditers new)
+    truth ("the salt of " ++ recordid new ++ " did not change") (recordsalt old /= recordsalt new)
+
 -- ------------------------------------------------------------ the chain
 
 avaultisonestoreinachain :: IO ()
@@ -804,12 +1040,24 @@ main = do
   check "revokedcached" arevokedkeystopsreading
   check "regranted" aregrantedkeyid
   check "close" closeforgetsthederivedkeys
+  check "rekey" rekeyretirestheoldpassphrase
+  check "rekeykeeps" rekeykeepstheidroleandgrants
+  check "rekeyothers" rekeyleavesotherkeys
+  check "rekeysalt" rekeydrawsafreshsalt
+  check "rekeyrounds" rekeykeepstheiterationcount
+  check "rekeyrefuses" rekeyrefusesbadarguments
+  check "rekeywrong" rekeythroughawrongpassphrase
+  check "rekeyhandle" ahandlekeepsworkingafteritsownrekey
+  check "rekeyrestricted" arestrictedkeyrekeysitself
+  check "rotaterekey" rotatethenrekey
 
   files <- fixtures
   when (null files) $ do
     modifyIORef' failcount (+ 1)
     putStrLn "FAIL - fixtures\n       no committed vault was found"
   forM_ files $ \name -> check ("fixture:" ++ name) (readsthefixture name)
+  forM_ files $ \name -> check ("fixturerekey:" ++ name) (rekeysthefixture name)
+  check "rekeyedfixture" therekeyedfixturediffersineverysalt
 
   check "chain" avaultisonestoreinachain
   check "chainfallthrough" arestrictedkeyinachainfallsthrough

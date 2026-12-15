@@ -86,6 +86,15 @@ nothing here is hand-rolled. What each key may do, what the file holds,
 and what the whole thing does and does not protect are in
 [DOCS.md](../DOCS.md#minivault--a-local-mini-vault--plugin-minivault).
 
+`vault.rekey(passphrase, new Minivault.RekeyOptions().iterations(n))`
+changes the passphrase of the key the handle opened, master or
+restricted: a fresh salt, the same id, role and grants, and every other
+key and secret left as they were. The handle keeps working; the old
+passphrase raises from then on. This port writes
+`test/fixture/minivault-java-rekey.skmv`, its own `minivault-java.skmv`
+after a `rekey` of each of its three keys, and its suite calls `rekey` on
+a copy of every committed vault.
+
 `KeyInfo` has final fields and an immutable `grants`, which is how this
 port answers the defect the review round found in the canonical: a caller
 handed the live permission record could flip its own `write` bit. Here
