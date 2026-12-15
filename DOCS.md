@@ -1009,14 +1009,14 @@ process does not have. Re-grant afterwards.
 
 `rotate` keeps the master's passphrase. `rekey(passphrase, { iterations })`
 is what changes one: it re-seals the opening key's ring under the new
-passphrase with a fresh salt, and keeps the key's id, its role, its grants,
-every other key and every secret. `iterations` defaults to the key's
+passphrase with a fresh salt. The key keeps its id, its role, and its
+grants, and every other key and every secret stay as they were. `iterations` defaults to the key's
 current count, and 0 means the same. It needs no root key, so a restricted
-key rekeys itself, read-only or not. The handle that rekeyed carries on
-under the new passphrase; any other handle, and any later open, that
-offers the old one raises the wrong-passphrase error rather than missing.
-To retire a passphrase that leaked, rotate first, which withdraws every
-grant, then rekey.
+key may call `rekey` on itself, read-only or not. The handle that called
+it carries on under the new passphrase; any other handle, and any later
+open, that offers the old one raises the wrong-passphrase error rather
+than missing. To retire a passphrase that leaked, call `rotate` first,
+which withdraws every grant, then `rekey`.
 
 Passphrases live in memory for as long as the handle does, which is what
 lets `close` be undone by the next call. A vault is a local store, and a

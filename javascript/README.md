@@ -102,7 +102,8 @@ key the handle opened, master or restricted: a fresh salt, the same id,
 role and grants, and every other key and secret left as they were. The
 handle keeps working; the old passphrase raises from then on. This port
 writes `test/fixture/minivault-js-rekey.skmv`, its own `minivault-js.skmv` after a `rekey` of
-each of its three keys, and its suite rekeys every committed vault.
+each of its three keys, and its suite calls `rekey` on a copy of every
+committed vault.
 
 Ports carrying this kind read each other's files, which
 `test/minivault.test.js` checks against every committed vault in

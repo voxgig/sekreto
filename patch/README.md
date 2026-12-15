@@ -3,7 +3,7 @@
 A change under `.github/workflows/` can only be pushed by a credential
 that holds GitHub's `workflow` scope. When a writing session does not
 have that scope, the change travels here instead as a patch against
-`main`, for a maintainer to apply and push.
+`main`, for a maintainer to apply, commit, and push.
 
 Remove the patch in the same change that applies it, so this folder
 holds only what is still pending.
@@ -20,15 +20,15 @@ repository has no such tag, so every consumer requires a pseudo-version.
 
 The dispatch takes a port, `go` and nothing else for now, and a version
 typed as `X.Y.Z`. The `check` job holds `contents: read` and refuses a
-dispatch from any branch but `main`, a version that is not plain semver
-or whose major is above 1, and a tag that already exists on origin. It
+dispatch from any branch but `main`, a version that is not `X.Y.Z` or
+whose major is 2 or more, and a tag that already exists on origin. It
 then builds and tests the module with `GOWORK=off` and no omni on disk,
 and runs `make test-go`. The `tag` job holds `contents: write`, checks
 out the commit `check` tested, and runs git alone: it writes the
 annotated tag and pushes it.
 
 It does not touch `release.yml`. npm's trusted publisher is registered
-against that file name, and a workflow that needs no registry credential
+against that filename, and a workflow that needs no registry credential
 stays out of it.
 
 A go tag is permanent: the module proxy and the checksum database cache a
