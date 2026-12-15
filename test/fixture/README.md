@@ -29,6 +29,25 @@ implementations.
 | `minivault-pl.skmv` | perl |
 | `minivault-rekey.skmv` | typescript, by `rekey` |
 | `minivault-js-rekey.skmv` | javascript, by `rekey` |
+| `minivault-go-rekey.skmv` | go, by `rekey` |
+| `minivault-rb-rekey.skmv` | ruby, by `rekey` |
+| `minivault-php-rekey.skmv` | php, by `rekey` |
+| `minivault-java-rekey.skmv` | java, by `rekey` |
+| `minivault-cs-rekey.skmv` | csharp, by `rekey` |
+| `minivault-ex-rekey.skmv` | elixir, by `rekey` |
+| `minivault-kt-rekey.skmv` | kotlin, by `rekey` |
+| `minivault-scala-rekey.skmv` | scala, by `rekey` |
+| `minivault-clj-rekey.skmv` | clojure, by `rekey` |
+| `minivault-zig-rekey.skmv` | zig, by `rekey` |
+| `minivault-c-rekey.skmv` | c, by `rekey` |
+| `minivault-cpp-rekey.skmv` | cpp, by `rekey` |
+| `minivault-ml-rekey.skmv` | ocaml, by `rekey` |
+| `minivault-hs-rekey.skmv` | haskell, by `rekey` |
+| `minivault-lua-rekey.skmv` | lua, by `rekey` |
+| `minivault-lean-rekey.skmv` | lean, by `rekey` |
+| `minivault-rs-rekey.skmv` | rust, by `rekey` |
+| `minivault-py-rekey.skmv` | python, by `rekey` |
+| `minivault-pl-rekey.skmv` | perl, by `rekey` |
 
 **One file per writing port, and every port reads all of them.** A suite
 that reads only what its own port wrote proves the reader agrees with the

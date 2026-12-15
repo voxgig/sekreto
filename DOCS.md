@@ -1011,7 +1011,9 @@ process does not have. Re-grant afterwards.
 is what changes one: it re-seals the opening key's ring under the new
 passphrase with a fresh salt. The key keeps its id, its role, and its
 grants, and every other key and every secret stay as they were. `iterations` defaults to the key's
-current count, and 0 means the same. It needs no root key, so a restricted
+current count, and 0 means the same. In C#, Java, Kotlin, Scala, C and C++
+the count is a 32-bit signed integer, as it is in their `grant`, so 2147483647
+is the most those ports can ask for. It needs no root key, so a restricted
 key may call `rekey` on itself, read-only or not. The handle that called
 it carries on under the new passphrase; any other handle, and any later
 open, that offers the old one raises the wrong-passphrase error rather
