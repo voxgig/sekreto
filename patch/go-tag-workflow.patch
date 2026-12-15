@@ -1,0 +1,182 @@
+From 5e26cab73389dd43a4b7e868d4ffd35efde56549 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 19:14:29 +0000
+Subject: [PATCH] ci(tag): cut a go/v<version> tag from a dispatch (#43)
+
+The go module, github.com/voxgig/sekreto/go, is served by the module
+proxy from a tag named go/vX.Y.Z, and the repository has none, so every
+consumer requires a pseudo-version. tag.yml takes a port (go only) and a
+typed version, refuses a dispatch from anything but main, a version that
+is not X.Y.Z or needs a /vN module path, and a tag that already exists;
+builds and tests the module with no omni on disk and GOWORK off; runs the
+port's own suite; and only then, in a job holding contents: write and
+running git alone, writes and pushes the annotated tag at the commit the
+check job tested. release.yml is untouched: npm's trusted publisher is
+bound to that filename.
+
+Modelled on voxgig/omni's tag.yml.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U3n7wX81R76MSZS5owB2sc
+---
+ .github/workflows/tag.yml | 148 ++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 148 insertions(+)
+ create mode 100644 .github/workflows/tag.yml
+
+diff --git a/.github/workflows/tag.yml b/.github/workflows/tag.yml
+new file mode 100644
+index 0000000..7869f26
+--- /dev/null
++++ b/.github/workflows/tag.yml
+@@ -0,0 +1,148 @@
++# Cuts a release TAG for a port that publishes no package.
++#
++# The go module, github.com/voxgig/sekreto/go, has no registry: a consumer
++# takes it from proxy.golang.org, which serves whatever a tag names. So a
++# release of the go port is the tag and nothing else. That is why this is
++# not release.yml: that file publishes to npm, npm trusts it by FILENAME,
++# and nothing that needs no registry credential belongs anywhere near it.
++# This workflow holds `contents: write` in one job that runs git, and no
++# token of any other kind.
++#
++# THE TAG NAME IS `<port>/vX.Y.Z` AND THE PREFIX IS LOAD-BEARING. Go resolves
++# a subdirectory module's version v1.2.3 from the tag `go/v1.2.3`, and IGNORES
++# every tag without the prefix.
++#
++# A GO TAG CANNOT BE TAKEN BACK. proxy.golang.org and sum.golang.org cache a
++# version permanently: moving or deleting a tag reaches users as a SECURITY
++# ERROR, not a missing version, and withdrawal is only via `retract` in a NEW
++# version. Hence the guards below - dispatch only from main, the tag must not
++# already exist, and the port's own suite must pass on the exact commit being
++# tagged.
++#
++# The version is typed at dispatch: the go port declares none of its own.
++name: tag
++
++on:
++  workflow_dispatch:
++    inputs:
++      port:
++        description: 'Port to tag (it publishes no package - the tag IS the release)'
++        required: true
++        type: choice
++        options: [go]
++      version:
++        description: 'Version, without the port prefix or the v (e.g. 0.3.0)'
++        required: true
++        type: string
++
++permissions:
++  contents: read
++
++jobs:
++  check:
++    name: the commit must be sound before it is tagged
++    runs-on: ubuntu-latest
++    timeout-minutes: 20
++
++    permissions:
++      contents: read
++
++    outputs:
++      tag: ${{ steps.resolve.outputs.tag }}
++      sha: ${{ steps.resolve.outputs.sha }}
++
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          fetch-depth: 0
++
++      # TAGS COME FROM main. `gh workflow run --ref` accepts any branch, so
++      # without this the Actions UI could tag a feature branch - irreversibly.
++      - name: Dispatches must come from main
++        run: |
++          set -euo pipefail
++          [ "$GITHUB_REF_NAME" = "main" ] || {
++            echo "::error::dispatch ref is $GITHUB_REF_NAME; tags must come from main"
++            exit 1
++          }
++
++      - name: Resolve and validate the tag
++        id: resolve
++        env:
++          PORT: ${{ inputs.port }}
++          VERSION: ${{ inputs.version }}
++        run: |
++          set -euo pipefail
++
++          case "$PORT" in
++            go) ;;
++            *) echo "::error::$PORT is not released by tag"; exit 1 ;;
++          esac
++
++          # Plain semver: Go rejects anything else outright.
++          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
++            echo "::error::version '$VERSION' is not X.Y.Z"
++            exit 1
++          }
++
++          # A major version above 1 changes the module path, which this
++          # repository's go.mod does not carry.
++          case "$VERSION" in
++            0.*|1.*) ;;
++            *) echo "::error::$VERSION needs a /vN module path first"; exit 1 ;;
++          esac
++
++          TAG="$PORT/v$VERSION"
++          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
++            echo "::error::$TAG already exists - a published tag is never moved"
++            exit 1
++          fi
++          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
++          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
++          echo "tagging $TAG at $(git rev-parse HEAD)"
++
++      # The version and action pin ci.yml's go job runs green on, so the tag
++      # gate and the pull-request gate test the same thing.
++      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
++        if: inputs.port == 'go'
++        with:
++          go-version: '1.22'
++
++      # omni register 4.13: the module a consumer resolves must build and
++      # test naming no omni, before any omni is on disk.
++      - name: The published module builds without omni
++        if: inputs.port == 'go'
++        working-directory: ./go
++        env:
++          GOWORK: off
++        run: |
++          go build ./...
++          go test -count=1 ./...
++
++      - name: The port's own suite must pass on this commit
++        run: make test-${{ inputs.port }}
++
++  tag:
++    name: tag
++    needs: check
++    runs-on: ubuntu-latest
++    timeout-minutes: 5
++
++    # git, and nothing else.
++    permissions:
++      contents: write
++
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          ref: ${{ needs.check.outputs.sha }}
++
++      - name: Tag the release
++        env:
++          TAG: ${{ needs.check.outputs.tag }}
++        run: |
++          set -euo pipefail
++          git config user.name  'github-actions[bot]'
++          git config user.email 'github-actions[bot]@users.noreply.github.com'
++          git tag -a "$TAG" -m "$TAG"
++          git push origin "$TAG"
+-- 
+2.43.0
+
