@@ -44,6 +44,48 @@ FIXTUREREADER = 'fixture-reader'
 FIXTUREWRITER = 'fixture-writer'
 
 
+def readbytes(file):
+    with open(file, 'rb') as handle:
+        return handle.read()
+
+
+def keyrecords(file):
+    """Each key record's id, salt and rounds, read straight off the bytes:
+    what `rekey` promises about the salt is invisible through the API."""
+    raw = readbytes(file)
+    at = [8]
+
+    def take(length):
+        at[0] += length
+        return raw[at[0] - length:at[0]]
+
+    def u8():
+        return take(1)[0]
+
+    def u32():
+        return int.from_bytes(take(4), 'big')
+
+    out = []
+    for _ in range(u32()):
+        keyid = take(u8()).decode('utf-8')
+        salt = take(u8()).hex()
+        iters = u32()
+        take(u8())
+        take(u32())
+        take(u8())
+        take(u32())
+        out.append({'id': keyid, 'salt': salt, 'iters': iters})
+    return out
+
+
+def recordof(file, keyid):
+    return next(one for one in keyrecords(file) if keyid == one['id'])
+
+
+def WRONG(key):
+    return 'sekreto: minivault: wrong passphrase for key ' + key + ', or a damaged vault'
+
+
 class MiniVaultCase(unittest.TestCase):
 
     def setUp(self):
@@ -340,6 +382,166 @@ class TestMiniVault(MiniVaultCase):
         self.assertEqual('sekreto: minivault: no such key: ci',
                          self.refusal(self.openas(vault.file, 'ci', READER).list))
 
+    # --- rekey ----------------------------------------------------------
+
+    def test_rekey_retires_the_old_passphrase_and_the_new_one_opens_the_key(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+
+        vault.rekey('new-master')
+
+        self.assertEqual(WRONG(MASTERKEY),
+                         self.refusal(self.openas(vault.file, None, MASTER).get, 'api.token'))
+        self.assertEqual('tok01', self.openas(vault.file, None, 'new-master').get('api.token'))
+
+    def test_rekey_keeps_the_key_id_its_role_every_grant_and_every_secret(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+        vault.set('db.pass', 'hunter2')
+        vault.grant({'key': 'ci', 'passphrase': 'ci-pass', 'names': ['api.token']})
+        keys = vault.keys()
+
+        vault.rekey('new-master')
+
+        reopened = self.openas(vault.file, None, 'new-master')
+        self.assertEqual({'key': MASTERKEY, 'master': True, 'write': True, 'grants': []},
+                         reopened.open())
+        self.assertEqual(keys, reopened.keys())
+        self.assertEqual(['api.token', 'db.pass'], reopened.list())
+        self.assertEqual('tok01', reopened.get('api.token'))
+        self.assertEqual('hunter2', reopened.get('db.pass'))
+        self.assertEqual([MASTERKEY, 'ci'], [one['id'] for one in keyrecords(vault.file)])
+
+    def test_rekey_leaves_every_other_key_opening_with_its_own_passphrase(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+        vault.grant({'key': 'ci', 'passphrase': 'ci-pass', 'names': ['api.token']})
+        before = recordof(vault.file, 'ci')
+
+        vault.rekey('new-master')
+
+        self.assertEqual(before, recordof(vault.file, 'ci'))
+        self.assertEqual('tok01', self.openas(vault.file, 'ci', 'ci-pass').get('api.token'))
+
+    def test_rekey_draws_a_fresh_salt_even_for_the_same_passphrase(self):
+        vault = self.fresh()
+        before = recordof(vault.file, MASTERKEY)
+
+        vault.rekey(MASTER)
+
+        after = recordof(vault.file, MASTERKEY)
+        self.assertNotEqual(before['salt'], after['salt'])
+        self.assertEqual(len(before['salt']), len(after['salt']))
+        self.assertEqual([], self.openas(vault.file, None, MASTER).list())
+
+    def test_rekey_keeps_the_iteration_count_unless_it_is_given_one(self):
+        vault = self.fresh()
+
+        vault.rekey('second')
+        self.assertEqual(ROUNDS, recordof(vault.file, MASTERKEY)['iters'])
+
+        vault.rekey('third', {'iterations': 0})
+        self.assertEqual(ROUNDS, recordof(vault.file, MASTERKEY)['iters'])
+
+        vault.rekey('fourth', {'iterations': 1500})
+        self.assertEqual(1500, recordof(vault.file, MASTERKEY)['iters'])
+        self.assertEqual([], self.openas(vault.file, None, 'fourth').list())
+
+        vault.rekey('fifth', {})
+        self.assertEqual(1500, recordof(vault.file, MASTERKEY)['iters'])
+
+    def test_rekey_refuses_a_bad_passphrase_or_iteration_count_and_changes_nothing(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+        before = readbytes(vault.file)
+
+        nopass = 'sekreto: minivault: a rekey needs a passphrase'
+        self.assertEqual(nopass, self.refusal(vault.rekey, ''))
+        self.assertEqual(nopass, self.refusal(vault.rekey, None))
+        self.assertEqual(nopass, self.refusal(vault.rekey, 42))
+
+        badrounds = ('sekreto: minivault: rekey iterations must be a whole number '
+                     'from 1 to 4294967295')
+        for iterations in [-1, 1.5, 2 ** 32, float('nan'), '1000', True]:
+            self.assertEqual(badrounds,
+                             self.refusal(vault.rekey, 'new-master', {'iterations': iterations}),
+                             repr(iterations))
+
+        self.assertEqual(before, readbytes(vault.file))
+        self.assertEqual('tok01', vault.get('api.token'))
+
+    def test_rekey_through_a_wrong_passphrase_raises_and_writes_nothing(self):
+        vault = self.fresh()
+        before = readbytes(vault.file)
+
+        self.assertEqual(WRONG(MASTERKEY),
+                         self.refusal(self.openas(vault.file, None, 'not it').rekey, 'mine now'))
+        self.assertEqual(before, readbytes(vault.file))
+
+    def test_a_handle_keeps_working_after_its_own_rekey_and_the_old_passphrase_raises(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+
+        other = self.openas(vault.file, None, MASTER)
+        self.assertEqual('tok01', other.get('api.token'))
+
+        vault.rekey('new-master')
+
+        self.assertEqual('tok01', vault.get('api.token'))
+        vault.set('db.pass', 'hunter2')
+        vault.close()
+        self.assertEqual('hunter2', vault.get('db.pass'))
+
+        # A RAISE, never a miss: a vault that missed here would send a chain
+        # on to a weaker store.
+        self.assertEqual(WRONG(MASTERKEY), self.refusal(other.get, 'api.token'))
+        self.assertEqual(WRONG(MASTERKEY),
+                         self.refusal(self.openas(vault.file, None, MASTER).has, 'api.token'))
+
+    def test_a_restricted_key_rekeys_itself_read_only_or_not(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+        vault.set('db.pass', 'hunter2')
+        vault.grant({'key': 'ro', 'passphrase': 'ro-pass', 'names': ['api.token']})
+        vault.grant({'key': 'rw', 'passphrase': 'rw-pass', 'names': ['db.pass'],
+                     'write': True})
+        keys = vault.keys()
+
+        readonly = self.openas(vault.file, 'ro', 'ro-pass')
+        readonly.rekey('ro-new')
+        self.assertEqual('tok01', readonly.get('api.token'))
+        self.assertEqual('sekreto: minivault: key ro is read-only',
+                         self.refusal(readonly.set, 'api.token', 'x'))
+
+        writable = self.openas(vault.file, 'rw', 'rw-pass')
+        writable.rekey('rw-new', {'iterations': 1200})
+        writable.set('db.pass', 'rotated')
+
+        self.assertEqual(WRONG('ro'), self.refusal(self.openas(vault.file, 'ro', 'ro-pass').list))
+        self.assertEqual({'key': 'ro', 'master': False, 'write': False, 'grants': ['api.token']},
+                         self.openas(vault.file, 'ro', 'ro-new').open())
+        self.assertEqual(1200, recordof(vault.file, 'rw')['iters'])
+
+        # The master's view is untouched: rekeying needs no root, and the
+        # metadata a master sealed is carried over as it was.
+        self.assertEqual(keys, vault.keys())
+        self.assertEqual('rotated', vault.get('db.pass'))
+        self.assertEqual('tok01', self.openas(vault.file, None, MASTER).get('api.token'))
+
+    def test_rotate_then_rekey_withdraws_every_grant_and_retires_the_passphrase(self):
+        vault = self.fresh()
+        vault.set('api.token', 'tok01')
+        vault.grant({'key': 'ci', 'passphrase': 'ci-pass', 'names': ['api.token']})
+
+        vault.rotate()
+        vault.rekey('new-master')
+
+        self.assertEqual([MASTERKEY], [one['key'] for one in vault.keys()])
+        self.assertEqual('sekreto: minivault: no such key: ci',
+                         self.refusal(self.openas(vault.file, 'ci', 'ci-pass').list))
+        self.assertEqual(WRONG(MASTERKEY), self.refusal(self.openas(vault.file, None, MASTER).list))
+        self.assertEqual('tok01', self.openas(vault.file, None, 'new-master').get('api.token'))
+
     # --- refusals -------------------------------------------------------
 
     def test_a_wrong_passphrase_an_unknown_key_and_a_missing_file_all_refuse(self):
@@ -595,6 +797,35 @@ class TestMiniVault(MiniVaultCase):
             self.assertEqual(['db.pass'], writer.list(), why)
             writer.set('db.pass', 'changed')
             self.assertEqual('changed', master.get('db.pass'), why)
+
+    def test_the_committed_fixture_rekeys_and_only_the_new_passphrase_opens_it(self):
+        names = sorted(one for one in os.listdir(FIXTURES) if one.endswith('.skmv'))
+        self.assertLess(1, len(names))
+
+        for name in names:
+            file = self.copyof(name)
+            why = 'the committed fixture rekeys, and only the new passphrase opens it: ' + name
+
+            self.openas(file, None, FIXTUREMASTER).rekey('fixture-rekeyed')
+
+            self.assertEqual(WRONG(MASTERKEY),
+                             self.refusal(self.openas(file, None, FIXTUREMASTER).list), why)
+            master = self.openas(file, None, 'fixture-rekeyed')
+            self.assertEqual('fixture-deep', master.get('deep.nested.name'), why)
+            self.assertEqual(3, len(master.keys()), why)
+            self.assertEqual('fixture-token',
+                             self.openas(file, 'reader', FIXTUREREADER).get('api.token'), why)
+
+    # THE REKEYED FIXTURE IS THIS PORT'S REKEY OUTPUT, which every port then
+    # reads: each key record carries a salt its base file does not.
+    def test_the_committed_rekeyed_fixture_differs_from_its_base_in_every_salt(self):
+        base = keyrecords(os.path.join(FIXTURES, 'minivault-py.skmv'))
+        rekeyed = keyrecords(os.path.join(FIXTURES, 'minivault-py-rekey.skmv'))
+
+        self.assertEqual([one['id'] for one in base], [one['id'] for one in rekeyed])
+        for index, record in enumerate(rekeyed):
+            self.assertEqual(ROUNDS, record['iters'])
+            self.assertNotEqual(base[index]['salt'], record['salt'])
 
 
 # --- the seam ------------------------------------------------------------

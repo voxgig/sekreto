@@ -130,6 +130,14 @@ differently still meet. The GIL does not make this safe: it is released
 around every file read and write, which is exactly where the two handles
 interleave.
 
+`vault.rekey(passphrase, {'iterations': n})` changes the passphrase of
+the key the handle opened, master or restricted: a fresh salt, the same
+id, role and grants, and every other key and secret left as they were.
+The handle keeps working; the old passphrase raises from then on. This
+port writes `test/fixture/minivault-py-rekey.skmv`, its own
+`minivault-py.skmv` after a `rekey` of each of its three keys, and its
+suite calls `rekey` on a copy of every committed vault.
+
 Ports carrying this kind read each other's files, which
 `tests/test_minivault.py` checks against every committed vault in
 `test/fixture/`, including the one this port wrote:

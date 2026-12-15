@@ -85,6 +85,9 @@ SALTLEN = 16
 #: The PBKDF2-HMAC-SHA256 round count when a caller names none.
 ITERATIONS = 210000
 
+# The format holds a key's round count as a u32.
+ITERMAX = 0xffffffff
+
 #: The key id a vault gets when a caller names none.
 MASTERKEY = 'master'
 
@@ -956,6 +959,51 @@ class MiniVault:
                 'grants': {},
                 'ring': fresh['ring'],
             }
+
+    def rekey(self, passphrase, options=None):
+        """Re-seal THIS key's ring under a new passphrase and a fresh salt.
+
+        Its id, its role, every other key and every secret stay, so it
+        needs no root and a restricted key may rekey itself.
+        """
+        if not isinstance(passphrase, str) or not passphrase:
+            _fail('a rekey needs a passphrase')
+
+        asked = None if options is None else options.get('iterations')
+        if None is not asked and not (
+                isinstance(asked, int) and not isinstance(asked, bool) and
+                0 <= asked <= ITERMAX):
+            _fail('rekey iterations must be a whole number from 1 to ' + str(ITERMAX))
+
+        # Every write on this file, from any handle in this process,
+        # serializes here; see _lockfor.
+        with _lockfor(self._file):
+            vault, opened = self._load()
+            at = next(index for index, one in enumerate(vault['keys'])
+                      if self._keyid == one['id'])
+            record = vault['keys'][at]
+
+            # The ring's own bytes, so that a key's role and grants are
+            # carried over exactly rather than rebuilt from what this
+            # handle derived.
+            plain = _unseal(
+                _kek(self._passphrase, record['salt'], record['iters']),
+                record['ring'], AAD_RING + self._keyid,
+                'wrong passphrase for key ' + self._keyid + ', or a damaged vault')
+
+            iters = record['iters'] if not asked else asked
+            salt = _random(SALTLEN)
+            ring = _seal(_kek(passphrase, salt, iters), plain, AAD_RING + self._keyid)
+
+            # The metadata a master sealed is untouched: it is bound to the
+            # id, which does not change. Save first, adopt second, as
+            # rotate does.
+            vault['keys'][at] = {'id': self._keyid, 'salt': salt, 'iters': iters,
+                                 'ring': ring, 'meta': record['meta']}
+            self._save(vault)
+
+            self._passphrase = passphrase
+            self._opened = dict(opened, ring=ring)
 
     # --- inside ------------------------------------------------------
 
