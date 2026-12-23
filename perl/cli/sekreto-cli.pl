@@ -274,7 +274,9 @@ sub main {
         return 1;
     }
 
-    my $body = eval { JSON::PP->new->decode( $response->{content} ) } || {};
+    # The answer is UTF-8, so what is read from it is encoded again below.
+    my $utf8 = JSON::PP->new->utf8;
+    my $body = eval { $utf8->decode( $response->{content} ) } || {};
 
     # Assembled field by field, not encoded from a hash: Perl hashes have no
     # insertion order, and every port must print the same bytes for
@@ -285,7 +287,7 @@ sub main {
       . ',"lang":' . $json->encode($LANG)
       . ',"source":' . $json->encode($source)
       . ',"store":' . $json->encode($store)
-      . ',"caller":' . $json->encode( $body->{caller} ) . "}\n";
+      . ',"caller":' . $utf8->encode( $body->{caller} ) . "}\n";
 
     return 0;
 }
