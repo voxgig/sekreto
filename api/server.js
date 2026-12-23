@@ -63,11 +63,14 @@ const ESCAPES = [
   0x1f600, 0x6b,                       // U+1F600 k
 ].map((code) => String.fromCodePoint(code)).join('')
 
-app.get('/whoami-escapes', async () => ({
-  ok: true,
-  caller: ESCAPES,
-  when: 'now',
-}))
+// U+1F600 again, as the escaped surrogate pair a server writes when its JSON
+// is ASCII, then l. JSON.stringify writes the character itself, so the body
+// is put together as text.
+const CALLER = JSON.stringify(ESCAPES).slice(0, -1) + '\\ud83d\\ude00l"'
+
+app.get('/whoami-escapes', async (_req, reply) => reply
+  .type('application/json')
+  .send('{"ok":true,"caller":' + CALLER + ',"when":"now"}'))
 
 app.listen({ port: PORT, host: HOST }).then(
   () => console.log('sekreto-api: listening on http://' + HOST + ':' + PORT),
