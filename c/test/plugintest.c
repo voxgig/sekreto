@@ -1160,6 +1160,34 @@ static const char *thefullsetisoneobject(void) {
   return NULL;
 }
 
+/* ---- the JSON reader ----------------------------------------------- */
+
+/* No spec case reaches the reader, so it is asked here. */
+static const char *asurrogatepairisonecharacter(void) {
+  static const char *CASES[][2] = {
+      {"\\ud83d\\ude00", "\xF0\x9F\x98\x80"},
+      {"\\ud83d", "\xEF\xBF\xBD"},
+      {"\\ude00", "\xEF\xBF\xBD"},
+      {"\\ud83d\\n", "\xEF\xBF\xBD\n"},
+      {"\\ud83d\\u0041", "\xEF\xBF\xBD" "A"},
+      {"\\ud83dA", "\xEF\xBF\xBD" "A"},
+      {"\\ud83d\\ud83d\\ude00", "\xEF\xBF\xBD\xF0\x9F\x98\x80"},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(CASES) / sizeof(CASES[0]); index++) {
+    sek_json *read = sek_json_parse(POOL, sek_fmt(POOL, "\"%s\"", CASES[index][0]));
+
+    WHY = same(CASES[index][1], sek_json_asstr(read), CASES[index][0]);
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  return truth(NULL == sek_json_parse(POOL, "\"\\ud83d\\u00\""),
+               "a cut-off escape after a high half was read");
+}
+
 /* ---- the runner ---------------------------------------------------- */
 
 static void runcase(const char *name, checkfn body) {
@@ -1206,6 +1234,7 @@ int main(int argc, char **argv) {
   runcase("corearchive", thecorearchiveneedsnoplugin);
   runcase("oneobject", onepluginneedsonlyitself);
   runcase("fullsetobject", thefullsetisoneobject);
+  runcase("surrogates", asurrogatepairisonecharacter);
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
 

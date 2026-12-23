@@ -494,6 +494,27 @@ func everyspecfieldsurvivestheroundtrip() throws {
   try same(specof(bare).mount, nil, "an absent mount")
 }
 
+// ------------------------------------------------------ the JSON reader
+
+// No spec case reaches the reader, so it is asked here.
+func asurrogatepairisonecharacter() throws {
+  let cases = [
+    ("\\ud83d\\ude00", "\u{1F600}"),
+    ("\\ud83d", "\u{FFFD}"),
+    ("\\ude00", "\u{FFFD}"),
+    ("\\ud83d\\n", "\u{FFFD}\n"),
+    ("\\ud83d\\u0041", "\u{FFFD}A"),
+    ("\\ud83dA", "\u{FFFD}A"),
+    ("\\ud83d\\ud83d\\ude00", "\u{FFFD}\u{1F600}"),
+  ]
+
+  for (escaped, want) in cases {
+    try same(Json.parse("\"" + escaped + "\"").asstr, want, escaped)
+  }
+
+  try same(Json.parse("\"\\ud83d\\u00\"").asstr, nil, "a cut-off escape after a high half")
+}
+
 // ------------------------------------------- the core reaches no plugin
 
 // THE MODULE BOUNDARY IS THE COMPILER'S, and the Makefile is where it is
@@ -667,6 +688,7 @@ func main() -> Int32 {
   testcase("close", closetearsthechaindownandkeepsredaction)
   testcase("fullsetinert", thefullsetisinert)
   testcase("specroundtrip", everyspecfieldsurvivestheroundtrip)
+  testcase("surrogates", asurrogatepairisonecharacter)
   testcase("corebuild", thecoreisbuiltfromsrcalone)
   testcase("coresource", thecorenamesnopluginandreachesnoplatform)
   testcase("corearchive", thecorearchivelinksnoplugin)

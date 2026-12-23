@@ -238,7 +238,19 @@ let () =
      recurse until the stack gives out. *)
   same "deep nesting is refused" None (Json.parse (String.concat "" (List.init 200 (fun _ -> "["))));
   same "a control character is escaped" "\"a\\u0001b\"" (Json.quote "a\001b");
-  same "non-ASCII is not escaped" "\"\xc3\xa9\"" (Json.quote "\xc3\xa9")
+  same "non-ASCII is not escaped" "\"\xc3\xa9\"" (Json.quote "\xc3\xa9");
+
+  let reads (escaped : string) (want : string) : unit =
+    same ("reads " ^ escaped) (Some (Json.Str want)) (Json.parse ("\"" ^ escaped ^ "\""))
+  in
+  reads "\\ud83d\\ude00" "\u{1F600}";
+  reads "\\ud83d" "\u{FFFD}";
+  reads "\\ude00" "\u{FFFD}";
+  reads "\\ud83d\\n" "\u{FFFD}\n";
+  reads "\\ud83d\\u0041" "\u{FFFD}A";
+  reads "\\ud83dA" "\u{FFFD}A";
+  reads "\\ud83d\\ud83d\\ude00" "\u{FFFD}\u{1F600}";
+  same "a cut-off escape after a high half is refused" None (Json.parse "\"\\ud83d\\u00\"")
 
 (* ---- the name-or-address decision, which routes the TLS binding ------- *)
 

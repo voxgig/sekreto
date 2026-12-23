@@ -234,7 +234,33 @@ local function parseword(text, pos, word, value)
   return value, pos + #word
 end
 
-local HEX = '0123456789abcdefABCDEF'
+-- Four hex digits as one UTF-16 code unit.
+local function hexunit(text, pos)
+  local digits = text:match('^%x%x%x%x', pos)
+  if nil == digits then
+    bad('escape')
+  end
+  return tonumber(digits, 16)
+end
+
+-- The rest of a \u escape as one character, and where it ends. A high
+-- surrogate joins the low one escaped after it; a half on its own is U+FFFD.
+local function parseunicode(text, pos)
+  local code = hexunit(text, pos)
+  local at = pos + 4
+
+  if 0xD800 <= code and 0xDBFF >= code and '\\u' == text:sub(at, at + 1) then
+    local low = hexunit(text, at + 2)
+    if 0xDC00 <= low and 0xDFFF >= low then
+      return utf8.char(0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)), at + 6
+    end
+  end
+
+  if 0xD800 <= code and 0xDFFF >= code then
+    code = 0xFFFD
+  end
+  return utf8.char(code), at
+end
 
 local function parsestring(text, pos)
   if '"' ~= text:sub(pos, pos) then
@@ -275,19 +301,7 @@ local function parsestring(text, pos)
       elseif 't' == escape then
         out[#out + 1] = '\t'
       elseif 'u' == escape then
-        local digits = text:sub(at, at + 3)
-        if 4 ~= #digits then
-          bad('escape')
-        end
-        for index = 1, 4 do
-          if nil == HEX:find(digits:sub(index, index), 1, true) then
-            bad('escape')
-          end
-        end
-        -- One UTF-16 code unit, appended as UTF-8. No surrogate-pair
-        -- recombination, in this port or any other.
-        out[#out + 1] = utf8.char(tonumber(digits, 16))
-        at = at + 4
+        out[#out + 1], at = parseunicode(text, at)
       else
         bad('escape')
       end

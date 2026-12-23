@@ -162,19 +162,32 @@ let word (r : reader) (want : string) : unit =
     raise (Json_error (Printf.sprintf "sekreto: json: bad literal at %d" r.at));
   r.at <- r.at + len
 
-(* One code point as UTF-8. `\uXXXX` reads exactly four hex digits and
-   yields one code unit; no port recombines surrogate pairs. *)
-let addutf8 (out : Buffer.t) (code : int) : unit =
-  if code < 0x80 then Buffer.add_char out (Char.chr code)
-  else if code < 0x800 then begin
-    Buffer.add_char out (Char.chr (0xc0 lor (code lsr 6)));
-    Buffer.add_char out (Char.chr (0x80 lor (code land 0x3f)))
+(* Four hex digits as one UTF-16 code unit. *)
+let hexunit (r : reader) (at : int) : int =
+  if at + 4 > String.length r.text then
+    raise (Json_error "sekreto: json: bad unicode escape");
+  try int_of_string ("0x" ^ String.sub r.text at 4)
+  with _ -> raise (Json_error "sekreto: json: bad unicode escape")
+
+(* The rest of a `\u` escape as one character. A high surrogate joins the
+   low one escaped after it; a half on its own is U+FFFD. *)
+let readunicode (r : reader) : Uchar.t =
+  let code = hexunit r r.at in
+  r.at <- r.at + 4;
+
+  let paired =
+    0xd800 <= code && 0xdbff >= code
+    && r.at + 2 <= String.length r.text
+    && "\\u" = String.sub r.text r.at 2
+  in
+  let low = if paired then hexunit r (r.at + 2) else 0 in
+
+  if 0xdc00 <= low && 0xdfff >= low then begin
+    r.at <- r.at + 6;
+    Uchar.of_int (0x10000 + ((code - 0xd800) * 0x400) + (low - 0xdc00))
   end
-  else begin
-    Buffer.add_char out (Char.chr (0xe0 lor (code lsr 12)));
-    Buffer.add_char out (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
-    Buffer.add_char out (Char.chr (0x80 lor (code land 0x3f)))
-  end
+  else if Uchar.is_valid code then Uchar.of_int code
+  else Uchar.rep
 
 let readstring (r : reader) : string =
   if done_ r || '"' <> r.text.[r.at] then
@@ -204,16 +217,7 @@ let readstring (r : reader) : string =
       | 'n' -> Buffer.add_char out '\n'
       | 'r' -> Buffer.add_char out '\r'
       | 't' -> Buffer.add_char out '\t'
-      | 'u' ->
-        if r.at + 4 > String.length r.text then
-          raise (Json_error "sekreto: json: bad unicode escape");
-        let digits = String.sub r.text r.at 4 in
-        let code =
-          try int_of_string ("0x" ^ digits)
-          with _ -> raise (Json_error "sekreto: json: bad unicode escape")
-        in
-        addutf8 out code;
-        r.at <- r.at + 4
+      | 'u' -> Buffer.add_utf_8_uchar out (readunicode r)
       | other -> raise (Json_error (Printf.sprintf "sekreto: json: bad escape [%c]" other))
     end
   done;

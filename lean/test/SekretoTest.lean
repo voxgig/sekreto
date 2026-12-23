@@ -498,6 +498,23 @@ def seamPluginImports : IO Fault := do
         System.FilePath.pathExists
           (System.FilePath.mk ("plugins/SekretoPlugins/" ++ module ++ ".lean"))))))]
 
+-- No spec case reaches the JSON reader, so it is asked here.
+def seamSurrogates : IO Fault := do
+  let reads := fun (escaped wanted : String) =>
+    wants escaped wanted (match Sekreto.Json.parse ("\"" ++ escaped ++ "\"") with
+      | some (.str read) => read
+      | _ => "<refused>")
+
+  return firstfault [
+    reads "\\ud83d\\ude00" "😀",
+    reads "\\ud83d" "\uFFFD",
+    reads "\\ude00" "\uFFFD",
+    reads "\\ud83d\\n" "\uFFFD\n",
+    reads "\\ud83d\\u0041" "\uFFFDA",
+    reads "\\ud83dA" "\uFFFDA",
+    reads "\\ud83d\\ud83d\\ude00" "\uFFFD😀",
+    reads "\\ud83d\\u00" "<refused>"]
+
 structure Seam where
   name : String
   check : IO Fault
@@ -513,7 +530,8 @@ def SEAMS : List Seam := [
   { name := "plugins/replace", check := seamReplace },
   { name := "plugins/close", check := seamClose },
   { name := "plugins/coreimports", check := seamCoreImports },
-  { name := "plugins/pluginimports", check := seamPluginImports }]
+  { name := "plugins/pluginimports", check := seamPluginImports },
+  { name := "json/surrogates", check := seamSurrogates }]
 
 end Seam
 

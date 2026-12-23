@@ -41,6 +41,7 @@
 
 #include "All.hpp"
 #include "Hashicorp.hpp"
+#include "Json.hpp"
 #include "Provider.hpp"
 #include "Providers.hpp"
 #include "Sekreto.hpp"
@@ -794,6 +795,34 @@ void onlyawsneedsadigest() {
   truth(holds(aws, "sekreto::sha256"), "sigv4 needs no digest - the read has no teeth");
 }
 
+// ------------------------------------------------------ the JSON reader
+
+// No spec case reaches the reader, so it is asked here.
+void asurrogatepairisonecharacter() {
+  const std::string half = "\xef\xbf\xbd";
+  const std::string face = "\xf0\x9f\x98\x80";
+
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"\\ud83d\\ude00", face},
+      {"\\ud83d", half},
+      {"\\ude00", half},
+      {"\\ud83d\\n", half + "\n"},
+      {"\\ud83d\\u0041", half + "A"},
+      {"\\ud83dA", half + "A"},
+      {"\\ud83d\\ud83d\\ude00", half + face},
+  };
+
+  sekreto::Json read;
+
+  for (const auto& entry : cases) {
+    truth(sekreto::Json::parse("\"" + entry.first + "\"", read), entry.first + " was refused");
+    same(read.strval, entry.second, entry.first);
+  }
+
+  truth(!sekreto::Json::parse("\"\\ud83d\\u00\"", read),
+        "a cut-off escape after a high half was read");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -821,6 +850,7 @@ int main(int argc, char** argv) {
   testcase("coresource", thecorenamesnoplugin);
   testcase("corearchive", thecorearchiveneedsnoplatform);
   testcase("digest", onlyawsneedsadigest);
+  testcase("surrogates", asurrogatepairisonecharacter);
 
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
 
