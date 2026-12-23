@@ -713,6 +713,27 @@ hexcase = fn ->
   PluginsTest.same("%1B", Sekreto.Plugins.Http.uriescape(<<0x1B>>), "0x1B for the escaper")
 end
 
+# No spec case reaches the JSON reader, so it is asked here.
+surrogates = fn ->
+  for {escaped, want} <- [
+        {~S(\ud83d\ude00), "\u{1F600}"},
+        {~S(\ud83d), "\uFFFD"},
+        {~S(\ude00), "\uFFFD"},
+        {~S(\ud83d\n), "\uFFFD\n"},
+        {~S(\ud83d\u0041), "\uFFFDA"},
+        {~S(\ud83dA), "\uFFFDA"},
+        {~S(\ud83d\ud83d\ude00), "\uFFFD\u{1F600}"}
+      ] do
+    PluginsTest.same({:ok, {:str, want}}, Sekreto.Json.parse(~s("#{escaped}")), escaped)
+  end
+
+  PluginsTest.same(
+    :error,
+    Sekreto.Json.parse(~S("\ud83d\u00")),
+    "a cut-off escape after a high half"
+  )
+end
+
 # ------------------------------------------------------------- the spine
 
 state = {List.first(System.argv()), 0, 0}
@@ -734,6 +755,7 @@ state = PluginsTest.testcase("onepluginreachesitself", onepluginreachesitself, s
 state = PluginsTest.testcase("fullsetondemand", fullsetondemand, state)
 state = PluginsTest.testcase("moduleasplugin", moduleasplugin, state)
 state = PluginsTest.testcase("hexcase", hexcase, state)
+state = PluginsTest.testcase("surrogates", surrogates, state)
 
 {_only, passcount, failcount} = state
 

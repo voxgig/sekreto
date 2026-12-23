@@ -313,7 +313,7 @@ defmodule Sekreto.Json do
               code = 0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00)
               pstr(after_low, [<<code::utf8>> | acc])
             else
-              pstr(after_low, [<<0xFFFD::utf8>>, <<0xFFFD::utf8>> | acc])
+              pstr(rest, [<<0xFFFD::utf8>> | acc])
             end
 
           _other ->
