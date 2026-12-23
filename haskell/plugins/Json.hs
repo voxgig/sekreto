@@ -206,17 +206,36 @@ jstring = walk ""
       'n' -> walk ('\n' : sofar) rest
       'r' -> walk ('\r' : sofar) rest
       't' -> walk ('\t' : sofar) rest
-      -- Exactly four hex digits, appended as one UTF-16 code unit: no
-      -- port recombines surrogate pairs.
-      'u' ->
-        let digits = take 4 rest
-         in if 4 == length digits && all isHexDigit digits
-              then case readHex digits of
-                [(code, "")] -> walk (chr code : sofar) (drop 4 rest)
-                _ -> Nothing
-              else Nothing
+      'u' -> do
+        (char, left) <- unicode rest
+        walk (char : sofar) left
       _ -> Nothing
     walk sofar (head : rest) = walk (head : sofar) rest
+
+-- | The rest of a @\\u@ escape as one character. A high surrogate joins the
+-- low one escaped after it; a half on its own is U+FFFD.
+unicode :: String -> Maybe (Char, String)
+unicode body = do
+  (code, rest) <- hexunit body
+  case rest of
+    ('\\' : 'u' : more)
+      | 0xD800 <= code && 0xDBFF >= code,
+        Just (low, left) <- hexunit more,
+        0xDC00 <= low && 0xDFFF >= low ->
+          Just (chr (0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)), left)
+    _
+      | 0xD800 <= code && 0xDFFF >= code -> Just ('\xFFFD', rest)
+      | otherwise -> Just (chr code, rest)
+
+-- | Four hex digits as one UTF-16 code unit.
+hexunit :: String -> Maybe (Int, String)
+hexunit body
+  | 4 == length digits && all isHexDigit digits,
+    [(code, "")] <- readHex digits =
+      Just (code, rest)
+  | otherwise = Nothing
+  where
+    (digits, rest) = splitAt 4 body
 
 -- | A number, handed to the platform's float reader. A non-finite result -
 -- @1e999@ parses to infinity - is refused: JSON has no infinity, and one

@@ -264,8 +264,7 @@ char *sek_json_quote(sek_pool *pool, const char *text) {
       if (0x20 > ch) {
         sek_buf_addfmt(&out, "\\u%04x", (unsigned)ch);
       } else {
-        /* Non-ASCII is not escaped: the bytes are already UTF-8 and
-         * escaping them would need surrogate arithmetic no port does. */
+        /* Non-ASCII is not escaped: the bytes are already UTF-8. */
         sek_buf_addch(&out, (char)ch);
       }
       break;
@@ -372,17 +371,20 @@ static int readword(reader *rd, const char *word) {
   return 1;
 }
 
-/* One UTF-16 code unit as UTF-8. No surrogate-pair recombination, in this
- * port or any other: a lone surrogate is written as-is, which keeps every
- * port byte-identical on an input none of them should ever see. */
-static void addunit(sek_buf *out, unsigned code) {
+/* One code point as UTF-8. */
+static void addutf8(sek_buf *out, unsigned code) {
   if (0x80 > code) {
     sek_buf_addch(out, (char)code);
   } else if (0x800 > code) {
     sek_buf_addch(out, (char)(0xC0 | (code >> 6)));
     sek_buf_addch(out, (char)(0x80 | (code & 0x3F)));
-  } else {
+  } else if (0x10000 > code) {
     sek_buf_addch(out, (char)(0xE0 | (code >> 12)));
+    sek_buf_addch(out, (char)(0x80 | ((code >> 6) & 0x3F)));
+    sek_buf_addch(out, (char)(0x80 | (code & 0x3F)));
+  } else {
+    sek_buf_addch(out, (char)(0xF0 | (code >> 18)));
+    sek_buf_addch(out, (char)(0x80 | ((code >> 12) & 0x3F)));
     sek_buf_addch(out, (char)(0x80 | ((code >> 6) & 0x3F)));
     sek_buf_addch(out, (char)(0x80 | (code & 0x3F)));
   }
@@ -399,6 +401,45 @@ static int hexdigit(char ch) {
     return ch - 'A' + 10;
   }
   return -1;
+}
+
+/* Four hex digits as one UTF-16 code unit, or -1. */
+static int hexunit(const reader *rd, size_t at) {
+  int code = 0;
+  size_t step;
+
+  if (rd->len < at + 4) {
+    return -1;
+  }
+  for (step = 0; step < 4; step++) {
+    int digit = hexdigit(rd->text[at + step]);
+    if (0 > digit) {
+      return -1;
+    }
+    code = code * 16 + digit;
+  }
+  return code;
+}
+
+/* The rest of a \u escape as one code point, or -1. A high surrogate joins
+ * the low one escaped after it; a half on its own is U+FFFD. */
+static int readunicode(reader *rd) {
+  int code = hexunit(rd, rd->at);
+
+  if (0 > code) {
+    return -1;
+  }
+  rd->at += 4;
+
+  if (0xD800 <= code && 0xDBFF >= code && 0 == strncmp(rd->text + rd->at, "\\u", 2)) {
+    int low = hexunit(rd, rd->at + 2);
+    if (0xDC00 <= low && 0xDFFF >= low) {
+      rd->at += 6;
+      return 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00);
+    }
+  }
+
+  return 0xD800 <= code && 0xDFFF >= code ? 0xFFFD : code;
 }
 
 static char *readstring(reader *rd) {
@@ -454,22 +495,12 @@ static char *readstring(reader *rd) {
         sek_buf_addch(&out, '\t');
         break;
       case 'u': {
-        unsigned code = 0;
-        int step;
-        if (rd->len - rd->at < 4) {
+        int code = readunicode(rd);
+        if (0 > code) {
           rd->bad = 1;
           return NULL;
         }
-        for (step = 0; step < 4; step++) {
-          int digit = hexdigit(rd->text[rd->at + (size_t)step]);
-          if (0 > digit) {
-            rd->bad = 1;
-            return NULL;
-          }
-          code = (code << 4) | (unsigned)digit;
-        }
-        rd->at += 4;
-        addunit(&out, code);
+        addutf8(&out, (unsigned)code);
         break;
       }
       default:

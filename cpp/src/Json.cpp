@@ -171,20 +171,64 @@ struct Reader {
     return Json();
   }
 
-  // A UTF-16 code unit, appended as UTF-8. No surrogate-pair
-  // recombination, in this port or in any other: a lone surrogate is
-  // encoded as it stands rather than guessed at.
+  // A code point, appended as UTF-8.
   void utf8(unsigned int code, std::string& out) {
     if (0x80 > code) {
       out.push_back(static_cast<char>(code));
     } else if (0x800 > code) {
       out.push_back(static_cast<char>(0xc0 | (code >> 6)));
       out.push_back(static_cast<char>(0x80 | (code & 0x3f)));
-    } else {
+    } else if (0x10000 > code) {
       out.push_back(static_cast<char>(0xe0 | (code >> 12)));
       out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3f)));
       out.push_back(static_cast<char>(0x80 | (code & 0x3f)));
+    } else {
+      out.push_back(static_cast<char>(0xf0 | (code >> 18)));
+      out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3f)));
+      out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3f)));
+      out.push_back(static_cast<char>(0x80 | (code & 0x3f)));
     }
+  }
+
+  // Four hex digits as one UTF-16 code unit.
+  bool hexunit(size_t from, unsigned int& code) const {
+    if (from + 4 > text.size()) return false;
+
+    code = 0;
+    for (size_t step = 0; step < 4; step++) {
+      char digit = text[from + step];
+      unsigned int val = 0;
+      if ('0' <= digit && '9' >= digit) {
+        val = static_cast<unsigned int>(digit - '0');
+      } else if ('a' <= digit && 'f' >= digit) {
+        val = static_cast<unsigned int>(digit - 'a' + 10);
+      } else if ('A' <= digit && 'F' >= digit) {
+        val = static_cast<unsigned int>(digit - 'A' + 10);
+      } else {
+        return false;
+      }
+      code = (code << 4) | val;
+    }
+    return true;
+  }
+
+  // The rest of a \u escape as one code point. A high surrogate joins the
+  // low one escaped after it; a half on its own is U+FFFD.
+  bool unicode(unsigned int& code) {
+    if (!hexunit(pos, code)) return false;
+    pos += 4;
+
+    if (0xd800 > code || 0xdfff < code) return true;
+
+    unsigned int low = 0;
+    if (0xdbff >= code && 0 == text.compare(pos, 2, "\\u") && hexunit(pos + 2, low) &&
+        0xdc00 <= low && 0xdfff >= low) {
+      pos += 6;
+      code = 0x10000 + (code - 0xd800) * 0x400 + (low - 0xdc00);
+    } else {
+      code = 0xfffd;
+    }
+    return true;
   }
 
   bool string(std::string& out) {
@@ -226,27 +270,11 @@ struct Reader {
         case 'r': out.push_back('\r'); break;
         case 't': out.push_back('\t'); break;
         case 'u': {
-          if (pos + 4 > text.size()) {
+          unsigned int code = 0;
+          if (!unicode(code)) {
             ok = false;
             return false;
           }
-          unsigned int code = 0;
-          for (int step = 0; step < 4; step++) {
-            char digit = text[pos + static_cast<size_t>(step)];
-            unsigned int val = 0;
-            if ('0' <= digit && '9' >= digit) {
-              val = static_cast<unsigned int>(digit - '0');
-            } else if ('a' <= digit && 'f' >= digit) {
-              val = static_cast<unsigned int>(digit - 'a' + 10);
-            } else if ('A' <= digit && 'F' >= digit) {
-              val = static_cast<unsigned int>(digit - 'A' + 10);
-            } else {
-              ok = false;
-              return false;
-            }
-            code = (code << 4) | val;
-          }
-          pos += 4;
           utf8(code, out);
           break;
         }

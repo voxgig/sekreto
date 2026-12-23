@@ -230,17 +230,29 @@ private def readnum (span : List Char) : Option Float :=
       if value.isNaN || value.isInf then none
       else some (if negative then -value else value)
 
-/-- Read four hex digits as one UTF-16 code unit. No surrogate-pair
-recombination, in this port or any other. -/
-private def readhex4 (chars : List Char) : Option (Char × List Char) :=
+/-- Read four hex digits as one UTF-16 code unit. -/
+private def readhex4 (chars : List Char) : Option (Nat × List Char) :=
   match chars with
   | a :: b :: c :: d :: rest => do
     let ha ← hexdigit a
     let hb ← hexdigit b
     let hc ← hexdigit c
     let hd ← hexdigit d
-    some (Char.ofNat (((ha * 16 + hb) * 16 + hc) * 16 + hd), rest)
+    some (((ha * 16 + hb) * 16 + hc) * 16 + hd, rest)
   | _ => none
+
+/-- Read the rest of a `\u` escape as one character. A high surrogate joins
+the low one escaped after it; a half on its own is U+FFFD. -/
+private def readunicode (chars : List Char) : Option (Char × List Char) := do
+  let (code, rest) ← readhex4 chars
+  if 0xD800 ≤ code && code ≤ 0xDBFF then
+    if let '\\' :: 'u' :: more := rest then
+      if let some (low, left) := readhex4 more then
+        if 0xDC00 ≤ low && low ≤ 0xDFFF then
+          return (Char.ofNat (0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)), left)
+  if 0xD800 ≤ code && code ≤ 0xDFFF then
+    return ('\uFFFD', rest)
+  return (Char.ofNat code, rest)
 
 private partial def readstr (chars : List Char) (out : String) : Option (String × List Char) :=
   match chars with
@@ -256,7 +268,7 @@ private partial def readstr (chars : List Char) (out : String) : Option (String 
     else if 'r' == escape then readstr rest (out.push '\r')
     else if 't' == escape then readstr rest (out.push '\t')
     else if 'u' == escape then
-      match readhex4 rest with
+      match readunicode rest with
       | some (ch, more) => readstr more (out.push ch)
       | none => none
     else none

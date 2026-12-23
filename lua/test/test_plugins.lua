@@ -577,6 +577,25 @@ testcase('a module passed as a plugin is refused', function()
   end, 'sekreto: not a plugin definition: true', 'a boolean')
 end)
 
+-- No spec case reaches the JSON reader, so it is asked here.
+testcase('an escaped surrogate pair is one character', function()
+  local json = require('sekreto.plugins.json')
+
+  for _, case in ipairs({
+    { '\\ud83d\\ude00', '\u{1F600}' },
+    { '\\ud83d', '\u{FFFD}' },
+    { '\\ude00', '\u{FFFD}' },
+    { '\\ud83d\\n', '\u{FFFD}\n' },
+    { '\\ud83d\\u0041', '\u{FFFD}A' },
+    { '\\ud83dA', '\u{FFFD}A' },
+    { '\\ud83d\\ud83d\\ude00', '\u{FFFD}\u{1F600}' },
+  }) do
+    same(json.parse('"' .. case[1] .. '"'), case[2], case[1])
+  end
+
+  same(json.parse('"\\ud83d\\u00"'), nil, 'a cut-off escape after a high half')
+end)
+
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')
 
 os.exit(0 == FAILCOUNT and 0 or 1)

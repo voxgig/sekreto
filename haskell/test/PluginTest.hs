@@ -33,6 +33,7 @@ import Data.Maybe (isJust)
 import Defs (Definition (..))
 import Hashicorp (hashicorp)
 import qualified Host as Plugin
+import Json (Json (..), parse)
 import Provider (Provider (..), SekretoError (..))
 import Providers
   ( ProviderSpec (..),
@@ -458,6 +459,24 @@ theslottableisemptyafteraconstruction = do
                                      optproviders = [emptyspec {speckind = "leaky"}]})
   same "CONTROL: a definition with no close leaks its slot" 1 =<< heldslots
 
+-- ------------------------------------------------------ the JSON reader
+
+-- No spec case reaches the reader, so it is asked here.
+asurrogatepairisonecharacter :: IO ()
+asurrogatepairisonecharacter = do
+  mapM_
+    (\(escaped, want) -> same escaped (Just (JStr want)) (parse ("\"" ++ escaped ++ "\"")))
+    [ ("\\ud83d\\ude00", "\x1F600"),
+      ("\\ud83d", "\xFFFD"),
+      ("\\ude00", "\xFFFD"),
+      ("\\ud83d\\n", "\xFFFD\n"),
+      ("\\ud83d\\u0041", "\xFFFD\&A"),
+      ("\\ud83dA", "\xFFFD\&A"),
+      ("\\ud83d\\ud83d\\ude00", "\xFFFD\x1F600")
+    ]
+
+  same "a cut-off escape after a high half" Nothing (parse "\"\\ud83d\\u00\"")
+
 -- --------------------------------------------------- the built artifact
 
 -- | One claim of test/checkcore.py, which reads `nm` rather than the
@@ -517,6 +536,7 @@ main = do
   check "the full set is built on demand" thefullsetisbuiltondemand
   check "a definition that is not a provider plugin is refused" adefinitionthatisnotaproviderpluginisrefused
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
+  check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
   check "the core imports no plugin" (artifact "core")
   check "one plugin imports only itself" (artifact "one")
   check "the core reaches no socket, no TLS and no child process" (artifact "platform")

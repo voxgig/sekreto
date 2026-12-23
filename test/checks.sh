@@ -347,12 +347,16 @@ check() {
 # and NO LANG is set on purpose: a library's output must not depend on how
 # the caller was started, and LC_ALL=C.UTF-8 is exactly what hid the JVM
 # and haskell faults.
+#
+# The caller holds U+1F600 twice, as itself and as an escaped surrogate pair,
+# and a reader must make the same character of both. Half a pair is not sent:
+# the standard libraries the ports read JSON with do not agree on it.
 check_escapes() {
   local lang=$1
   local cmd
   cmd=$(cli_cmd "$lang")
 
-  local caller="a<b>c&d\\\"e\\\\f/g\\u001fhéi☃j😀k"
+  local caller="a<b>c&d\\\"e\\\\f/g\\u001fhéi☃j😀k😀l"
   local want="{\"ok\":true,\"lang\":\"$lang\",\"source\":\"env\",\"store\":\"\",\"caller\":\"$caller\"}"
 
   local out rc

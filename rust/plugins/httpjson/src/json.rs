@@ -236,20 +236,34 @@ fn string(chars: &[char], at: &mut usize) -> Option<String> {
             't' => out.push('\t'),
             'b' => out.push('\u{0008}'),
             'f' => out.push('\u{000c}'),
-            'u' => {
-                if *at + 4 > chars.len() {
-                    return None;
-                }
-                let hex: String = chars[*at..*at + 4].iter().collect();
-                *at += 4;
-                let code = u32::from_str_radix(&hex, 16).ok()?;
-                out.push(char::from_u32(code)?);
-            }
+            'u' => out.push(unicode(chars, at)?),
             _ => out.push(next),
         }
     }
 
     None
+}
+
+/// The rest of a `\u` escape as one character. A high surrogate joins the
+/// low one escaped after it; a half on its own is U+FFFD.
+fn unicode(chars: &[char], at: &mut usize) -> Option<char> {
+    let mut code = hexunit(chars, *at)?;
+    *at += 4;
+
+    if (0xd800..=0xdbff).contains(&code) && chars[*at..].starts_with(&['\\', 'u']) {
+        if let Some(low @ 0xdc00..=0xdfff) = hexunit(chars, *at + 2) {
+            *at += 6;
+            code = 0x10000 + (code - 0xd800) * 0x400 + (low - 0xdc00);
+        }
+    }
+
+    Some(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER))
+}
+
+/// The hex digits of one UTF-16 code unit.
+fn hexunit(chars: &[char], at: usize) -> Option<u32> {
+    let digits: String = chars.get(at..at + 4)?.iter().collect();
+    u32::from_str_radix(&digits, 16).ok()
 }
 
 fn number(chars: &[char], at: &mut usize) -> Option<Json> {
@@ -272,7 +286,7 @@ fn number(chars: &[char], at: &mut usize) -> Option<Json> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{parse, Json};
 
     #[test]
     fn deep_nesting_does_not_overflow() {
@@ -287,5 +301,25 @@ mod tests {
         assert!(parse("1e999").is_none());
         assert!(parse("[1e999]").is_none());
         assert!(parse("5").is_some());
+    }
+
+    #[test]
+    fn a_surrogate_pair_is_one_character() {
+        let cases = [
+            (r"\ud83d\ude00", "\u{1f600}"),
+            (r"\ud83d", "\u{fffd}"),
+            (r"\ude00", "\u{fffd}"),
+            (r"\ud83d\n", "\u{fffd}\n"),
+            (r"\ud83d\u0041", "\u{fffd}A"),
+            (r"\ud83dA", "\u{fffd}A"),
+            (r"\ud83d\ud83d\ude00", "\u{fffd}\u{1f600}"),
+        ];
+
+        for (escaped, want) in cases {
+            let read = parse(&format!("\"{}\"", escaped));
+            assert_eq!(read, Some(Json::Str(want.to_string())), "{}", escaped);
+        }
+
+        assert!(parse(r#""\ud83d\u00""#).is_none());
     }
 }

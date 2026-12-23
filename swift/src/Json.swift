@@ -375,18 +375,36 @@ public indirect enum Json {
         case "r": out.append("\r")
         case "t": out.append("\t")
         case "u":
-          guard at + 4 <= text.count else { return nil }
-          let digits = String(text[at..<(at + 4)])
-          at += 4
-          guard let code = UInt32(digits, radix: 16), let scalar = Unicode.Scalar(code) else {
-            return nil
-          }
+          guard let scalar = unicode() else { return nil }
           out.append(Character(scalar))
         default: return nil
         }
       }
 
       return nil
+    }
+
+    /// The rest of a `\u` escape as one scalar. A high surrogate joins the
+    /// low one escaped after it; a half on its own is U+FFFD.
+    mutating func unicode() -> Unicode.Scalar? {
+      guard var code = hexunit(at) else { return nil }
+      at += 4
+
+      if 0xD800 <= code, 0xDBFF >= code, at + 1 < text.count,
+        "\\" == text[at], "u" == text[at + 1],
+        let low = hexunit(at + 2), 0xDC00 <= low, 0xDFFF >= low
+      {
+        at += 6
+        code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+      }
+
+      return Unicode.Scalar(code) ?? "\u{FFFD}"
+    }
+
+    /// Four hex digits as one UTF-16 code unit.
+    func hexunit(_ from: Int) -> UInt32? {
+      guard from + 4 <= text.count else { return nil }
+      return UInt32(String(text[from..<(from + 4)]), radix: 16)
     }
 
     mutating func num() -> Json? {
