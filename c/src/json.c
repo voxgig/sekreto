@@ -233,6 +233,7 @@ double sek_numread(const char *text, char **stop) {
   size_t nwhole;
   size_t npart;
   size_t len;
+  size_t size;
   long long exp = 0;
   char fixed[64];
   char *digits = fixed;
@@ -283,9 +284,9 @@ double sek_numread(const char *text, char **stop) {
     }
   }
 
-  len = nwhole + npart + 32;
-  if (sizeof(fixed) < len) {
-    digits = (char *)malloc(len);
+  size = nwhole + npart + 32;
+  if (sizeof(fixed) < size) {
+    digits = (char *)malloc(size);
     if (NULL == digits) {
       return 0;
     }
@@ -301,7 +302,7 @@ double sek_numread(const char *text, char **stop) {
     memcpy(digits + len, part, npart);
     len += npart;
   }
-  sprintf(digits + len, "e%lld", exp - (long long)npart);
+  snprintf(digits + len, size - len, "e%lld", exp - (long long)npart);
 
   val = strtod(digits, NULL);
 
@@ -320,13 +321,13 @@ double sek_numread(const char *text, char **stop) {
 static double scaled(unsigned long long mant, int scale) {
   char text[48];
 
-  sprintf(text, "%llue%d", mant, scale);
+  snprintf(text, sizeof(text), "%llue%d", mant, scale);
   return strtod(text, NULL);
 }
 
 /* The fewest digits that read back as val, laid out as JavaScript's
  * String(val) lays them out, with '.' for the point whatever the locale. */
-static void shortest(char *out, double val) {
+static void shortest(char *out, size_t size, double val) {
   double mag = fabs(val);
   char text[48];
   char digits[24];
@@ -364,7 +365,7 @@ static void shortest(char *out, double val) {
     }
   }
 
-  ndigits = sprintf(digits, "%llu", mant);
+  ndigits = snprintf(digits, sizeof(digits), "%llu", mant);
   point = scale + ndigits;
   while (1 < ndigits && '0' == digits[ndigits - 1]) {
     ndigits--;
@@ -402,7 +403,8 @@ static void shortest(char *out, double val) {
         out[len++] = digits[index];
       }
     }
-    len += sprintf(out + len, "e%c%d", 1 > point ? '-' : '+', abs(point - 1));
+    len += snprintf(out + len, size - (size_t)len, "e%c%d", 1 > point ? '-' : '+',
+                    abs(point - 1));
   }
 
   out[len] = '\0';
@@ -425,7 +427,7 @@ char *sek_numstr(sek_pool *pool, double val) {
     return sek_strdup(pool, buf);
   }
 
-  shortest(buf, val);
+  shortest(buf, sizeof(buf), val);
   return sek_strdup(pool, buf);
 }
 
