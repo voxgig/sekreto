@@ -136,20 +136,51 @@ namespace Voxgig.Sekreto
     /// </summary>
     public class MemoryProvider : IProvider
     {
-        private readonly Dictionary<string, object> values;
+        private readonly Func<string, object> find;
         private readonly string prefix;
 
-        public MemoryProvider(Dictionary<string, object> values, string prefix = null)
+        /// <param name="values">Any dictionary keyed by string. Anything
+        /// else holds no value, as in the canonical port, where a name
+        /// looked up on a string or a list is simply not there.</param>
+        /// <param name="prefix">Prepended to each key, as for `env`.</param>
+        public MemoryProvider(object values, string prefix = null)
         {
-            this.values = values ?? new Dictionary<string, object>();
+            this.find = Finder(values);
             this.prefix = prefix;
         }
 
         public string Lookup(string name)
         {
-            return values.TryGetValue(Names.EnvKey(name, prefix), out object found) && null != found
-                ? Convert.ToString(found)
-                : null;
+            object found = find(Names.EnvKey(name, prefix));
+
+            return null != found ? Convert.ToString(found) : null;
+        }
+
+        // A `Dictionary<string, string>` is no `Dictionary<string, object>`
+        // to C#, so each shape is named. The dictionary is asked on every
+        // lookup, not copied: a value set later is found.
+        private static Func<string, object> Finder(object values)
+        {
+            switch (values)
+            {
+                case IDictionary<string, object> map:
+                    return key => map.TryGetValue(key, out object found) ? found : null;
+
+                case IReadOnlyDictionary<string, object> map:
+                    return key => map.TryGetValue(key, out object found) ? found : null;
+
+                case IDictionary<string, string> map:
+                    return key => map.TryGetValue(key, out string found) ? found : null;
+
+                case IReadOnlyDictionary<string, string> map:
+                    return key => map.TryGetValue(key, out string found) ? found : null;
+
+                case System.Collections.IDictionary map:
+                    return key => map.Contains(key) ? map[key] : null;
+
+                default:
+                    return key => null;
+            }
         }
 
         public string Describe()
@@ -469,7 +500,7 @@ namespace Voxgig.Sekreto
 
                 ProviderPlugin("memory", spec =>
                     new MemoryProvider(
-                        spec.GetValueOrDefault("values") as Dictionary<string, object>,
+                        spec.GetValueOrDefault("values"),
                         Text(spec.GetValueOrDefault("prefix")))),
 
                 ProviderPlugin("dotenv", spec =>

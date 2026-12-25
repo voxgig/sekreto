@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,18 +62,28 @@ public final class Builtins {
    * denied, an unreadable mount, a failing disk - is an ERROR, because
    * returning a miss there falls silently through to a weaker store.
    *
-   * <p>Asked of the directory, not of the file. The obvious spelling,
-   * {@code !Files.exists(file)}, is wrong in exactly the case the rule exists
-   * for: {@code Files.exists} is "did checkAccess throw", so it answers
-   * <em>false</em> for an {@code AccessDeniedException} and turned a locked
-   * directory - the canonical "unreadable mount" - into a miss. A path whose
-   * parent is a plain file (ENOTDIR) really is "no secrets here", and that is
-   * what this asks. The reason string is not consulted: it comes from the C
-   * library's strerror and follows the machine's locale.
+   * <p>Asked of the directories above the file, not of the file. The obvious
+   * spelling, {@code !Files.exists(file)}, is wrong in exactly the case the
+   * rule exists for: {@code Files.exists} is "did checkAccess throw", so it
+   * answers <em>false</em> for an {@code AccessDeniedException} and turned a
+   * locked directory - the canonical "unreadable mount" - into a miss.
+   * {@code Files.isDirectory} answers false the same way, for a directory it
+   * could not reach. A path through a plain file (ENOTDIR) really is "no
+   * secrets here", and the nearest directory entry the system will describe
+   * says whether this is one. The reason string is not consulted: it comes
+   * from the C library's strerror and follows the machine's locale.
    */
   static boolean absent(Path file) {
-    Path dir = file.getParent();
-    return null != dir && !Files.isDirectory(dir);
+    for (Path at = file.getParent(); null != at; at = at.getParent()) {
+      try {
+        return !Files.readAttributes(at, BasicFileAttributes.class).isDirectory();
+      } catch (NoSuchFileException err) {
+        return true;
+      } catch (IOException err) {
+        // Not reached either: the one above it decides.
+      }
+    }
+    return false;
   }
 
   /** Environment variables: `api.token` from `API_TOKEN`. */

@@ -224,6 +224,10 @@ test: build check-core check-tls check-decls
 seam: build vaulttest
 	$(CC) $(CFLAGS) $(INCLUDES) -o build/sekretoseam test/plugintest.c $(LIBS) $(LDLIBS)
 	SEKRETO_CC="$(CC)" SEKRETO_CFLAGS="$(CFLAGS) $(INCLUDES)" ./build/sekretoseam $(CASE)
+# The second run is in a locale with a decimal comma: a store's numbers are
+# read and written the same way in every one.
+	SEKRETO_CC="$(CC)" SEKRETO_CFLAGS="$(CFLAGS) $(INCLUDES)" \
+	  ../tools/comma_locale.sh ./build/sekretoseam $(CASE)
 
 # The mini vault, which the shared spec cannot carry until every port
 # ships the kind, and the committed files every port reads.

@@ -405,9 +405,10 @@ make build
   named", SecretSpec's `Secret 'KEY' not found` and an absent file or
   directory mean *this store does not hold it*, so the chain carries on. A
   locked vault, a rejected token, an unreachable host or an undecodable
-  payload raises. Absence of a file is asked of the DIRECTORY, not through
-  an existence predicate, which answers false for a permission error and
-  would turn a locked mount into a miss.
+  payload raises. Absence of a file is asked of the nearest directory on its
+  path that the system will describe, not through an existence predicate,
+  which answers false for a permission error and would turn a locked mount
+  into a miss.
 - **Names are split with `String.splitOn "."`,** which keeps trailing
   empties, so `a.` is two segments and not a valid one-segment name. Each
   segment is matched by a character scan rather than a pattern: `$` in

@@ -12,6 +12,76 @@ namespace {
 // must not walk the stack off the end.
 const int MAXDEPTH = 128;
 
+// Past every double in either direction, and small enough to add to.
+const long long EXPONENT_MAX = 100000000;
+
+size_t digitrun(const char* text) {
+  size_t len = 0;
+  while ('0' <= text[len] && '9' >= text[len]) len++;
+  return len;
+}
+
+// mant * 10^scale: text with no decimal point, as numread makes.
+double scaled(unsigned long long mant, int scale) {
+  return std::strtod((std::to_string(mant) + "e" + std::to_string(scale)).c_str(), nullptr);
+}
+
+// The fewest digits that read back as val, laid out as JavaScript's
+// String(val) lays them out, with '.' for the point whatever the locale.
+std::string shortest(double val) {
+  double mag = std::fabs(val);
+  unsigned long long mant = 0;
+  int scale = 0;
+
+  for (int prec = 0; prec < 17; prec++) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.*e", prec, mag);
+
+    const char* at = text;
+    mant = 0;
+    for (; 'e' != *at; at++) {
+      if ('0' <= *at && '9' >= *at) {
+        mant = mant * 10 + static_cast<unsigned long long>(*at - '0');
+      }
+    }
+    scale = std::atoi(at + 1) - prec;
+
+    double read = scaled(mant, scale);
+    if (read == mag) break;
+
+    // The nearest text of this length is not always one that reads back:
+    // the doubles below a power of two lie closer than those above it, so
+    // the text one step the other way may, where the nearest does not.
+    unsigned long long near = read < mag ? mant + 1 : mant - 1;
+    if (scaled(near, scale) == mag) {
+      mant = near;
+      break;
+    }
+  }
+
+  std::string digits = std::to_string(mant);
+  int point = scale + static_cast<int>(digits.size());
+  while (1 < digits.size() && '0' == digits.back()) digits.pop_back();
+  int ndigits = static_cast<int>(digits.size());
+
+  std::string out = val < 0 ? "-" : "";
+
+  if (ndigits <= point && 21 >= point) {
+    out += digits + std::string(static_cast<size_t>(point - ndigits), '0');
+  } else if (0 < point && 21 >= point) {
+    out += digits.substr(0, static_cast<size_t>(point)) + "." +
+           digits.substr(static_cast<size_t>(point));
+  } else if (-6 < point && 0 >= point) {
+    out += "0." + std::string(static_cast<size_t>(-point), '0') + digits;
+  } else {
+    out += digits.substr(0, 1);
+    if (1 < ndigits) out += "." + digits.substr(1);
+    out += (1 > point ? "e-" : "e+") + std::to_string(std::abs(point - 1));
+  }
+
+  return out;
+}
+
 struct Reader {
   const std::string& text;
   size_t pos = 0;
@@ -309,7 +379,7 @@ struct Reader {
     std::string span = text.substr(start, pos - start);
 
     char* stop = nullptr;
-    double val = std::strtod(span.c_str(), &stop);
+    double val = Json::numread(span.c_str(), &stop);
 
     // A span the float parser did not consume whole is not a number, and
     // 1e999 parses to infinity - which JSON has no literal for and which
@@ -446,8 +516,56 @@ std::string Json::quote(const std::string& text) {
   return out;
 }
 
+// strtod takes the decimal point from the process's locale, so it is given
+// the digits with no point and an exponent that makes up for it.
+double Json::numread(const char* text, char** stop) {
+  if (nullptr != stop) *stop = const_cast<char*>(text);
+
+  const char* at = text;
+  while (' ' == *at || ('\t' <= *at && '\r' >= *at)) at++;
+
+  bool minus = '-' == *at;
+  if (minus || '+' == *at) at++;
+
+  const char* whole = at;
+  size_t nwhole = digitrun(whole);
+  const char* part = '.' == whole[nwhole] ? whole + nwhole + 1 : nullptr;
+  size_t npart = nullptr == part ? 0 : digitrun(part);
+
+  if (0 == nwhole + npart) return 0;
+
+  at = nullptr == part ? whole + nwhole : part + npart;
+
+  long long exp = 0;
+  if ('e' == *at || 'E' == *at) {
+    const char* power = at + 1;
+    bool less = '-' == *power;
+    if (less || '+' == *power) power++;
+
+    if (0 < digitrun(power)) {
+      for (; '0' <= *power && '9' >= *power; power++) {
+        if (EXPONENT_MAX > exp) exp = exp * 10 + (*power - '0');
+      }
+      exp = less ? -exp : exp;
+      at = power;
+    }
+  }
+
+  std::string digits = minus ? "-" : "";
+  digits.append(whole, nwhole);
+  if (0 < npart) digits.append(part, npart);
+  digits += "e" + std::to_string(exp - static_cast<long long>(npart));
+
+  if (nullptr != stop) *stop = const_cast<char*>(at);
+
+  return std::strtod(digits.c_str(), nullptr);
+}
+
 std::string Json::numstr(double val) {
   if (!std::isfinite(val)) return "null";
+
+  // A minus zero is still zero.
+  if (0 == val) return "0";
 
   if (val == std::floor(val) && 9007199254740992.0 > std::fabs(val)) {
     char buf[32];
@@ -455,18 +573,7 @@ std::string Json::numstr(double val) {
     return buf;
   }
 
-  char buf[40];
-  std::snprintf(buf, sizeof(buf), "%.17g", val);
-
-  // The shortest rendering that round-trips, which is what every other
-  // port's default float printer gives.
-  for (int digits = 1; digits < 17; digits++) {
-    char probe[40];
-    std::snprintf(probe, sizeof(probe), "%.*g", digits, val);
-    if (std::strtod(probe, nullptr) == val) return probe;
-  }
-
-  return buf;
+  return shortest(val);
 }
 
 std::string Json::stringify(const Json& val) {

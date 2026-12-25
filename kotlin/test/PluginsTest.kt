@@ -38,6 +38,9 @@ import com.voxgig.sekreto.plugins.hashicorp
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.zip.ZipFile
 import kotlin.system.exitProcess
 import voxgig.plugin.PluginError
@@ -528,6 +531,74 @@ fun main(args: Array<String>) {
             recorder.kinds().filter { "plugins" != it && "httpjson" != it && "sigv4" != it },
             "reaching the full set loads every plugin file",
         )
+    }
+
+    // A store the system would not let the port reach could not answer,
+    // and that is a failure however far above the file the refusal was. A
+    // store under a plain file is absent, and so is one in a folder that
+    // is not there.
+    testcase("a store that cannot be reached fails") {
+        val dir = Files.createTempDirectory("sekreto-kotlin-")
+        val shut = dir.resolve("shut")
+
+        fun answer(kind: String, at: String): String? {
+            val first = if ("file" == kind) {
+                ProviderSpec(kind = "file", dir = at)
+            } else {
+                ProviderSpec(kind = "dotenv", file = "$at/.env")
+            }
+            val secrets = Sekreto(
+                providers = listOf(
+                    first,
+                    ProviderSpec(kind = "memory", values = mapOf("API_TOKEN" to "weaker")),
+                ),
+                docache = false,
+            )
+
+            try {
+                return secrets.tryget("api.token")
+            } finally {
+                secrets.close()
+            }
+        }
+
+        try {
+            Files.createDirectories(shut.resolve("inner"))
+            Files.writeString(shut.resolve("inner/API_TOKEN"), "stronger\n")
+            Files.writeString(shut.resolve("inner/.env"), "API_TOKEN=stronger\n")
+            Files.createSymbolicLink(dir.resolve("loop"), Paths.get("loop"))
+            Files.writeString(dir.resolve("plain"), "a file\n")
+
+            for (kind in listOf("file", "dotenv")) {
+                eq("stronger", answer(kind, "$dir/shut/inner"), "$kind, in a folder that can be entered")
+
+                for (under in listOf("/plain", "/plain/inner", "/absent", "/absent/inner")) {
+                    eq("weaker", answer(kind, "$dir$under"), "$kind, in $under")
+                }
+            }
+
+            val closed = mutableListOf("/loop", "/loop/inner")
+
+            // Root enters a folder of any mode, so only another user can ask this.
+            Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("---------"))
+            if (!Files.isExecutable(shut)) {
+                closed.add("/shut/inner")
+            }
+
+            for (under in closed) {
+                for (kind in listOf("file", "dotenv")) {
+                    val message = refusal { answer(kind, "$dir$under") }
+
+                    ok(
+                        "$kind, in $under: $message",
+                        message.startsWith("sekreto: $kind provider cannot read $dir$under/"),
+                    )
+                }
+            }
+        } finally {
+            Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("rwx------"))
+            dir.toFile().deleteRecursively()
+        }
     }
 
     println("\n$passcount passed, $failcount failed")

@@ -124,8 +124,10 @@ public struct ProviderSpec: CustomStringConvertible {
   public var token: String?
   /// hashicorp / boru (wire): the KV mount (default `secret`).
   public var mount: String?
-  /// hashicorp: KV engine version, 1 or 2 (default 2).
-  public var kv: Int?
+  /// hashicorp: KV engine version, 1 or 2 (default 2). Held as a document
+  /// gave it, so that the provider refuses what is no version: read as an
+  /// Int, a fraction or a text would pass for none given.
+  public var kv: Value?
   /// hashicorp: Vault Enterprise namespace (X-Vault-Namespace).
   public var vaultnamespace: String?
   /// hashicorp: log in for a token instead of being handed one.
@@ -217,7 +219,7 @@ public struct ProviderSpec: CustomStringConvertible {
     self.addr = addr
     self.token = token
     self.mount = mount
-    self.kv = kv
+    self.kv = kv.map { .num(Double($0)) }
     self.vaultnamespace = vaultnamespace
     self.auth = auth
     self.command = command
@@ -319,15 +321,13 @@ public func readfile(_ path: String) -> Readout {
       return .absent
     }
 
-    // A path whose parent is a plain file, or is not there at all, really
-    // is "no secrets here" - the ENOTDIR case, which not every platform
-    // reports as a not-found error.
-    let parent = (path as NSString).deletingLastPathComponent
-    if !parent.isEmpty {
-      var isdir: ObjCBool = false
-      if !FileManager.default.fileExists(atPath: parent, isDirectory: &isdir) || !isdir.boolValue {
-        return .absent
-      }
+    // A path through a plain file really is "no secrets here" - the ENOTDIR
+    // case, which Foundation does not report as a not-found error. The
+    // system's reason decides it: asking whether the parent is a directory
+    // answers no for one that could not be reached, as well.
+    var info = stat()
+    if 0 != stat(path, &info), ENOENT == errno || ENOTDIR == errno {
+      return .absent
     }
 
     return .failed(why(error))
@@ -456,8 +456,8 @@ public final class FileProvider: Provider {
     case .failed(let err):
       throw SekretoError("sekreto: file provider cannot read \(path): \(err)")
     case .text(let body):
-      if body.hasSuffix("\r\n") { return String(body.dropLast(2)) }
-      if body.hasSuffix("\n") { return String(body.dropLast()) }
+      // One Character either way: "\r\n" is a single one.
+      if body.hasSuffix("\r\n") || body.hasSuffix("\n") { return String(body.dropLast()) }
       return body
     }
   }
@@ -572,7 +572,7 @@ public func optionsof(_ spec: ProviderSpec) -> Value {
   put("path", spec.path)
 
   if let kv = spec.kv {
-    out["kv"] = .num(Double(kv))
+    out["kv"] = kv
   }
 
   if let values = spec.values {
@@ -615,8 +615,9 @@ public func specof(_ options: Value) -> ProviderSpec {
     var out = Ordered<String>()
     // `keys` is sorted: a swift Dictionary has no order at all, and a
     // memory provider is a lookup by key, so sorted is the only order
-    // that is the same on two runs.
-    for key in entries.keys { out[key] = entries.at(key).asString ?? "" }
+    // that is the same on two runs. A null is left out: it is a miss, and
+    // as an empty text it would answer ahead of the next store.
+    for key in entries.keys { out[key] = textof(entries.at(key)) }
     values = out
   }
 
@@ -634,7 +635,7 @@ public func specof(_ options: Value) -> ProviderSpec {
     )
   }
 
-  return ProviderSpec(
+  var spec = ProviderSpec(
     kind: text("kind") ?? "",
     name: text("name"),
     prefix: text("prefix"),
@@ -644,7 +645,6 @@ public func specof(_ options: Value) -> ProviderSpec {
     addr: text("addr"),
     token: text("token"),
     mount: text("mount"),
-    kv: options.get("kv")?.asInt,
     vaultnamespace: text("vaultnamespace"),
     auth: auth,
     command: text("command"),
@@ -671,6 +671,32 @@ public func specof(_ options: Value) -> ProviderSpec {
     path: text("path"),
     refuse: refusein(options.get("refuse"))
   )
+
+  if let kv = options.get("kv"), !kv.isNull { spec.kv = kv }
+
+  return spec
+}
+
+/// A document's value as the text a caller would print, or nil for a null.
+/// A whole number has no fraction, and a list or a map is its JSON.
+public func textof(_ value: Value) -> String? {
+  switch value {
+  case .null: return nil
+  case .str(let text): return text
+  case .bool(let flag): return flag ? "true" : "false"
+  case .num(let num): return numstr(num)
+  case .list(let items):
+    return "[" + items.map { jsonof($0) }.joined(separator: ",") + "]"
+  case .map:
+    let body = value.keys.map { Json.quote($0) + ":" + jsonof(value.at($0)) }
+    return "{" + body.joined(separator: ",") + "}"
+  case .opaque: return nil
+  }
+}
+
+private func jsonof(_ value: Value) -> String {
+  if case .str(let text) = value { return Json.quote(text) }
+  return textof(value) ?? "null"
 }
 
 private func refusein(_ value: Value?) -> Refuse? {

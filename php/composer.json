@@ -16,7 +16,8 @@
     },
     "suggest": {
         "ext-openssl": "the minivault plugin, the AWS signer and any https store",
-        "ext-hash": "the minivault plugin and the AWS signer"
+        "ext-hash": "the minivault plugin and the AWS signer",
+        "ext-posix": "the dotenv and file stores ask the system by number why a read failed, not by PHP's words"
     },
     "archive": {
         "exclude": [

@@ -47,6 +47,34 @@ sub envkey    { return Voxgig::Sekreto::envkey(@_) }
 sub checkname { return Voxgig::Sekreto::checkname(@_) }
 sub fail      { return Voxgig::Sekreto::fail(@_) }
 
+# A store's file, whole: its text, or undef for one that is not there. An
+# absent file - or an absent directory - means "no secrets here". Anything
+# else (permission denied, a directory in the file's place, a mount that
+# has gone away) is a store that could not answer, and swallowing it would
+# fall through to a weaker store. `open` succeeds on a directory, so the
+# read and the close are checked as well.
+sub slurp {
+    my ( $kind, $file ) = @_;
+
+    my $why;
+    if ( open( my $handle, '<', $file ) ) {
+        local $/ = undef;
+        $! = 0;
+        my $text = <$handle>;
+        $why = "$!" if !defined $text && $!;
+        $why = "$!" if !close($handle) && !defined $why;
+        return defined $text ? $text : '' if !defined $why;
+    }
+    elsif ( $!{ENOENT} || $!{ENOTDIR} ) {
+        return undef;
+    }
+    else {
+        $why = "$!";
+    }
+
+    return fail("sekreto: $kind provider cannot read $file: $why");
+}
+
 # Environment variables: `api.token` from `API_TOKEN`.
 {
 
@@ -84,26 +112,8 @@ sub fail      { return Voxgig::Sekreto::fail(@_) }
         my ($self) = @_;
 
         if ( !defined $self->{values} ) {
-            my $text = '';
-
-            if ( open( my $handle, '<', $self->{file} ) ) {
-                local $/ = undef;
-                $text = <$handle>;
-                close($handle);
-            }
-            else {
-                # An absent file - or an absent directory - means "no secrets
-                # here", exactly like the file provider. Anything else
-                # (permission denied, an unreadable mount) is a store that
-                # could not answer, and swallowing it would fall through to a
-                # weaker store.
-                if ( !( $!{ENOENT} || $!{ENOTDIR} ) ) {
-                    Voxgig::Sekreto::Providers::fail(
-                        'sekreto: dotenv provider cannot read ' . $self->{file} . ': ' . $! );
-                }
-            }
-
-            $self->{values} = Voxgig::Sekreto::parsedotenv($text);
+            my $text = Voxgig::Sekreto::Providers::slurp( 'dotenv', $self->{file} );
+            $self->{values} = Voxgig::Sekreto::parsedotenv( defined $text ? $text : '' );
         }
 
         return $self->{values};
@@ -165,23 +175,9 @@ sub fail      { return Voxgig::Sekreto::fail(@_) }
         my $file = File::Spec->catfile( $self->{dir},
             Voxgig::Sekreto::Providers::envkey( $name, $self->{prefix} ) );
 
-        my $handle;
-        if ( !open( $handle, '<', $file ) ) {
+        my $text = Voxgig::Sekreto::Providers::slurp( 'file', $file );
+        return undef if !defined $text;
 
-            # An absent file - or an absent directory - means "no secrets
-            # here", exactly like a missing .env. Anything else (permission
-            # denied, an unreadable mount) is a store that could not answer.
-            return undef if $!{ENOENT} || $!{ENOTDIR};
-
-            Voxgig::Sekreto::Providers::fail(
-                'sekreto: file provider cannot read ' . $file . ': ' . $! );
-        }
-
-        local $/ = undef;
-        my $text = <$handle>;
-        close($handle);
-
-        $text = '' if !defined $text;
         $text =~ s/\r?\n\z//;
 
         return $text;

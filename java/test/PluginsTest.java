@@ -34,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -356,6 +357,77 @@ public final class PluginsTest {
   // python has to refuse by name. What they do NOT stop is a hand-rolled
   // Definition that exports no provider - so that is refused here, and
   // named with the call that would have built it.
+  // --- the file stores --------------------------------------------------
+
+  /** What a chain answers whose first store is in `at`, with a weaker one behind it. */
+  static String answer(String kind, String at) {
+    Map<String, Object> first = "file".equals(kind)
+        ? Map.of("kind", "file", "dir", at)
+        : Map.of("kind", "dotenv", "file", at + "/.env");
+
+    Sekreto secrets = new Sekreto(new Sekreto.Options()
+        .cache(false)
+        .providers(List.of(
+            first, Map.of("kind", "memory", "values", Map.of("API_TOKEN", "weaker")))));
+    try {
+      return secrets.tryget("api.token");
+    } finally {
+      secrets.close();
+    }
+  }
+
+  // A store the system would not let the port reach could not answer, and
+  // that is a failure however far above the file the refusal was. A store
+  // under a plain file is absent, and so is one in a folder that is not there.
+  static void astorethatcannotbereachedfails() throws Exception {
+    Path dir = Files.createTempDirectory("sekreto-java-");
+    Path shut = dir.resolve("shut");
+
+    try {
+      Files.createDirectories(shut.resolve("inner"));
+      Files.writeString(shut.resolve("inner/API_TOKEN"), "stronger\n");
+      Files.writeString(shut.resolve("inner/.env"), "API_TOKEN=stronger\n");
+      Files.createSymbolicLink(dir.resolve("loop"), Paths.get("loop"));
+      Files.writeString(dir.resolve("plain"), "a file\n");
+
+      for (String kind : List.of("file", "dotenv")) {
+        same("stronger", answer(kind, dir + "/shut/inner"),
+            kind + ", in a folder that can be entered");
+
+        for (String under : List.of("/plain", "/plain/inner", "/absent", "/absent/inner")) {
+          same("weaker", answer(kind, dir + under), kind + ", in " + under);
+        }
+      }
+
+      List<String> closed = new ArrayList<>(List.of("/loop", "/loop/inner"));
+
+      // Root enters a folder of any mode, so only another user can ask this.
+      Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("---------"));
+      if (!Files.isExecutable(shut)) {
+        closed.add("/shut/inner");
+      }
+
+      for (String under : closed) {
+        for (String kind : List.of("file", "dotenv")) {
+          String at = dir + under;
+          String message = refused(() -> answer(kind, at));
+
+          if (!message.startsWith("sekreto: " + kind + " provider cannot read " + at + "/")) {
+            throw new AssertionError(kind + ", in " + under + ": " + message);
+          }
+        }
+      }
+    } finally {
+      Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("rwx------"));
+
+      try (java.util.stream.Stream<Path> walk = Files.walk(dir)) {
+        for (Path at : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+          Files.delete(at);
+        }
+      }
+    }
+  }
+
   static void adefinitionthatisnotaproviderpluginisrefused() {
     Definition bare = new Definition("bare");
 
@@ -504,6 +576,7 @@ public final class PluginsTest {
     testcase("corereachesnoplugin", PluginsTest::thecoreimportsnoplugin);
     testcase("onepluginreachesitself", PluginsTest::onepluginreachesonlyitself);
     testcase("fullsetreacheseveryplugin", PluginsTest::thefullsetreacheseveryplugin);
+    testcase("unreachedstore", PluginsTest::astorethatcannotbereachedfails);
     testcase("notaproviderplugin", PluginsTest::adefinitionthatisnotaproviderpluginisrefused);
 
     System.out.println("\n" + passcount + " passed, " + failcount + " failed");
