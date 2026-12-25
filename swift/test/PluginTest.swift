@@ -294,6 +294,67 @@ func asekretoerrorthrownindefinecomesbackoutasitself() throws {
     "sekreto: hashicorp: unsupported kv version: 3", "the refusal")
 }
 
+// A document's `kv` reaches the provider's check as it was written. Read
+// as an Int on the way, a fraction or a text passed for none given, and
+// the store opened as version 2, where a 404 is a miss.
+func akvthatisnoversionisrefused() throws {
+  func open(_ kv: Value) throws {
+    let spec = specof(
+      .map([
+        "kind": .str("hashicorp"), "addr": .str("http://127.0.0.1:1"),
+        "token": .str("t"), "kv": kv,
+      ]))
+    try makesekreto([spec], plugins: [hashicorp]).close()
+  }
+
+  for kv: Value in [.num(1), .num(2), .null] { try open(kv) }
+
+  let refused: [(Value, String)] = [
+    (.num(3), "3"), (.num(-1), "-1"), (.num(1.5), "1.5"), (.str("1"), "1"),
+    (.bool(true), "true"), (.num(1e300), "1e+300"), (.list([.num(1)]), "[1]"),
+  ]
+
+  for (kv, text) in refused {
+    try same(
+      try refusal("kv: \(text)") { try open(kv) },
+      "sekreto: hashicorp: unsupported kv version: \(text)", "kv: \(text)")
+  }
+}
+
+// A null among a memory store's values is a miss. Read as an empty text,
+// it answered ahead of the next store, with an empty credential.
+func anullvalueinadocumentisamiss() throws {
+  let first = specof(
+    .map([
+      "kind": .str("memory"),
+      "values": .map([
+        "API_TOKEN": .null, "API_COUNT": .num(5), "API_RATE": .num(1.5),
+        "API_FLAG": .bool(false), "API_EMPTY": .str(""),
+        "API_LIST": .list([.num(1), .str("a"), .null]),
+        "API_MAP": .map(["a": .num(1)]),
+      ]),
+    ]))
+  let second = specof(
+    .map([
+      "kind": .str("memory"), "name": .str("second"),
+      "values": .map(["API_TOKEN": .str("from-second")]),
+    ]))
+
+  try same(first.values?.pairs.map { $0.0 }.contains("API_TOKEN"), false, "the spec")
+
+  let secrets = try makesekreto([first, second])
+
+  try same(try secrets.tryget("api.token"), "from-second", "a null")
+  try same(try secrets.tryget("api.count"), "5", "a whole number")
+  try same(try secrets.tryget("api.rate"), "1.5", "a fraction")
+  try same(try secrets.tryget("api.flag"), "false", "a boolean")
+  try same(try secrets.tryget("api.empty"), "", "an empty text")
+  try same(try secrets.tryget("api.list"), "[1,\"a\",null]", "a list")
+  try same(try secrets.tryget("api.map"), "{\"a\":1}", "a map")
+
+  try secrets.close()
+}
+
 // ...and any other error is not sekreto's to rewrite: it surfaces as the
 // host reports it, naming the instance and the cause.
 //
@@ -680,6 +741,8 @@ func main() -> Int32 {
   testcase("repeatedstore", arepeatedstorenamekeepsthestoreandnumberstheinstance)
   testcase("storename", astorenamemustbeavalidtag)
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself)
+  testcase("kvasgiven", akvthatisnoversionisrefused)
+  testcase("nullvalue", anullvalueinadocumentisamiss)
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit)
   testcase("customkind", acustomkindisoneproviderplugincall)
   testcase("replacebuiltin", apluginmayreplaceabuiltinkind)

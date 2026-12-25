@@ -11,9 +11,10 @@ import Foundation
 
 import Sekreto
 
-// A SCOPED import: plugin exports a `Json` of its own, and the only name
-// this file wants from it is `Definition`.
+// SCOPED imports: plugin exports a `Json` of its own, and the only names
+// this file wants from it are `Definition` and a spec's `Value`.
 import struct VoxgigPlugin.Definition
+import enum VoxgigPlugin.Value
 
 /// HashiCorp Vault.
 ///
@@ -162,13 +163,25 @@ public final class HashicorpProvider: Provider {
   }
 }
 
+/// A spec's `kv` as the Int the provider takes. A fraction, a text or a
+/// number past an Int is no version, and no Int either, so each is refused
+/// here in the provider's words.
+func kvof(_ given: Value?) throws -> Int? {
+  guard let given = given, !given.isNull else { return nil }
+
+  if case .num(let num) = given, let whole = Int(exactly: num) { return whole }
+
+  throw SekretoError(
+    "sekreto: hashicorp: unsupported kv version: \(textof(given) ?? "null")")
+}
+
 /// The kind, as a voxgig/plugin definition.
 public let hashicorp: Definition = providerplugin("hashicorp") { spec in
   try HashicorpProvider(
     addr: spec.addr ?? "",
     token: spec.token,
     mount: spec.mount,
-    kv: spec.kv,
+    kv: try kvof(spec.kv),
     vaultnamespace: spec.vaultnamespace,
     auth: spec.auth,
     refuse: spec.refuse
