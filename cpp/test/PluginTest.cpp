@@ -29,7 +29,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -41,6 +43,7 @@
 
 #include "All.hpp"
 #include "Hashicorp.hpp"
+#include "Httpjson.hpp"
 #include "Json.hpp"
 #include "Provider.hpp"
 #include "Providers.hpp"
@@ -823,9 +826,70 @@ void asurrogatepairisonecharacter() {
         "a cut-off escape after a high half was read");
 }
 
+// ----------------------------------------------- numbers and the locale
+
+// The second run of this suite is in a locale with a decimal comma, and
+// names the point it set, so a locale that did not load fails here.
+void thelocaleistheoneasked() {
+  const char* asked = std::getenv("SEKRETO_DECIMAL_POINT");
+
+  if (nullptr != asked) same(std::localeconv()->decimal_point, asked, "the decimal point");
+}
+
+// A store's numbers are JSON's, whatever decimal point the locale has.
+void anumberisjsonsinanylocale() {
+  const std::vector<std::pair<double, std::string>> written = {
+      {0.1, "0.1"},
+      {1.5, "1.5"},
+      {-2.25, "-2.25"},
+      {0.1 + 0.2, "0.30000000000000004"},
+      {123456.789, "123456.789"},
+      {0.000001, "0.000001"},
+      {1e-7, "1e-7"},
+      {1.5e-10, "1.5e-10"},
+      {1e21, "1e+21"},
+      {123456789012345680000.0, "123456789012345680000"},
+      {9007199254740993.0, "9007199254740992"},
+      {5e-324, "5e-324"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {7.120236347223045e-307, "7.120236347223045e-307"},
+      {3600.0, "3600"},
+      {-0.0, "0"},
+  };
+
+  for (const auto& entry : written) {
+    same(sekreto::Json::numstr(entry.first), entry.second, "written");
+  }
+
+  const std::vector<std::pair<std::string, std::string>> read = {
+      {"{\"a\":1.5}", "{\"a\":1.5}"},
+      {"[1e2,-2.25,0.1]", "[100,-2.25,0.1]"},
+      {"{\"ttl\":3600}", "{\"ttl\":3600}"},
+      {"[1,5]", "[1,5]"},
+  };
+
+  sekreto::Json doc;
+
+  for (const auto& entry : read) {
+    truth(sekreto::Json::parse(entry.first, doc), entry.first + " was refused");
+    same(sekreto::Json::stringify(doc), entry.second, entry.first);
+  }
+
+  for (const std::string text : {"[1-2]", "[1.2.3]", "[1e]", "[--1]"}) {
+    truth(!sekreto::Json::parse(text, doc), text + " was read");
+  }
+
+  // An expiry that arrives as text is a number as well.
+  truth(sekreto::NEVER != sekreto::renewtime(sekreto::Json::str("61.5")),
+        "an expiry of 61.5 seconds was not read");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  // Only the second run asks for its locale: the first is in C's own.
+  if (nullptr != std::getenv("SEKRETO_DECIMAL_POINT")) std::setlocale(LC_ALL, "");
+
   findhere(argv[0]);
   if (1 < argc) ONLY = argv[1];
 
@@ -851,6 +915,8 @@ int main(int argc, char** argv) {
   testcase("corearchive", thecorearchiveneedsnoplatform);
   testcase("digest", onlyawsneedsadigest);
   testcase("surrogates", asurrogatepairisonecharacter);
+  testcase("locale", thelocaleistheoneasked);
+  testcase("numbers", anumberisjsonsinanylocale);
 
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
 

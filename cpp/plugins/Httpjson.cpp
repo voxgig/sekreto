@@ -654,7 +654,7 @@ double renewtime(const Json& expires) {
     // Taken as it stands.
   } else if (expires.asstr(text)) {
     char* stop = nullptr;
-    seconds = std::strtod(text.c_str(), &stop);
+    seconds = Json::numread(text.c_str(), &stop);
     if (nullptr == stop || '\0' != *stop) seconds = 0;
   }
 
