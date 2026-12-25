@@ -321,15 +321,13 @@ public func readfile(_ path: String) -> Readout {
       return .absent
     }
 
-    // A path whose parent is a plain file, or is not there at all, really
-    // is "no secrets here" - the ENOTDIR case, which not every platform
-    // reports as a not-found error.
-    let parent = (path as NSString).deletingLastPathComponent
-    if !parent.isEmpty {
-      var isdir: ObjCBool = false
-      if !FileManager.default.fileExists(atPath: parent, isDirectory: &isdir) || !isdir.boolValue {
-        return .absent
-      }
+    // A path through a plain file really is "no secrets here" - the ENOTDIR
+    // case, which Foundation does not report as a not-found error. The
+    // system's reason decides it: asking whether the parent is a directory
+    // answers no for one that could not be reached, as well.
+    var info = stat()
+    if 0 != stat(path, &info), ENOENT == errno || ENOTDIR == errno {
+      return .absent
     }
 
     return .failed(why(error))

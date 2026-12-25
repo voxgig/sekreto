@@ -666,6 +666,67 @@ func afilestoredropsonelineend() throws {
   }
 }
 
+// A store the system would not let the port reach could not answer, and
+// that is a failure however far above the file the refusal was. A store
+// under a plain file is absent, and so is one in a folder that is not there.
+func astorethatcannotbereachedfails() throws {
+  var weaker = Ordered<String>()
+  weaker["API_TOKEN"] = "weaker"
+
+  func answer(_ first: ProviderSpec) throws -> String? {
+    let secrets = try makesekreto(
+      [first, ProviderSpec(kind: "memory", values: weaker)], cache: false)
+    defer { try? secrets.close() }
+
+    return try secrets.tryget("api.token")
+  }
+
+  func stores(_ dir: String) -> [(String, ProviderSpec)] {
+    return [
+      ("file", ProviderSpec(kind: "file", dir: dir)),
+      ("dotenv", ProviderSpec(kind: "dotenv", file: dir + "/.env")),
+    ]
+  }
+
+  try scratch { dir in
+    let files = FileManager.default
+
+    try files.createDirectory(atPath: dir + "/shut/inner", withIntermediateDirectories: true)
+    try write(dir + "/shut/inner/API_TOKEN", "stronger\n")
+    try write(dir + "/shut/inner/.env", "API_TOKEN=stronger\n")
+    try files.createSymbolicLink(atPath: dir + "/loop", withDestinationPath: "loop")
+    try write(dir + "/plain", "a file\n")
+
+    for (kind, spec) in stores(dir + "/shut/inner") {
+      try same(try answer(spec), "stronger", "\(kind), in a folder that can be entered")
+    }
+
+    for under in ["/plain", "/plain/inner", "/absent", "/absent/inner"] {
+      for (kind, spec) in stores(dir + under) {
+        try same(try answer(spec), "weaker", "\(kind), in \(under)")
+      }
+    }
+
+    var refused = ["/loop", "/loop/inner"]
+
+    // Root enters a folder of any mode, so only another user can ask this.
+    if 0 != getuid() {
+      try files.setAttributes([.posixPermissions: 0], ofItemAtPath: dir + "/shut")
+      refused.append("/shut/inner")
+    }
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir + "/shut") }
+
+    for under in refused {
+      for (kind, spec) in stores(dir + under) {
+        let message = try refusal("\(kind), in \(under)") { _ = try answer(spec) }
+        let want = "sekreto: \(kind) provider cannot read \(dir + under)/"
+
+        try truth(message.hasPrefix(want), "\(kind), in \(under): \(message)")
+      }
+    }
+  }
+}
+
 // ------------------------------------------- the core reaches no plugin
 
 // THE MODULE BOUNDARY IS THE COMPILER'S, and the Makefile is where it is
@@ -845,6 +906,7 @@ func main() -> Int32 {
   testcase("readerscalars", thereadergoesbyscalar)
   testcase("readergrammar", thereadertakesjsonsgrammar)
   testcase("lineend", afilestoredropsonelineend)
+  testcase("unreachedstore", astorethatcannotbereachedfails)
   testcase("corebuild", thecoreisbuiltfromsrcalone)
   testcase("coresource", thecorenamesnopluginandreachesnoplatform)
   testcase("corearchive", thecorearchivelinksnoplugin)

@@ -32,7 +32,8 @@
             [voxgig.plugin.types :as plugintypes])
   (:import [java.io IOException]
            [java.nio.charset StandardCharsets]
-           [java.nio.file Files LinkOption NoSuchFileException Path Paths]))
+           [java.nio.file Files LinkOption NoSuchFileException Path Paths]
+           [java.nio.file.attribute BasicFileAttributes]))
 
 (defn path-of ^Path [& parts]
   (Paths/get ^String (first parts) ^"[Ljava.lang.String;" (into-array String (rest parts))))
@@ -45,17 +46,31 @@
   denied, an unreadable mount, a failing disk - is an ERROR, because
   returning a miss there falls silently through to a weaker store.
 
-  Asked of the directory, not of the file. The obvious spelling, \"the file
-  does not exist\", is wrong in exactly the case the rule exists for: that
-  question is \"did the access check throw\", so it answers *no* for a
-  permission failure and turned a locked directory - the canonical
-  \"unreadable mount\" - into a miss. A path whose parent is a plain file
-  really is \"no secrets here\", and that is what this asks. The reason
-  string is not consulted: it comes from the C library's strerror and
-  follows the machine's locale."
+  Asked of the directories above the file, not of the file. The obvious
+  spelling, \"the file does not exist\", is wrong in exactly the case the
+  rule exists for: that question is \"did the access check throw\", so it
+  answers *no* for a permission failure and turned a locked directory - the
+  canonical \"unreadable mount\" - into a miss. \"Is its parent a
+  directory\" answers no the same way, for one that could not be reached.
+  A path through a plain file really is \"no secrets here\", and the
+  nearest directory entry the system will describe says whether this is
+  one. The reason string is not consulted: it comes from the C library's
+  strerror and follows the machine's locale."
   [^Path file]
-  (let [dir (.getParent file)]
-    (and (some? dir) (not (Files/isDirectory dir (make-array LinkOption 0))))))
+  (loop [^Path at (.getParent file)]
+    (if (nil? at)
+      false
+      (let [known (try
+                    (not (.isDirectory
+                          (Files/readAttributes at BasicFileAttributes
+                                                ^"[Ljava.nio.file.LinkOption;"
+                                                (make-array LinkOption 0))))
+                    (catch NoSuchFileException _ true)
+                    ;; Not reached either: the one above it decides.
+                    (catch IOException _ nil))]
+        (if (nil? known)
+          (recur (.getParent at))
+          known)))))
 
 (defn readfile
   "A file's whole text, or nil when there is simply no file there.

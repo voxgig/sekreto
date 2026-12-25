@@ -499,6 +499,64 @@ def seamPluginImports : IO Fault := do
           (System.FilePath.mk ("plugins/SekretoPlugins/" ++ module ++ ".lean"))))))]
 
 -- No spec case reaches the JSON reader, so it is asked here.
+/-- What a chain answers whose first store is in `folder`, with a weaker
+one behind it: the secret, or what it refused with. -/
+def answer (kind folder : String) : IO String := do
+  let first : ProviderSpec :=
+    if kind == "file" then { kind := "file", dir := folder }
+    else { kind := "dotenv", file := folder ++ "/.env" }
+
+  let secrets ← sekreto {
+    cache := false,
+    providers := [first, { kind := "memory", values := [("API_TOKEN", "weaker")] }] }
+
+  let got ← tryCatch (do return ((← secrets.tryget "api.token").getD "<none>"))
+    (fun err => return "refused: " ++ Sekreto.why err)
+  secrets.close
+
+  return got
+
+-- A store the system would not let the port reach could not answer, and
+-- that is a failure however far above the file the refusal was. A store
+-- under a plain file is absent, and so is one in a folder that is not there.
+def seamUnreached : IO Fault :=
+  IO.FS.withTempDir fun scratch => do
+    let dir := scratch.toString
+    let shut := dir ++ "/shut"
+    let kinds := ["file", "dotenv"]
+
+    IO.FS.createDirAll (shut ++ "/inner")
+    IO.FS.writeFile (shut ++ "/inner/API_TOKEN") "stronger\n"
+    IO.FS.writeFile (shut ++ "/inner/.env") "API_TOKEN=stronger\n"
+    IO.FS.writeFile (dir ++ "/plain") "a file\n"
+    let _ ← IO.Process.output { cmd := "ln", args := #["-s", "loop", dir ++ "/loop"] }
+
+    let mut faults : List Fault := []
+
+    for kind in kinds do
+      faults := faults ++ [wants s!"{kind}, in a folder that can be entered" "stronger"
+        (← answer kind (shut ++ "/inner"))]
+
+      for under in ["/plain", "/plain/inner", "/absent", "/absent/inner"] do
+        faults := faults ++ [wants s!"{kind}, in {under}" "weaker" (← answer kind (dir ++ under))]
+
+    try
+      -- Root enters a folder of any mode, so only another user can ask this.
+      IO.setAccessRights shut {}
+      let entered ← tryCatch (do let _ ← System.FilePath.readDir shut; return true)
+        (fun _ => return false)
+
+      for under in ["/loop", "/loop/inner"] ++ (if entered then [] else ["/shut/inner"]) do
+        for kind in kinds do
+          let got ← answer kind (dir ++ under)
+
+          if !got.startsWith s!"refused: sekreto: {kind} provider cannot read {dir}{under}/" then
+            faults := faults ++ [some s!"{kind}, in {under}: {got}"]
+    finally
+      IO.setAccessRights shut { user := { read := true, write := true, execution := true } }
+
+    return firstfault faults
+
 def seamSurrogates : IO Fault := do
   let reads := fun (escaped wanted : String) =>
     wants escaped wanted (match Sekreto.Json.parse ("\"" ++ escaped ++ "\"") with
@@ -531,7 +589,8 @@ def SEAMS : List Seam := [
   { name := "plugins/close", check := seamClose },
   { name := "plugins/coreimports", check := seamCoreImports },
   { name := "plugins/pluginimports", check := seamPluginImports },
-  { name := "json/surrogates", check := seamSurrogates }]
+  { name := "json/surrogates", check := seamSurrogates },
+  { name := "stores/unreached", check := seamUnreached }]
 
 end Seam
 
