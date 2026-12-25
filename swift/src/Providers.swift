@@ -458,8 +458,8 @@ public final class FileProvider: Provider {
     case .failed(let err):
       throw SekretoError("sekreto: file provider cannot read \(path): \(err)")
     case .text(let body):
-      if body.hasSuffix("\r\n") { return String(body.dropLast(2)) }
-      if body.hasSuffix("\n") { return String(body.dropLast()) }
+      // One Character either way: "\r\n" is a single one.
+      if body.hasSuffix("\r\n") || body.hasSuffix("\n") { return String(body.dropLast()) }
       return body
     }
   }

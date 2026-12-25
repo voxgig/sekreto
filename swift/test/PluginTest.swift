@@ -22,6 +22,10 @@ import Sekreto
 import SekretoPlugins
 import VoxgigPlugin
 
+// A SCOPED import beside the whole one: plugin exports a `Json` too, and
+// this names the reader under test.
+import enum Sekreto.Json
+
 let PLUGINKINDS = [
   "awsparams", "awssecrets", "azuresecrets", "boru", "doppler", "gcpsecrets",
   "hashicorp", "infisical", "onepassword", "secretspec",
@@ -112,6 +116,23 @@ func source(_ path: String) throws -> String {
     throw fail("cannot read \(path)")
   }
   return String(decoding: data, as: UTF8.self)
+}
+
+/// A folder of the test's own, removed once `body` is done with it.
+func scratch(_ body: (String) throws -> Void) throws {
+  let dir = (NSTemporaryDirectory() as NSString)
+    .appendingPathComponent("sekreto-swift-" + UUID().uuidString)
+
+  try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: dir) }
+
+  try body(dir)
+}
+
+func write(_ path: String, _ body: String) throws {
+  if !FileManager.default.createFile(atPath: path, contents: Data(body.utf8)) {
+    throw fail("cannot write \(path)")
+  }
 }
 
 /// Run a command, and say whether it succeeded and what it printed.
@@ -576,6 +597,75 @@ func asurrogatepairisonecharacter() throws {
   try same(Json.parse("\"\\ud83d\\u00\"").asstr, nil, "a cut-off escape after a high half")
 }
 
+/// A JSON text read and written back, or nil for one the reader refuses.
+func rewritten(_ text: String) -> String? {
+  guard let value = Json.parse(text) else { return nil }
+  return Json.stringify(value)
+}
+
+// The reader goes by Unicode scalar. By Character, CR LF between two
+// tokens is one that is neither, and so is a quote with a combining mark
+// after it, so a body that any JSON reader takes was refused.
+func thereadergoesbyscalar() throws {
+  try same(
+    rewritten("{\r\n  \"a\": [1,\r\n 2]\r\n}\r\n"), "{\"a\":[1,2]}", "CR LF between tokens")
+  try same(Json.parse("\"\u{301}\"").asstr, "\u{301}", "a combining mark after the quote")
+  try same(Json.parse("\"e\u{301}\"").asstr, "e\u{301}", "a combining mark inside")
+  try same(Json.parse("[\"a\"\u{301}]").asstr, nil, "a combining mark between tokens")
+}
+
+// ...and by JSON's grammar, so that what it reads is what `JSON.parse`
+// reads. Swift's own `Double` takes `+1`, `01`, `1.` and `.5`.
+func thereadertakesjsonsgrammar() throws {
+  let read = [
+    ("0", "0"), ("-0", "0"), ("1.5", "1.5"), ("1e3", "1000"), ("1E-2", "0.01"),
+    ("-12.5e+2", "-1250"), ("[10,0.5]", "[10,0.5]"), ("\"\\u00e9\\t\"", "\"\u{e9}\\t\""),
+  ]
+
+  for (text, want) in read {
+    try same(rewritten(text), want, text)
+  }
+
+  let refused = [
+    "+1", "01", "-01", "1.", ".5", "-.5", "-", "1e", "1e+", "1.e1", "0x10", "1_000",
+    "\u{661}", "[1 2]", "\"a\tb\"", "\"a\nb\"", "\"a\u{0}b\"", "\"\\u+1ab\"",
+    "\"\\u 1ab\"", "1e999",
+  ]
+
+  for text in refused {
+    try truth(nil == Json.parse(text), "read, where JSON.parse refuses it: \(text.debugDescription)")
+  }
+}
+
+// ------------------------------------------------------ the file stores
+
+// A `file` store drops one line end from its secret, of either kind.
+// "\r\n" is one Character, so dropping two took the secret's last one.
+func afilestoredropsonelineend() throws {
+  let cases = [
+    ("lf", "secret-value\n", "secret-value"),
+    ("crlf", "secret-value\r\n", "secret-value"),
+    ("short", "se\r\n", "se"),
+    ("none", "secret-value", "secret-value"),
+    ("two", "secret-value\n\n", "secret-value\n"),
+    ("cr", "secret-value\r", "secret-value\r"),
+  ]
+
+  try scratch { dir in
+    for (name, body, _) in cases {
+      try write(dir + "/API_" + name.uppercased(), body)
+    }
+
+    let secrets = try makesekreto([ProviderSpec(kind: "file", dir: dir)], cache: false)
+
+    for (name, _, want) in cases {
+      try same(try secrets.tryget("api." + name), want, name)
+    }
+
+    try secrets.close()
+  }
+}
+
 // ------------------------------------------- the core reaches no plugin
 
 // THE MODULE BOUNDARY IS THE COMPILER'S, and the Makefile is where it is
@@ -752,6 +842,9 @@ func main() -> Int32 {
   testcase("fullsetinert", thefullsetisinert)
   testcase("specroundtrip", everyspecfieldsurvivestheroundtrip)
   testcase("surrogates", asurrogatepairisonecharacter)
+  testcase("readerscalars", thereadergoesbyscalar)
+  testcase("readergrammar", thereadertakesjsonsgrammar)
+  testcase("lineend", afilestoredropsonelineend)
   testcase("corebuild", thecoreisbuiltfromsrcalone)
   testcase("coresource", thecorenamesnopluginandreachesnoplatform)
   testcase("corearchive", thecorearchivelinksnoplugin)
