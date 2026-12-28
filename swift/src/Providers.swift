@@ -504,9 +504,15 @@ public let ERROR_CODE = "sekreto_error"
 /// "a client the library never inspects". The value model carries JSON,
 /// and a Provider is not JSON. `Provider` is `AnyObject`-constrained
 /// precisely so that it fits.
+///
+/// `make` is `@Sendable` because the definition is: one definition can
+/// back catalogs on several threads, and Swift 6's language mode refuses a
+/// constant that is not. `@preconcurrency` leaves a caller in Swift 5's
+/// mode the closures it could always pass.
+@preconcurrency
 public func providerplugin(
   _ kind: String,
-  _ make: @escaping (ProviderSpec) throws -> Provider
+  _ make: @escaping @Sendable (ProviderSpec) throws -> Provider
 ) -> Definition {
   return Definition(
     name: kind,
