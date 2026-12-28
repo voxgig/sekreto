@@ -52,26 +52,40 @@ class HashicorpProvider implements Provider
     private ?string $livetoken;
     private float $renewat = INF;
 
+    /**
+     * The KV version a spec names. None given is 2, as are JavaScript's
+     * other falsy values, and of the rest the numbers 1 and 2 alone are
+     * versions. Nothing is cast: (int) reads '1', true and a list as 1.
+     */
+    public static function kvof(mixed $given): int
+    {
+        if (null === $given || false === $given || '' === $given || 0 === $given || 0.0 === $given) {
+            return 2;
+        }
+
+        if ((is_int($given) || is_float($given)) && (1 == $given || 2 == $given)) {
+            return (int) $given;
+        }
+
+        // A version typo like kv: 3 must not quietly behave as v2 and turn
+        // its 404s into misses; there is nothing safe to assume it meant.
+        throw new SekretoError(
+            'sekreto: hashicorp: unsupported kv version: ' . (is_string($given) ? $given : json_encode($given))
+        );
+    }
+
     /** @param array<string, mixed>|null $auth */
     public function __construct(
         private string $addr,
         string $token,
         ?string $mount = null,
-        ?int $kv = null,
+        mixed $kv = null,
         private ?string $vaultnamespace = null,
         private ?array $auth = null,
         private mixed $refuse = null
     ) {
         $this->mount = $mount ?? 'secret';
-        $this->kv = $kv ?: 2;
-
-        // A version typo like kv: 3 must not quietly behave as v2 and turn
-        // its 404s into misses; there is nothing safe to assume it meant.
-        if (1 !== $this->kv && 2 !== $this->kv) {
-            throw new SekretoError(
-                'sekreto: hashicorp: unsupported kv version: ' . $this->kv
-            );
-        }
+        $this->kv = self::kvof($kv);
 
         $this->livetoken = '' === $token ? null : $token;
     }
@@ -191,7 +205,7 @@ function hashicorp(): array
         $spec['addr'] ?? '',
         $spec['token'] ?? '',
         $spec['mount'] ?? null,
-        isset($spec['kv']) ? (int) $spec['kv'] : null,
+        $spec['kv'] ?? null,
         $spec['vaultnamespace'] ?? null,
         $spec['auth'] ?? null,
         $spec['refuse'] ?? null

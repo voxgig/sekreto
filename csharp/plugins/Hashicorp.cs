@@ -52,6 +52,37 @@ namespace Voxgig.Sekreto.Plugins
         private string livetoken;
         private DateTimeOffset renewat = DateTimeOffset.MaxValue;
 
+        /// <summary>The KV version a spec names, or 0 for none given.
+        /// JavaScript's falsy values are none given, and of the rest the
+        /// numbers 1 and 2 alone are versions: Convert.ToInt32 rounds 1.5
+        /// to 2 and reads "1" and true as 1.</summary>
+        public static int KvOf(object given)
+        {
+            if (null == given || false.Equals(given) || "".Equals(given))
+            {
+                return 0;
+            }
+
+            bool isnum = given is sbyte or byte or short or ushort or int or uint or long or ulong
+                or float or double or decimal;
+            double held = isnum ? Convert.ToDouble(given, CultureInfo.InvariantCulture) : double.NaN;
+
+            if (0 == held || 1 == held || 2 == held)
+            {
+                return (int)held;
+            }
+
+            // A version typo like kv: 3 must not quietly behave as v2 and
+            // turn its 404s into misses; there is nothing safe to assume it
+            // meant.
+            string text = given is string str ? str
+                : held == Math.Round(held) && Math.Abs(held) < 1e18
+                    ? ((long)held).ToString(CultureInfo.InvariantCulture)
+                    : Json.Stringify(given);
+
+            throw new SekretoError("sekreto: hashicorp: unsupported kv version: " + text);
+        }
+
         public HashicorpProvider(string addr, string token, string mount = null, int kv = 0,
             string vaultnamespace = null, Dictionary<string, object> auth = null)
         {
@@ -213,9 +244,7 @@ namespace Voxgig.Sekreto.Plugins
                 Providers.TextOr(spec.GetValueOrDefault("addr"), ""),
                 Providers.TextOr(spec.GetValueOrDefault("token"), ""),
                 Providers.Text(spec.GetValueOrDefault("mount")),
-                null == spec.GetValueOrDefault("kv")
-                    ? 0
-                    : Convert.ToInt32(spec.GetValueOrDefault("kv"), CultureInfo.InvariantCulture),
+                HashicorpProvider.KvOf(spec.GetValueOrDefault("kv")),
                 Providers.Text(spec.GetValueOrDefault("vaultnamespace")),
                 spec.GetValueOrDefault("auth") as Dictionary<string, object>)
             {
