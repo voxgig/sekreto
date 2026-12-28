@@ -20,6 +20,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Numerics;
+using System.Text.RegularExpressions;
 using Voxgig.Sekreto;
 using Voxgig.Sekreto.Plugins;
 
@@ -31,6 +33,20 @@ internal static class Program
     {
         string value = Environment.GetEnvironmentVariable(name);
         return string.IsNullOrEmpty(value) ? fallback : value;
+    }
+
+    // VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it
+    // holds no number.
+    private static object KvOf(string text)
+    {
+        Match found = Regex.Match(text ?? "", @"^[ \t\n\v\f\r]*([+-]?[0-9]+)");
+        if (!found.Success)
+        {
+            return null;
+        }
+
+        BigInteger kv = BigInteger.Parse(found.Groups[1].Value, CultureInfo.InvariantCulture);
+        return (int)BigInteger.Min(int.MaxValue, BigInteger.Max(int.MinValue, kv));
     }
 
     private static Dictionary<string, object> Spec(params object[] pairs)
@@ -59,9 +75,7 @@ internal static class Program
             "addr", EnvOr("VAULT_ADDR", ""),
             "token", EnvOr("VAULT_TOKEN", ""),
             "mount", Environment.GetEnvironmentVariable("VAULT_MOUNT"),
-            "kv", string.IsNullOrEmpty(vaultkv)
-                ? null
-                : (object)int.Parse(vaultkv, CultureInfo.InvariantCulture),
+            "kv", KvOf(vaultkv),
             "vaultnamespace", Environment.GetEnvironmentVariable("VAULT_NAMESPACE"),
             "auth", string.IsNullOrEmpty(vaultauth) ? null : Spec(
                 "method", vaultauth,

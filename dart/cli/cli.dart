@@ -79,7 +79,7 @@ List<ProviderSpec> chainfor(String source) {
     addr: envor('VAULT_ADDR', ''),
     token: envor('VAULT_TOKEN', ''),
     mount: env('VAULT_MOUNT'),
-    kv: int.tryParse(envor('VAULT_KV', '')),
+    kv: kvof(envor('VAULT_KV', '')),
     vaultnamespace: env('VAULT_NAMESPACE'),
     auth: null == vaultauth
         ? null
@@ -295,4 +295,18 @@ Future<int> run(List<String> args) async {
 
 Future<void> main(List<String> args) async {
   exitCode = await run(args);
+}
+
+/// VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it
+/// holds no number.
+int? kvof(String text) {
+  final found = RegExp(r'^[ \t\n\v\f\r]*([+-]?)([0-9]+)').firstMatch(text);
+  if (null == found) {
+    return null;
+  }
+
+  final size = BigInt.parse(found.group(2)!);
+  final held = BigInt.from(2147483647) < size ? 2147483647 : size.toInt();
+
+  return '-' == found.group(1) ? -held : held;
 }

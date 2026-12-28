@@ -70,7 +70,7 @@ private fun chainfor(source: String): List<ProviderSpec> {
         addr = envor("VAULT_ADDR", ""),
         token = envor("VAULT_TOKEN", ""),
         mount = System.getenv("VAULT_MOUNT"),
-        kv = System.getenv("VAULT_KV")?.toIntOrNull(),
+        kv = kvof(System.getenv("VAULT_KV")),
         vaultnamespace = System.getenv("VAULT_NAMESPACE"),
         auth = if (vaultauth.isNullOrEmpty()) {
             null
@@ -275,4 +275,13 @@ private fun run(args: Array<String>): Int {
 
 fun main(args: Array<String>) {
     exitProcess(run(args))
+}
+
+/** VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it holds no number. */
+private fun kvof(text: String?): Int? {
+    val found = Regex("^[ \\t\\n\\x0B\\f\\r]*([+-]?[0-9]+)").find(text ?: "") ?: return null
+
+    return found.groupValues[1].toBigInteger()
+        .coerceIn(Int.MIN_VALUE.toBigInteger(), Int.MAX_VALUE.toBigInteger())
+        .toInt()
 }

@@ -48,7 +48,8 @@ def chainfor(source)
     'addr' => ENV['VAULT_ADDR'] || '',
     'token' => ENV['VAULT_TOKEN'] || '',
     'mount' => ENV.fetch('VAULT_MOUNT', nil),
-    'kv' => vaultkv && !vaultkv.empty? ? vaultkv.to_i : nil,
+    # As the canonical's parseInt(text, 10) reads it: nil when it holds no number.
+    'kv' => vaultkv && vaultkv[/\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/, 1]&.to_i,
     'vaultnamespace' => ENV.fetch('VAULT_NAMESPACE', nil),
     'auth' => if vaultauth && !vaultauth.empty?
                 {

@@ -68,8 +68,10 @@ defmodule Sekreto.Cli do
       token: env("VAULT_TOKEN"),
       mount: env("VAULT_MOUNT"),
       kv:
-        case Integer.parse(env("VAULT_KV")) do
-          {value, ""} -> value
+        # As the canonical's parseInt(text, 10) reads it: nil when it holds
+        # no number.
+        case Regex.run(~r/\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/, env("VAULT_KV")) do
+          [_all, digits] -> String.to_integer(digits)
           _other -> nil
         end,
       vaultnamespace: env("VAULT_NAMESPACE"),

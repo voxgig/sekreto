@@ -292,6 +292,24 @@ fi
 
 # --------------------------------------------------------------- the runs
 
+# kvcheck <lang> <VAULT_KV> <1|2|refused number>: what the tool makes of
+# VAULT_KV. Nothing listens on the port: the refused GET names the path,
+# which has `data` in it for version 2 and not for version 1.
+kvcheck() {
+  local why="unsupported kv version: $3"
+  case "$3" in
+  1) why='refused GET http://127.0.0.1:1/v1/secret/api' ;;
+  2) why='refused GET http://127.0.0.1:1/v1/secret/data/api' ;;
+  esac
+
+  WHY="$why" LABEL="$1/hashicorp VAULT_KV '$2'" STORE= check "$1" hashicorp deny \
+    SEKRETO_REFUSE=GET \
+    VAULT_ADDR=http://127.0.0.1:1 \
+    VAULT_TOKEN=t \
+    VAULT_MOUNT=secret \
+    VAULT_KV="$2"
+}
+
 LANGS=${*:-$ALL_LANGS}
 
 for lang in $LANGS; do
@@ -428,6 +446,20 @@ for lang in $LANGS; do
     VAULT_AUTH=approle \
     VAULT_ROLE_ID="$APPROLE_ID" \
     VAULT_SECRET_ID="$APPROLE_SECRET"
+
+  # 9b. VAULT_KV IS READ AS THE CANONICAL'S parseInt(text, 10) READS IT:
+  #     spaces, a sign, then digits, and whatever follows them is dropped.
+  #     Text with no number in it is none given, which is version 2.
+  kvcheck "$lang" '1abc' 1
+  kvcheck "$lang" ' 1' 1
+  kvcheck "$lang" '+1' 1
+  kvcheck "$lang" '1.9' 1
+  kvcheck "$lang" '1e3' 1
+  kvcheck "$lang" 'abc' 2
+  kvcheck "$lang" '0x1' 2
+  kvcheck "$lang" '3x' 3
+  kvcheck "$lang" '-1' -1
+  kvcheck "$lang" '007' 7
 
   # 10. AWS, both stores. The mock re-derives the SigV4 signature of
   #     every request, so a port whose signing is off by a byte fails

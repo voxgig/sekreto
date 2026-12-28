@@ -27,6 +27,23 @@ fn get(env: *const std.process.Environ.Map, name: []const u8) []const u8 {
     return env.get(name) orelse "";
 }
 
+/// VAULT_KV as the canonical's parseInt(text, 10) reads it. No number is
+/// 0, which is none given.
+fn kvof(text: []const u8) i64 {
+    var at: usize = 0;
+    while (at < text.len and (' ' == text[at] or ('\t' <= text[at] and text[at] <= '\r'))) at += 1;
+
+    const negative = at < text.len and '-' == text[at];
+    if (at < text.len and ('-' == text[at] or '+' == text[at])) at += 1;
+
+    var kv: i64 = 0;
+    while (at < text.len and '0' <= text[at] and text[at] <= '9') : (at += 1) {
+        kv = @min(kv * 10 + (text[at] - '0'), std.math.maxInt(i32));
+    }
+
+    return if (negative) -kv else kv;
+}
+
 /// The provider chain one `--source` names.
 fn chainfor(
     alloc: std.mem.Allocator,
@@ -58,7 +75,7 @@ fn chainfor(
         .addr = get(env, "VAULT_ADDR"),
         .token = get(env, "VAULT_TOKEN"),
         .mount = get(env, "VAULT_MOUNT"),
-        .kv = std.fmt.parseInt(i64, get(env, "VAULT_KV"), 10) catch 0,
+        .kv = kvof(get(env, "VAULT_KV")),
         .vaultnamespace = get(env, "VAULT_NAMESPACE"),
         .auth = auth,
     };

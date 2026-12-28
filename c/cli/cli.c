@@ -34,6 +34,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,8 +99,12 @@ static size_t chainfor(sek_pool *pool, const char *source, sek_spec *specs) {
   hashicorpspec.addr = envor("VAULT_ADDR", "");
   hashicorpspec.token = envor("VAULT_TOKEN", "");
   hashicorpspec.mount = env("VAULT_MOUNT");
+  /* strtol reads it as the canonical's parseInt(text, 10) does, and gives
+   * the limit of a long past it. */
   if (NULL != env("VAULT_KV")) {
-    hashicorpspec.kv = (int)strtol(env("VAULT_KV"), NULL, 10);
+    long kv = strtol(env("VAULT_KV"), NULL, 10);
+
+    hashicorpspec.kv = kv < INT_MIN ? INT_MIN : INT_MAX < kv ? INT_MAX : (int)kv;
     hashicorpspec.haskv = 1;
   }
   hashicorpspec.vaultnamespace = env("VAULT_NAMESPACE");

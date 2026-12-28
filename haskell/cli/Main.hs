@@ -20,6 +20,7 @@ module Main (main) where
 
 import AllPlugins (allplugins)
 import Control.Exception (SomeException, displayException, toException, try)
+import Data.Char (isDigit)
 import qualified Http
 import qualified Json
 import Provider (Refuse, SekretoError (..))
@@ -83,9 +84,7 @@ chainfor source = do
             specaddr = vaultaddr,
             spectoken = vaulttoken,
             specmount = vaultmount,
-            speckv = case reads vaultkv :: [(Int, String)] of
-              [(version, "")] -> Just version
-              _ -> Nothing,
+            speckv = kvof vaultkv,
             specvaultnamespace = vaultnamespace,
             specauth =
               if null vaultauth
@@ -383,3 +382,15 @@ call secrets url source store token = do
             )
 
           pure ExitSuccess
+
+-- | VAULT_KV as the canonical's parseInt(text, 10) reads it: Nothing when
+-- it holds no number.
+kvof :: String -> Maybe Int
+kvof text = case span isDigit unsigned of
+  ("", _) -> Nothing
+  (digits, _) -> Just (sign * fromInteger (min 2147483647 (read digits)))
+  where
+    (sign, unsigned) = case dropWhile (`elem` " \t\n\v\f\r") text of
+      ('-' : rest) -> (-1, rest)
+      ('+' : rest) -> (1, rest)
+      rest -> (1, rest)

@@ -78,7 +78,7 @@ object Cli:
       addr = Some(envor("VAULT_ADDR", "")),
       token = Some(envor("VAULT_TOKEN", "")),
       mount = env("VAULT_MOUNT"),
-      kv = env("VAULT_KV").flatMap(_.toIntOption),
+      kv = env("VAULT_KV").flatMap(kvof),
       vaultnamespace = env("VAULT_NAMESPACE"),
       auth = env("VAULT_AUTH")
         .filter(_.nonEmpty)
@@ -285,3 +285,9 @@ object Cli:
     0
 
   def main(args: Array[String]): Unit = System.exit(run(args))
+
+/** VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it holds no number. */
+private def kvof(text: String): Option[Int] =
+  "^[ \\t\\n\\x0B\\f\\r]*([+-]?[0-9]+)".r
+    .findFirstMatchIn(text)
+    .map(found => BigInt(found.group(1)).max(Int.MinValue).min(Int.MaxValue).toInt)

@@ -15,6 +15,8 @@
 // ecosystem already uses (VAULT_*, AWS_*, OP_CONNECT_*, ...), listed in
 // chainfor below.
 
+#include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -102,8 +104,13 @@ std::vector<ProviderSpec> chainfor(const std::string& source) {
   hashicorpspec.mount = envvar("VAULT_MOUNT");
   hashicorpspec.vaultnamespace = envvar("VAULT_NAMESPACE");
 
+  // strtol reads it as the canonical's parseInt(text, 10) does, and gives
+  // the limit of a long past it.
   std::string kv = envvar("VAULT_KV");
-  if (!kv.empty()) hashicorpspec.kv = std::atoi(kv.c_str());
+  if (!kv.empty()) {
+    long held = std::strtol(kv.c_str(), nullptr, 10);
+    hashicorpspec.kv = static_cast<int>(std::clamp(held, static_cast<long>(INT_MIN), static_cast<long>(INT_MAX)));
+  }
 
   std::string method = envvar("VAULT_AUTH");
   if (!method.empty()) {

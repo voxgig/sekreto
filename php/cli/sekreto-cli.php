@@ -54,7 +54,10 @@ function chainfor(string $source): array
         'addr' => getenv('VAULT_ADDR') ?: '',
         'token' => getenv('VAULT_TOKEN') ?: '',
         'mount' => getenv('VAULT_MOUNT') ?: null,
-        'kv' => getenv('VAULT_KV') ? (int) getenv('VAULT_KV') : null,
+        // As the canonical's parseInt(text, 10) reads it: null when it holds no number.
+        'kv' => 1 === preg_match('/\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/', (string) getenv('VAULT_KV'), $kvfound)
+            ? (int) $kvfound[1]
+            : null,
         'vaultnamespace' => getenv('VAULT_NAMESPACE') ?: null,
         'auth' => null === $vaultauth ? null : [
             'method' => $vaultauth,
