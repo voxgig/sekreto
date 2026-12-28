@@ -8,6 +8,7 @@ make build                    # the three modules, then the CLI
 make test                     # the conformance suite and the plugin seam
 make check-core               # the core reaches no plugin
 make lean                     # each plugin, built the way a lean app builds it
+make six                      # the modules and the CLI, in Swift 6's language mode
 ```
 
 The library and the CLI depend on the Swift toolchain and on
@@ -254,6 +255,16 @@ make build
   module wins over an imported one, and the core declares `Json` itself.
   It does write `VoxgigPlugin.Host` in full, because Foundation ships a
   `Host` too.
+- **The port builds in Swift 6's language mode as well as Swift 5's.** That
+  mode takes a constant only if its type is `Sendable`, and every kind's
+  definition is a constant, so voxgig/plugin's `Definition` is `Sendable`
+  and `providerplugin` takes a `@Sendable` closure. `providerplugin` is
+  `@preconcurrency`, as `Definition`'s initializer is: in Swift 5's mode a
+  custom kind passes the closure it always could, and in Swift 6's mode the
+  compiler warns of one that changes a variable it captures, or captures an
+  object that is not `Sendable`. `make six` builds the three modules and the
+  CLI in that mode and fails on a warning, and `make test` runs it. Swift
+  5.10 has no such mode, so there the target builds nothing and says so.
 - **`swiftc -static` appends to an archive it finds.** A file that moves
   out of a module leaves its object behind, and the core kept a
   `Crypto-1.o` that nothing in `src/` compiles any more — which is exactly

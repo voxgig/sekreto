@@ -1,4 +1,4 @@
-.PHONY: build deps test lean check-core clean inspect
+.PHONY: build deps test lean six check-core clean inspect
 
 # voxgig/omni is a sibling checkout, not a published artifact, and it may
 # sit anywhere. Find it, and build it if it has not been built yet.
@@ -143,6 +143,39 @@ lean: build
 	  plugins/Aws.swift plugins/Httpjson.swift plugins/Sigv4.swift plugins/Crypto.swift
 	@echo "lean: Aws"
 
+# Swift 6's language mode refuses what it cannot prove safe between
+# threads, and an application may build in it, so the three modules and
+# the CLI are built in it too. Swift 5.10 has no such mode, and the target
+# says so there.
+#
+# The log is read for a warning, because -warnings-as-errors does not
+# reach one that `@preconcurrency` made of an error, and voxgig/plugin's
+# `Definition` takes its callbacks that way.
+SIX := $(shell echo 'let x = 1' | $(SWIFTC) -swift-version 6 -typecheck - >/dev/null 2>&1 && echo yes)
+
+six: deps
+ifeq ($(SIX),yes)
+	@rm -rf build/six
+	@mkdir -p build/six
+	@$(SWIFTC) -swift-version 6 -emit-module -emit-library -static -module-name VoxgigPlugin \
+	  -emit-module-path build/six/VoxgigPlugin.swiftmodule -o build/six/libVoxgigPlugin.a \
+	  $(PLUGIN)/swift/src/*.swift
+	@{ $(SWIFTC) -swift-version 6 -I build/six \
+	    -emit-module -emit-library -static -module-name Sekreto \
+	    -emit-module-path build/six/Sekreto.swiftmodule -o build/six/libSekreto.a src/*.swift \
+	  && $(SWIFTC) -swift-version 6 -I build/six \
+	    -emit-module -emit-library -static -module-name SekretoPlugins \
+	    -emit-module-path build/six/SekretoPlugins.swiftmodule \
+	    -o build/six/libSekretoPlugins.a plugins/*.swift \
+	  && $(SWIFTC) -swift-version 6 $(SWIFTLD) -I build/six -L build/six \
+	    -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm -o build/six/sekreto-cli cli/Cli.swift; \
+	  } > build/six/log 2>&1 || { cat build/six/log; exit 1; }
+	@if grep -q 'warning:' build/six/log; then cat build/six/log; exit 1; fi
+	@echo "swift: the core, the plugins and the CLI build in Swift 6's language mode, with no warning"
+else
+	@echo "swift: this compiler has no Swift 6 language mode; that build is skipped"
+endif
+
 # The suite links the libraries `build` just made, so they are compiled
 # once however many times the tests are run.
 #
@@ -150,7 +183,7 @@ lean: build
 # its sources, into build/: SwiftPM would link its manifest, and omni's
 # own executable, with the default linker. Nothing is written inside the
 # omni checkout.
-test: build check-core lean
+test: build check-core lean six
 	@test -n "$(OMNI)" || { echo "sekreto: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
 	rm -f build/libOmni.a
 	$(SWIFTC) -emit-module -emit-library -static -module-name Omni \
