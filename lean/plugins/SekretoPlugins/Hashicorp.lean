@@ -21,6 +21,34 @@ import SekretoPlugins.Httpjson
 
 namespace Sekreto
 
+/-- The version a spec names. None given is 2, as are JavaScript's other
+falsy values, and of the rest the numbers 1 and 2 alone are versions. What a
+document wrote is judged as written, from its JSON: the Nat beside it cannot
+say that a kv was "1", 1.5 or true.
+
+A version typo like kv: 3 must not quietly behave as v2 and turn its 404s
+into misses; there is nothing safe to assume it meant. -/
+def kvof (kv : Option Nat) (kvjson : String) : IO Nat := do
+  let refused := "sekreto: hashicorp: unsupported kv version: "
+  if kvjson.isEmpty then
+    match kv.getD 0 with
+    | 0 => return 2
+    | 1 => return 1
+    | 2 => return 2
+    | other => fail (refused ++ toString other)
+  else
+    match Json.parse kvjson with
+    | none => fail (refused ++ kvjson)
+    | some .null => return 2
+    | some (.bool false) => return 2
+    | some (.str held) => if held.isEmpty then return 2 else fail (refused ++ held)
+    | some (.num held) =>
+      if held == 0 then return 2
+      else if held == 1 then return 1
+      else if held == 2 then return 2
+      else fail (refused ++ Json.stringify (.num held))
+    | some other => fail (refused ++ Json.stringify other)
+
 /-- HashiCorp Vault.
 
 KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` and
@@ -37,14 +65,9 @@ failed login is an error, never a miss - it means this store could not
 answer at all. -/
 def hashicorpprovider (addr : String) (token mount vaultnamespace : String := "")
     (kv : Option Nat := none) (auth : Option AuthSpec := none)
-    (refuse : Option Refuse := none) : IO Provider := do
+    (refuse : Option Refuse := none) (kvjson : String := "") : IO Provider := do
   let usemount := if mount.isEmpty then "secret" else mount
-  let usekv := kv.getD 2
-
-  -- A version typo like kv: 3 must not quietly behave as v2 and turn its
-  -- 404s into misses; there is nothing safe to assume it meant.
-  if 1 != usekv && 2 != usekv then
-    fail ("sekreto: hashicorp: unsupported kv version: " ++ toString usekv)
+  let usekv ← kvof kv kvjson
 
   let livetoken ← IO.mkRef (if token.isEmpty then none else some token)
   let renewat ← IO.mkRef NEVER
@@ -113,6 +136,6 @@ def hashicorpprovider (addr : String) (token mount vaultnamespace : String := ""
 /-- The `hashicorp` kind. -/
 def hashicorp : Plugin.Definition := providerplugin "hashicorp" (fun spec =>
   hashicorpprovider spec.addr spec.token spec.mount spec.vaultnamespace spec.kv spec.auth
-    (refuse := spec.refuse))
+    (refuse := spec.refuse) (kvjson := spec.kvjson))
 
 end Sekreto

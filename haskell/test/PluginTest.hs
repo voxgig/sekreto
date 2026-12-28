@@ -43,6 +43,7 @@ import Providers
     emptyspec,
     pluginkinds,
     providerplugin,
+    specof,
     takeprovider,
   )
 import Sekreto
@@ -79,7 +80,7 @@ import System.FilePath ((</>))
 import System.IO (hClose, hFlush, hPutStrLn, openTempFile, stderr, stdout)
 import System.Process (proc, readCreateProcessWithExitCode)
 import Types (PluginError (..), raise)
-import Value (Value (..), asStr, vget, vkeys)
+import Value (Value (..), asStr, parseJson, vget, vkeys)
 
 -- ------------------------------------------------------------ assertions
 
@@ -283,6 +284,50 @@ asekretoerrorcomesbackoutasitself = do
       )
 
   same "the refusal" "sekreto: hashicorp: unsupported kv version: 3" message
+
+-- A document's kv reaches the store's check as it was written, by 'specof'
+-- and by 'speckvjson' alike. Read as an Int on the way, "two" passed for
+-- none given and 1.5 for version 2.
+adocumentskvisjudgedaswritten :: IO ()
+adocumentskvisjudgedaswritten =
+  forM_ cases $ \(written, refused) -> do
+    document <-
+      either (throwIO . Failed) pure $
+        parseJson ("{\"kind\":\"hashicorp\",\"addr\":\"http://127.0.0.1:1\",\"token\":\"t\",\"kv\":" ++ written ++ "}")
+
+    let set =
+          emptyspec
+            { speckind = "hashicorp",
+              specaddr = "http://127.0.0.1:1",
+              spectoken = "t",
+              speckvjson = written
+            }
+        wanted = if null refused then "" else "sekreto: hashicorp: unsupported kv version: " ++ refused
+
+    forM_ [specof document, set] $ \spec -> do
+      outcome <- try (sekreto emptyoptions {optplugins = [hashicorp], optproviders = [spec]})
+      same ("kv: " ++ written) wanted $ case outcome of
+        Left (SekretoError message) -> message
+        Right _ -> ""
+  where
+    cases =
+      [ ("1", ""),
+        ("2", ""),
+        ("1.0", ""),
+        ("null", ""),
+        ("0", ""),
+        ("\"\"", ""),
+        ("false", ""),
+        ("3", "3"),
+        ("1.5", "1.5"),
+        ("\"two\"", "two"),
+        ("\"1\"", "1"),
+        ("true", "true"),
+        ("-1", "-1"),
+        ("4294967297", "4294967297"),
+        ("[1]", "[1]"),
+        ("{\"a\":1}", "{\"a\":1}")
+      ]
 
 -- ...and any other error is not sekreto's to rewrite: it surfaces as the
 -- host reports it, naming the instance and the cause.
@@ -614,6 +659,7 @@ main = do
   check "a repeated store name keeps the store and numbers the instance" arepeatedstorenamenumberstheinstance
   check "a store name must be a valid tag" astorenamemustbeavalidtag
   check "a SekretoError raised in define comes back out as itself" asekretoerrorcomesbackoutasitself
+  check "a document's kv is judged as written" adocumentskvisjudgedaswritten
   check "any other error raised in define is the host's report of it" anyothererroristhehostsreport
   check "a custom kind is one providerplugin call" acustomkindisoneproviderplugincall
   check "a plugin may replace a built-in kind" apluginmayreplaceabuiltinkind

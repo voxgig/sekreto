@@ -176,6 +176,10 @@ structure ProviderSpec where
   create : Bool := false
   /-- Set from `Options.refuse` for every provider built from a spec. -/
   refuse : Option Refuse := none
+  /-- hashicorp: a `kv` that is no whole number, as its document wrote it, in
+  JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot hold, and it
+  is judged in place of `kv`. -/
+  kvjson : String := ""
   deriving Inhabited
 
 /-- Printed without its credentials. See `AuthSpec`: a derived printer
@@ -335,6 +339,7 @@ def optionsof (spec : ProviderSpec) : Plugin.Value :=
   let out := match spec.kv with
     | none => out
     | some held => out.set "kv" (.num (Float.ofNat held))
+  let out := putstr out "kvjson" spec.kvjson
   let out := putstr out "vaultnamespace" spec.vaultnamespace
   let out := match spec.auth with
     | none => out
@@ -388,6 +393,13 @@ private def pairsof (value : Plugin.Value) : Pairs String :=
 def specof (options : Plugin.Value) : ProviderSpec :=
   let field := strof options
   let kv := options.get "kv"
+  -- A kv the Nat cannot hold is kept as written, for hashicorp to judge:
+  -- toUInt64 makes 1 of 1.5, and 0 of -1.
+  let kvwhole : Option Nat :=
+    if kv.isNum && kv.asNum < 9007199254740992 && kv.asNum == kv.asNum.toUInt64.toFloat then
+      some kv.asNum.toUInt64.toNat
+    else none
+  let kvwritten := if kv.isNull || kvwhole.isSome then field "kvjson" else kv.json
   let iterations := options.get "iterations"
   let create := options.get "create"
   let authvalue := options.get "auth"
@@ -403,7 +415,7 @@ def specof (options : Plugin.Value) : ProviderSpec :=
     kind := field "kind", name := field "name", «prefix» := field "prefix",
     file := field "file", values := pairsof (options.get "values"), dir := field "dir",
     addr := field "addr", token := field "token", mount := field "mount",
-    kv := if kv.isNum then some kv.asNum.toUInt64.toNat else none,
+    kv := kvwhole, kvjson := kvwritten,
     vaultnamespace := field "vaultnamespace", auth := auth,
     command := field "command", profile := field "profile", backend := field "backend",
     reason := field "reason", «namespace» := field "namespace", home := field "home",

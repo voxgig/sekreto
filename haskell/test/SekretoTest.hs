@@ -95,7 +95,8 @@ specof entry =
       specaddr = field "addr",
       spectoken = field "token",
       specmount = field "mount",
-      speckv = truncate <$> asnum (jget entry "kv"),
+      -- As it is written: the store judges it.
+      speckvjson = let kv = jget entry "kv" in if isabsent kv then "" else jsonstr kv,
       specvaultnamespace = field "vaultnamespace",
       specauth = authof (jget entry "auth"),
       speccommand = field "command",
