@@ -84,7 +84,9 @@ let specof (entry : Omni.json) : Provider.spec =
     addr = field entry "addr";
     token = field entry "token";
     mount = field entry "mount";
-    kv = (match Omni.jget entry "kv" with Omni.Num value -> int_of_float value | _ -> 2);
+    kv = 2;
+    (* As it is written: the store judges it. *)
+    kvjson = (match Omni.jget entry "kv" with Omni.Absent -> "" | held -> Omni.jsonstr held);
     vaultnamespace = field entry "vaultnamespace";
     auth;
     command = field entry "command";

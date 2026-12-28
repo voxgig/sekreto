@@ -10,6 +10,26 @@ open Secret
 open Provider
 open Httpjson
 
+(* The version a spec names. None given is 2, as are JavaScript's other
+   falsy values, and of the rest the numbers 1 and 2 alone are versions.
+   What a document wrote is judged as written, from its JSON: the int
+   beside it cannot say that a kv was "1", 1.5 or true.
+
+   A version typo like kv: 3 must not quietly behave as v2 and turn its
+   404s into misses; there is nothing safe to assume it meant. *)
+let kvof (kv : int) (kvjson : string) : int =
+  let refused text = fail ("sekreto: hashicorp: unsupported kv version: " ^ text) in
+  if "" = kvjson then
+    match kv with 0 | 2 -> 2 | 1 -> 1 | other -> refused (string_of_int other)
+  else
+    match Json.parse kvjson with
+    | Some Json.Null | Some (Json.Bool false) | Some (Json.Str "") -> 2
+    | Some (Json.Num held) when 0.0 = held -> 2
+    | Some (Json.Num held) when 1.0 = held || 2.0 = held -> int_of_float held
+    | Some (Json.Str held) -> refused held
+    | Some other -> refused (Json.stringify other)
+    | None -> refused kvjson
+
 (* HashiCorp Vault.
 
    KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` and
@@ -24,14 +44,10 @@ open Httpjson
    (the pod's service-account JWT, from its conventional path) or AppRole. A
    failed login is an error, never a miss - it means this store could not
    answer at all. *)
-let hashicorp_provider ?refuse (addr : string) (token : string) (mountgiven : string) (kv : int)
-    (vaultnamespace : string) (auth : authspec option) : provider =
+let hashicorp_provider ?refuse ?(kvjson = "") (addr : string) (token : string) (mountgiven : string)
+    (kvgiven : int) (vaultnamespace : string) (auth : authspec option) : provider =
   let mount = if "" = mountgiven then "secret" else mountgiven in
-
-  (* A version typo like kv: 3 must not quietly behave as v2 and turn its
-     404s into misses; there is nothing safe to assume it meant. *)
-  if 1 <> kv && 2 <> kv then
-    fail ("sekreto: hashicorp: unsupported kv version: " ^ string_of_int kv);
+  let kv = kvof kvgiven kvjson in
 
   (* The working token: a configured token is kept forever, a logged-in one
      is renewed shortly before its lease runs out - a long-running process
@@ -114,4 +130,5 @@ let hashicorp_provider ?refuse (addr : string) (token : string) (mountgiven : st
    one and nothing is built at load time. *)
 let plugin () : Defs.definition =
   providerplugin "hashicorp" (fun spec ->
-      hashicorp_provider ?refuse:spec.refuse spec.addr spec.token spec.mount spec.kv spec.vaultnamespace spec.auth)
+      hashicorp_provider ?refuse:spec.refuse ~kvjson:spec.kvjson spec.addr spec.token spec.mount spec.kv
+        spec.vaultnamespace spec.auth)

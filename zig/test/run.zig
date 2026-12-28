@@ -99,8 +99,10 @@ fn specof(entry: omni.Maybe) !ProviderSpec {
     out.environment = field(entry, "environment");
     out.path = field(entry, "path");
 
-    if (omni.asnum(omni.jget(entry, "kv"))) |kv| {
-        out.kv = @intFromFloat(kv);
+    // As it is written: the store judges it.
+    const kv = omni.jget(entry, "kv");
+    if (!omni.isabsent(kv)) {
+        out.kvjson = try omni.jsonstr(ALLOC, kv);
     }
 
     if (omni.jget(entry, "values")) |values| {
@@ -716,6 +718,61 @@ fn makeshouty(alloc: Allocator, config: sekreto.Config, spec: ProviderSpec) Allo
 const SHOUTY = sekreto.providerplugin("shouty", makeshouty);
 const LOUDMEMORY = sekreto.providerplugin("memory", makeshouty);
 
+/// A document's kv reaches the store's check as it was written, by
+/// `specof` and by `kvjson` alike. Read as an i64 on the way, "two" passed
+/// for none given and 1.5 for version 1.
+fn seamKvWritten() !?[]const u8 {
+    const cases = [_][2][]const u8{
+        .{ "1", "" },
+        .{ "2", "" },
+        .{ "1.0", "" },
+        .{ "null", "" },
+        .{ "0", "" },
+        .{ "\"\"", "" },
+        .{ "false", "" },
+        .{ "3", "3" },
+        .{ "1.5", "1.5" },
+        .{ "\"two\"", "two" },
+        .{ "\"1\"", "1" },
+        .{ "true", "true" },
+        .{ "-1", "-1" },
+        .{ "4294967297", "4294967297" },
+        .{ "[1]", "[1]" },
+        .{ "{\"a\":1}", "{\"a\":1}" },
+    };
+
+    for (cases) |entry| {
+        const base = sekreto.ProviderSpec{ .kind = "hashicorp", .addr = "https://v", .token = "t" };
+        const want = if (0 == entry[1].len)
+            ""
+        else
+            try std.fmt.allocPrint(ALLOC, "sekreto: hashicorp: unsupported kv version: {s}", .{entry[1]});
+
+        var fault: []const u8 = "";
+        const options = sekreto.provider.optionsof(base);
+        pv.set(options, "kv", pv.parse(entry[0], &fault));
+
+        var set = base;
+        set.kvjson = entry[0];
+
+        for ([_]sekreto.ProviderSpec{ sekreto.provider.specof(options), set }) |spec| {
+            const got: []const u8 = switch (try build(.{ .plugins = &plugins.ALL, .providers = &.{spec} })) {
+                .err => |message| message,
+                .ok => |made| accepted: {
+                    made.deinit();
+                    break :accepted "";
+                },
+            };
+
+            if (!std.mem.eql(u8, want, got)) {
+                return try mismatch("kv", want, got);
+            }
+        }
+    }
+
+    return null;
+}
+
 /// A provider that refuses its own configuration answers with a message
 /// from inside the plugin's `define`. The spec pins that message byte for
 /// byte, so it must come back out of the host as itself - not wrapped as
@@ -822,6 +879,7 @@ const SEAMS = [_]Seam{
     .{ .name = "plugins/fullset", .check = seamFullSet },
     .{ .name = "plugins/oneplugin", .check = seamOnePlugin },
     .{ .name = "plugins/refusal", .check = seamRefusal },
+    .{ .name = "plugins/kvjson", .check = seamKvWritten },
     .{ .name = "plugins/close", .check = seamClose },
     .{ .name = "plugins/replace", .check = seamReplace },
 };
