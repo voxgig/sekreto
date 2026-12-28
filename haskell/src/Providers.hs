@@ -69,7 +69,7 @@ import System.FilePath ((</>))
 import System.IO.Error (isDoesNotExistError)
 import System.IO.Unsafe (unsafePerformIO)
 import Types (details2, raise)
-import Value (Value (..), asBool, asNum, asStr, isBool, isMap, isNum, vget, vhas, vkeys, vset)
+import Value (Value (..), asBool, asNum, asStr, isBool, isMap, isNum, renderJson, vget, vkeys, vset)
 
 -- ------------------------------------------------------------ the specs
 
@@ -213,7 +213,11 @@ data ProviderSpec = ProviderSpec
     -- | minivault: make the vault file if it is not there.
     speccreate :: Bool,
     -- | Set from 'Sekreto.optrefuse' for every provider built from a spec.
-    specrefuse :: Maybe Refuse
+    specrefuse :: Maybe Refuse,
+    -- | hashicorp: a @kv@ that is no whole number, as its document wrote it,
+    -- in JSON. 'specof' puts @"1"@, @1.5@ and @true@ here, which 'speckv'
+    -- cannot hold, and it is judged in place of 'speckv'.
+    speckvjson :: String
   }
 
 -- | Printed without its credentials. See the 'AuthSpec' instance: a
@@ -278,7 +282,8 @@ emptyspec =
       specvaultkey = "",
       speciterations = Nothing,
       speccreate = False,
-      specrefuse = Nothing
+      specrefuse = Nothing,
+      speckvjson = ""
     }
 
 -- --------------------------------------------------------- the plumbing
@@ -636,7 +641,7 @@ specof options =
       specaddr = text "addr",
       spectoken = text "token",
       specmount = text "mount",
-      speckv = if vhas options "kv" then Just (round (asNum (vget options "kv"))) else Nothing,
+      speckv = kvwhole,
       specvaultnamespace = text "vaultnamespace",
       specauth = if isMap auth then Just (authof auth) else Nothing,
       speccommand = text "command",
@@ -664,10 +669,21 @@ specof options =
       specpassphrase = text "passphrase",
       specvaultkey = text "vaultkey",
       speciterations = num "iterations",
-      speccreate = flag "create"
+      speccreate = flag "create",
+      speckvjson = kvwritten
     }
   where
     text key = asStr (vget options key)
+
+    -- A kv the Int cannot hold is kept as written, for hashicorp to judge:
+    -- round makes 2 of 1.5.
+    kvwhole = case vget options "kv" of
+      VNum got | got == fromIntegral (round got :: Int) -> Just (round got)
+      _ -> Nothing
+
+    kvwritten = case vget options "kv" of
+      VNull -> text "kvjson"
+      got -> maybe (renderJson got) (const (text "kvjson")) kvwhole
 
     num key = let got = vget options key in if isNum got then Just (round (asNum got)) else Nothing
     flag key = let got = vget options key in isBool got && asBool got
@@ -710,6 +726,7 @@ optionsof spec = foldl set (VMap []) fields
         ("token", text (spectoken spec)),
         ("mount", text (specmount spec)),
         ("kv", maybe VNull (VNum . fromIntegral) (speckv spec)),
+        ("kvjson", text (speckvjson spec)),
         ("vaultnamespace", text (specvaultnamespace spec)),
         ("auth", maybe VNull authoptions (specauth spec)),
         ("command", text (speccommand spec)),

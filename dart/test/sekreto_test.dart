@@ -105,7 +105,8 @@ ProviderSpec specof(dynamic entry) {
     addr: asstr(source['addr']),
     token: asstr(source['token']),
     mount: asstr(source['mount']),
-    kv: isnum(kv) ? (kv as num).toInt() : null,
+    // As it is written: the store judges it.
+    kvjson: null == kv ? null : jsonstr(kv),
     vaultnamespace: asstr(source['vaultnamespace']),
     auth: auth,
     command: asstr(source['command']),

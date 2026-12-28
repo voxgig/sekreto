@@ -52,12 +52,11 @@ public final class Hashicorp implements Provider {
 
   /** The `hashicorp` kind: what `plugins` hands to Sekreto. */
   public static final Definition PLUGIN = Support.providerplugin("hashicorp", spec -> {
-    Object kv = spec.get("kv");
     return new Hashicorp(
         Support.textor(spec.get("addr"), ""),
         Support.textor(spec.get("token"), ""),
         Support.text(spec.get("mount")),
-        kv instanceof Number ? ((Number) kv).intValue() : 0,
+        kvof(spec.get("kv")),
         Support.text(spec.get("vaultnamespace")),
         Support.map(spec.get("auth"))).refuse(Support.refuse(spec.get("refuse")));
   });
@@ -83,6 +82,31 @@ public final class Hashicorp implements Provider {
 
   public Hashicorp(String addr, String token, String mount) {
     this(addr, token, mount, 0, null, null);
+  }
+
+  /**
+   * The KV version a spec names, or 0 for none given. JavaScript's falsy
+   * values are none given, and of the rest the numbers 1 and 2 alone are
+   * versions: intValue() would make 1 of 1.5, and a text is no number.
+   */
+  static int kvof(Object given) {
+    if (null == given || Boolean.FALSE.equals(given) || "".equals(given)) {
+      return 0;
+    }
+
+    double held = given instanceof Number ? ((Number) given).doubleValue() : Double.NaN;
+
+    if (0 == held || 1 == held || 2 == held) {
+      return (int) held;
+    }
+
+    // A version typo like kv: 3 must not quietly behave as v2 and turn
+    // its 404s into misses; there is nothing safe to assume it meant.
+    String text = given instanceof String ? (String) given
+        : held == Math.rint(held) && Math.abs(held) < 1e18 ? String.valueOf((long) held)
+        : Json.stringify(given);
+
+    throw new SekretoError("sekreto: hashicorp: unsupported kv version: " + text);
   }
 
   public Hashicorp(String addr, String token, String mount, int kv,

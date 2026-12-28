@@ -404,6 +404,57 @@ void asekretoerrorthrownindefinecomesbackoutasitself() {
        "sekreto: hashicorp: unsupported kv version: 3", "define refusal");
 }
 
+// A document's kv reaches the store's check as it was written, by `specof`
+// and by `kvjson` alike. Read as an int on the way, "two" passed for none
+// given and 1.5 for version 1.
+void adocumentskvisjudgedaswritten() {
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"1", ""},
+      {"2", ""},
+      {"1.0", ""},
+      {"null", ""},
+      {"0", ""},
+      {"\"\"", ""},
+      {"false", ""},
+      {"3", "3"},
+      {"1.5", "1.5"},
+      {"\"two\"", "two"},
+      {"\"1\"", "1"},
+      {"true", "true"},
+      {"-1", "-1"},
+      {"4294967297", "4294967297"},
+      {"[1]", "[1]"},
+      {"{\"a\":1}", "{\"a\":1}"},
+  };
+
+  for (const auto& entry : cases) {
+    const std::string wanted =
+        entry.second.empty() ? "" : "sekreto: hashicorp: unsupported kv version: " + entry.second;
+
+    std::string fault;
+    ProviderSpec read = sekreto::specof(plugin::parsejson(
+        "{\"kind\":\"hashicorp\",\"addr\":\"http://127.0.0.1:1\",\"token\":\"t\",\"kv\":" +
+            entry.first + "}",
+        fault));
+    same(fault, "", entry.first + " as a document");
+
+    ProviderSpec set = of("hashicorp");
+    set.addr = "http://127.0.0.1:1";
+    set.token = "t";
+    set.kvjson = entry.first;
+
+    for (const ProviderSpec& spec : {read, set}) {
+      std::string got;
+      try {
+        sekreto::makesekreto({spec}, {sekreto::hashicorp()});
+      } catch (const SekretoError& err) {
+        got = err.what();
+      }
+      same(got, wanted, "kv: " + entry.first);
+    }
+  }
+}
+
 // ...and any other error is not sekreto's to rewrite: it surfaces as the
 // host reports it, naming the instance and the cause.
 void anyothererrorthrownindefineisthehostsreportofit() {
@@ -884,6 +935,39 @@ void anumberisjsonsinanylocale() {
         "an expiry of 61.5 seconds was not read");
 }
 
+// The reader takes JSON's numbers and no others: what JSON.parse refuses
+// is refused here, alone and inside a store's answer.
+void anumberthatisnotjsonsisrefused() {
+  sekreto::Json doc;
+
+  for (const std::string text :
+       {"+1",   "01",   "-01",  "00",   "1.",   "-1.", ".5",   "-.5",
+        "+.5",  "1.e2", "1e",   "1e+",  "-",    "+",   ".",    "0x10",
+        "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+        "{\"data\":{\"data\":{\"token\":01}}}"}) {
+    truth(!sekreto::Json::parse(text, doc), text + " was read");
+  }
+
+  const std::vector<std::pair<std::string, std::string>> read = {
+      {"0", "0"},
+      {"-0", "0"},
+      {"10", "10"},
+      {"-1", "-1"},
+      {"0.5", "0.5"},
+      {"-0.5", "-0.5"},
+      {"1e2", "100"},
+      {"1E+2", "100"},
+      {"1.5e-3", "0.0015"},
+      {"0e0", "0"},
+      {"[0,10,0.5]", "[0,10,0.5]"},
+  };
+
+  for (const auto& entry : read) {
+    truth(sekreto::Json::parse(entry.first, doc), entry.first + " was refused");
+    same(sekreto::Json::stringify(doc), entry.second, entry.first);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -902,6 +986,7 @@ int main(int argc, char** argv) {
   testcase("repeatedstore", arepeatedstorenamekeepsthestoreandnumberstheinstance);
   testcase("storename", astorenamemustbeavalidtag);
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself);
+  testcase("kvjson", adocumentskvisjudgedaswritten);
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit);
   testcase("customkind", acustomkindisoneproviderplugincall);
   testcase("replacebuiltin", apluginmayreplaceabuiltinkind);
@@ -917,6 +1002,7 @@ int main(int argc, char** argv) {
   testcase("surrogates", asurrogatepairisonecharacter);
   testcase("locale", thelocaleistheoneasked);
   testcase("numbers", anumberisjsonsinanylocale);
+  testcase("grammar", anumberthatisnotjsonsisrefused);
 
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
 

@@ -10,6 +10,7 @@ const std = @import("std");
 
 const sekreto = @import("sekreto");
 const httpjson = @import("httpjson.zig");
+const pv = sekreto.plugin.value;
 
 const Allocator = std.mem.Allocator;
 const Answer = sekreto.Answer;
@@ -205,18 +206,48 @@ pub const HashicorpProvider = struct {
     }
 };
 
-fn make(alloc: Allocator, config: sekreto.Config, spec: ProviderSpec) Allocator.Error!Answer(Provider) {
-    const kv: i64 = if (0 == spec.kv) 2 else spec.kv;
+/// The version a spec names. None given is 2, as are JavaScript's other
+/// falsy values, and of the rest the numbers 1 and 2 alone are versions.
+/// What a document wrote is judged as written, from its JSON: the i64
+/// beside it cannot say that a kv was "1", 1.5 or true.
+///
+/// A version typo like kv: 3 must not quietly behave as v2 and turn its
+/// 404s into misses; there is nothing safe to assume it meant.
+fn kvof(alloc: Allocator, spec: ProviderSpec) Allocator.Error!Answer(i64) {
+    const refused = "sekreto: hashicorp: unsupported kv version: ";
 
-    // A version typo like kv: 3 must not quietly behave as v2 and turn
-    // its 404s into misses; there is nothing safe to assume it meant.
-    if (1 != kv and 2 != kv) {
-        return .{ .err = try sekreto.fail(
-            alloc,
-            "sekreto: hashicorp: unsupported kv version: {d}",
-            .{kv},
-        ) };
+    if (0 == spec.kvjson.len) {
+        return switch (spec.kv) {
+            0, 2 => .{ .ok = 2 },
+            1 => .{ .ok = 1 },
+            else => .{ .err = try sekreto.fail(alloc, refused ++ "{d}", .{spec.kv}) },
+        };
     }
+
+    var fault: []const u8 = "";
+    const given = pv.parse(spec.kvjson, &fault) orelse {
+        return .{ .err = try sekreto.fail(alloc, refused ++ "{s}", .{spec.kvjson}) };
+    };
+
+    const falsy = pv.isNull(given) or (pv.isBool(given) and !pv.asBool(given)) or
+        (pv.isStr(given) and 0 == pv.asStr(given).len) or (pv.isNum(given) and 0 == pv.asNum(given));
+    if (falsy) {
+        return .{ .ok = 2 };
+    }
+
+    if (pv.isNum(given) and (1 == pv.asNum(given) or 2 == pv.asNum(given))) {
+        return .{ .ok = @intFromFloat(pv.asNum(given)) };
+    }
+
+    const text = if (pv.isStr(given)) pv.asStr(given) else pv.json(given);
+    return .{ .err = try sekreto.fail(alloc, refused ++ "{s}", .{text}) };
+}
+
+fn make(alloc: Allocator, config: sekreto.Config, spec: ProviderSpec) Allocator.Error!Answer(Provider) {
+    const kv: i64 = switch (try kvof(alloc, spec)) {
+        .ok => |held| held,
+        .err => |message| return .{ .err = message },
+    };
 
     return .{
         .ok = try sekreto.provide(alloc, HashicorpProvider, .{

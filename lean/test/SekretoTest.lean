@@ -120,7 +120,7 @@ def specof (entry : Json) : ProviderSpec :=
     kind := field "kind", name := field "name", «prefix» := field "prefix",
     file := field "file", values := pairsof (jget here "values"), dir := field "dir",
     addr := field "addr", token := field "token", mount := field "mount",
-    kv := (asnum (jget here "kv")).map (fun value => value.toUInt64.toNat),
+    kvjson := (let kv := jget here "kv"; if isabsent kv then "" else jsonstr kv),
     vaultnamespace := field "vaultnamespace", auth := auth,
     command := field "command", profile := field "profile", backend := field "backend",
     reason := field "reason", «namespace» := field "namespace", home := field "home",
@@ -361,6 +361,29 @@ def seamStoreNames : IO Fault := do
     wants "getfrom pair" "pair2" (← secrets.getfrom "pair" "api.token"),
     wants "an unusable store name" "sekreto: invalid store name: my store" bad]
 
+-- A document's kv reaches the store's check as it was written, by
+-- `specof` and by `kvjson` alike. Read as a Nat on the way, "two" passed
+-- for none given and 1.5 for version 1.
+def seamKvWritten : IO Fault := do
+  let cases : List (Plugin.Value × String × String) := [
+    (.num 1, "1", ""), (.num 2, "2", ""), (.num 1.0, "1.0", ""), (.null, "null", ""),
+    (.num 0, "0", ""), (.str "", "\"\"", ""), (.bool false, "false", ""),
+    (.num 3, "3", "3"), (.num 1.5, "1.5", "1.5"), (.str "two", "\"two\"", "two"),
+    (.str "1", "\"1\"", "1"), (.bool true, "true", "true"), (.num (-1), "-1", "-1"),
+    (.num 4294967297, "4294967297", "4294967297"), (.list [.num 1], "[1]", "[1]"),
+    (.map [("a", .num 1)], "{\"a\":1}", "{\"a\":1}")]
+  let base : ProviderSpec := { kind := "hashicorp", addr := "https://v", token := "t" }
+  let mut faults : List Fault := []
+  for (held, written, refused) in cases do
+    let wanted :=
+      if refused.isEmpty then "<accepted>"
+      else "sekreto: hashicorp: unsupported kv version: " ++ refused
+    let read := Sekreto.specof ((optionsof base).set "kv" held)
+    for spec in [read, { base with kvjson := written }] do
+      let got ← refusal (sekreto { plugins := allplugins, providers := [spec] })
+      faults := faults ++ [wants ("kv: " ++ written) wanted got]
+  return firstfault faults
+
 -- A provider that refuses its own configuration raises a SekretoError
 -- from inside the plugin's `define`. The spec pins that message byte for
 -- byte, so it must come back out of the host as itself - not wrapped as
@@ -584,6 +607,7 @@ def SEAMS : List Seam := [
   { name := "plugins/oneplugin", check := seamOnePlugin },
   { name := "plugins/storenames", check := seamStoreNames },
   { name := "plugins/refusal", check := seamRefusal },
+  { name := "plugins/kvjson", check := seamKvWritten },
   { name := "plugins/custom", check := seamCustom },
   { name := "plugins/replace", check := seamReplace },
   { name := "plugins/close", check := seamClose },

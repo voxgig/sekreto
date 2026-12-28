@@ -10,6 +10,8 @@
 //
 // A port of typescript/src/provider/support.ts, which is canonical.
 
+import 'dart:convert' show jsonEncode;
+
 import 'package:voxgig_plugin/plugin.dart' as plugin;
 
 import 'provider.dart';
@@ -90,6 +92,31 @@ String? _str(Map<String, dynamic> options, String key) {
   return value is String ? value : null;
 }
 
+/// A whole number as an int, and nothing else: toInt makes 1 of 1.5.
+int? _whole(Object? value) {
+  if (value is int) {
+    return value;
+  }
+
+  if (value is double &&
+      value.abs() < 9007199254740992.0 &&
+      value == value.truncateToDouble()) {
+    return value.toInt();
+  }
+
+  return null;
+}
+
+/// A kv the int cannot hold, as its document wrote it, in JSON, for
+/// hashicorp to judge.
+String _written(Object value) {
+  try {
+    return jsonEncode(value);
+  } catch (_) {
+    return jsonEncode('$value');
+  }
+}
+
 /// A ProviderSpec as plugin instance options.
 Map<String, dynamic> optionsof(ProviderSpec spec) {
   final out = <String, dynamic>{};
@@ -105,6 +132,7 @@ Map<String, dynamic> optionsof(ProviderSpec spec) {
   _put(out, 'token', spec.token);
   _put(out, 'mount', spec.mount);
   _put(out, 'kv', spec.kv);
+  _put(out, 'kvjson', spec.kvjson);
   _put(out, 'vaultnamespace', spec.vaultnamespace);
 
   final auth = spec.auth;
@@ -186,7 +214,10 @@ ProviderSpec specof(Map<String, dynamic> options) {
     addr: _str(options, 'addr'),
     token: _str(options, 'token'),
     mount: _str(options, 'mount'),
-    kv: kv is num ? kv.toInt() : null,
+    kv: _whole(kv),
+    kvjson: null == kv || null != _whole(kv)
+        ? _str(options, 'kvjson')
+        : _written(kv),
     vaultnamespace: _str(options, 'vaultnamespace'),
     auth: auth,
     command: _str(options, 'command'),

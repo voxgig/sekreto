@@ -444,6 +444,7 @@ static const strfield STRFIELDS[] = {
     SEK_FIELD("addr", addr),
     SEK_FIELD("token", token),
     SEK_FIELD("mount", mount),
+    SEK_FIELD("kvjson", kvjson),
     SEK_FIELD("vaultnamespace", vaultnamespace),
     SEK_FIELD("command", command),
     SEK_FIELD("profile", profile),
@@ -585,9 +586,14 @@ sek_spec sek_specof(sek_pool *pool, Value *options) {
     }
   }
 
-  if (visnum(kv)) {
+  /* A kv the int cannot hold is kept as written, for hashicorp to judge:
+   * a cast makes 1 of 1.5. */
+  if (visnum(kv) && -2147483648.0 <= vasnum(kv) && 2147483647.0 >= vasnum(kv) &&
+      vasnum(kv) == (double)(int)vasnum(kv)) {
     spec.kv = (int)vasnum(kv);
     spec.haskv = 1;
+  } else if (NULL != kv) {
+    spec.kvjson = sek_strdup(pool, vjson(kv));
   }
 
   if (visnum(iterations)) {

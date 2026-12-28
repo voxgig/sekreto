@@ -362,6 +362,52 @@ object PluginsTest:
         ),
       )
 
+    // A document's kv reaches the store's check as it was written, by
+    // `specof` and by `kvjson` alike. Read as an Int on the way, "two"
+    // passed for none given and 1.5 for version 1.
+    testcase("a document's kv is judged as written"):
+      val cases = List(
+        "1" -> "",
+        "2" -> "",
+        "1.0" -> "",
+        "null" -> "",
+        "0" -> "",
+        "\"\"" -> "",
+        "false" -> "",
+        "3" -> "3",
+        "1.5" -> "1.5",
+        "\"two\"" -> "two",
+        "\"1\"" -> "1",
+        "true" -> "true",
+        "-1" -> "-1",
+        "4294967297" -> "4294967297",
+        "[1]" -> "[1]",
+        "{\"a\":1}" -> "{\"a\":1}",
+      )
+
+      for (written, refused) <- cases do
+        val read = specof(
+          voxgig.plugin.Json.parse(
+            s"""{"kind":"hashicorp","addr":"http://127.0.0.1:1","token":"t","kv":$written}""",
+          ),
+        )
+        val set = ProviderSpec(
+          kind = "hashicorp",
+          addr = Some("http://127.0.0.1:1"),
+          token = Some("t"),
+          kvjson = Some(written),
+        )
+
+        for spec <- List(read, set) do
+          val got =
+            try refusal(Sekreto(providers = List(spec), plugins = List(hashicorp)))
+            catch case _: Failed => ""
+
+          eq(
+            if refused.isEmpty then "" else s"sekreto: hashicorp: unsupported kv version: $refused",
+            got,
+          )
+
     // ...and any other error is not sekreto's to rewrite: it surfaces as the
     // host reports it, naming the instance and the cause.
     testcase("any other error raised in define is the host's report of it"):
@@ -481,6 +527,7 @@ object PluginsTest:
         token = Some("t"),
         mount = Some("m"),
         kv = Some(1),
+        kvjson = Some("\"two\""),
         vaultnamespace = Some("ns"),
         auth = Some(
           AuthSpec(

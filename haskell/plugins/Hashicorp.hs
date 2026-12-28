@@ -35,6 +35,31 @@ import Providers
   )
 
 
+-- | The version a spec names. None given is 2, as are JavaScript's other
+-- falsy values, and of the rest the numbers 1 and 2 alone are versions.
+-- What a document wrote is judged as written, from its JSON: the Int
+-- beside it cannot say that a kv was "1", 1.5 or true.
+kvof :: ProviderSpec -> Either String Int
+kvof spec
+  | null written = case fromMaybe 0 (speckv spec) of
+      0 -> Right 2
+      1 -> Right 1
+      2 -> Right 2
+      other -> refused (show other)
+  | otherwise = case Json.parse written of
+      Just JNull -> Right 2
+      Just (JBool False) -> Right 2
+      Just (JStr "") -> Right 2
+      Just (JNum 0) -> Right 2
+      Just (JNum 1) -> Right 1
+      Just (JNum 2) -> Right 2
+      Just (JStr held) -> refused held
+      Just other -> refused (Json.stringify other)
+      Nothing -> refused written
+  where
+    written = speckvjson spec
+    refused what = Left ("sekreto: hashicorp: unsupported kv version: " ++ what)
+
 -- | HashiCorp Vault.
 --
 -- KV v2 (the default): @api.token@ reads @{addr}/v1/{mount}/data/api@ and
@@ -53,8 +78,7 @@ hashicorpprovider :: ProviderSpec -> IO Provider
 hashicorpprovider spec = do
   -- A version typo like kv: 3 must not quietly behave as v2 and turn its
   -- 404s into misses; there is nothing safe to assume it meant.
-  when (1 /= kv && 2 /= kv) $
-    fail' ("sekreto: hashicorp: unsupported kv version: " ++ show kv)
+  either fail' (const (pure ())) judged
 
   livetoken <- newIORef (if null (spectoken spec) then Nothing else Just (spectoken spec))
   renewat <- newIORef never
@@ -146,7 +170,8 @@ hashicorpprovider spec = do
   where
     addr = specaddr spec
     mount = first [specmount spec, "secret"]
-    kv = fromMaybe 2 (speckv spec)
+    judged = kvof spec
+    kv = either (const 2) id judged
 
 
 -- | @hashicorp@, as a voxgig/plugin definition. Hand it to

@@ -97,16 +97,34 @@
 
   (describe [_] (str "hashicorp:" addr "/" mount)))
 
+(defn- kvof
+  "The KV version a spec names. None given is 2, as are JavaScript's other
+  falsy values, which Clojure holds true: 0 and an empty text. Of the rest
+  the numbers 1 and 2 alone are versions, compared with `==`, as a
+  document's 1 may arrive as the double 1.0."
+  [given]
+  (cond
+    (or (nil? given) (false? given) (= "" given) (and (number? given) (zero? given)))
+    2
+
+    (and (number? given) (or (== 1 given) (== 2 given)))
+    (long given)
+
+    ;; A version typo like kv: 3 must not quietly behave as v2 and turn
+    ;; its 404s into misses; there is nothing safe to assume it meant.
+    :else
+    (let [whole? (and (number? given)
+                      (== given (Math/rint (double given)))
+                      (< (Math/abs (double given)) 1e18))]
+      (throw (core/sekretoerror (str "sekreto: hashicorp: unsupported kv version: "
+                                     (if whole? (long given) given)))))))
+
 (def hashicorp
   "The `hashicorp` provider kind."
   (providers/providerplugin
    "hashicorp"
    (fn [{:keys [addr token mount kv vaultnamespace auth refuse]}]
-     (let [usekv (or kv 2)]
-       ;; A version typo like kv: 3 must not quietly behave as v2 and turn
-       ;; its 404s into misses; there is nothing safe to assume it meant.
-       (when (and (not= 1 usekv) (not= 2 usekv))
-         (throw (core/sekretoerror (str "sekreto: hashicorp: unsupported kv version: " usekv))))
+     (let [usekv (kvof kv)]
        (->Hashicorp (or addr "") (core/notempty token) (or (core/notempty mount) "secret")
                     usekv vaultnamespace auth
                     (atom {:token (core/notempty token) :renewat Long/MAX_VALUE})

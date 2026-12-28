@@ -1040,6 +1040,212 @@
                 "GET"
               ]
             }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": 1.5,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": "two",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": "1",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": true,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": -1,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": 4294967297,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": [
+                    1
+                  ],
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": 1,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": 2,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": 0,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": "",
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": false,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
           }
         ]
       },

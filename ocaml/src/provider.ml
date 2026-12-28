@@ -84,6 +84,10 @@ type spec = {
   mount : string;
   (* hashicorp: KV engine version, 1 or 2 (default 2). *)
   kv : int;
+  (* hashicorp: a `kv` that is no whole number, as its document wrote it, in
+     JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot hold, and
+     it is judged in place of `kv`. *)
+  kvjson : string;
   (* hashicorp: Vault Enterprise namespace (X-Vault-Namespace). *)
   vaultnamespace : string;
   (* hashicorp: log in for a token instead of being handed one. *)
@@ -151,6 +155,7 @@ let nospec =
     token = "";
     mount = "";
     kv = 2;
+    kvjson = "";
     vaultnamespace = "";
     auth = None;
     command = "";
@@ -489,6 +494,7 @@ let optionsof (spec : spec) : V.t =
   text "token" spec.token;
   text "mount" spec.mount;
   V.set out "kv" (V.vnum (float_of_int spec.kv));
+  text "kvjson" spec.kvjson;
   text "vaultnamespace" spec.vaultnamespace;
   (match spec.auth with
   | None -> ()
@@ -538,6 +544,15 @@ let optionsof (spec : spec) : V.t =
 let optiontext (options : V.t) (key : string) : string = V.as_str (V.get options key)
 
 let specof (options : V.t) : spec =
+  let kvheld = V.get options "kv" in
+  let kvwhole =
+    if
+      V.is_num kvheld
+      && Float.is_integer (V.as_num kvheld)
+      && Float.abs (V.as_num kvheld) < 9007199254740992.0
+    then Some (int_of_float (V.as_num kvheld))
+    else None
+  in
   let text = optiontext options in
 
   let values =
@@ -573,8 +588,11 @@ let specof (options : V.t) : spec =
     token = text "token";
     mount = text "mount";
     (* The one number, and the one field whose default is not the zero
-       value: an absent `kv` is v2, never v0. *)
-    kv = (let held = V.get options "kv" in if V.is_num held then int_of_float (V.as_num held) else 2);
+       value: an absent `kv` is v2, never v0. One the int cannot hold is
+       kept as written, for hashicorp to judge: int_of_float makes 1 of
+       1.5. *)
+    kv = (match kvwhole with Some whole -> whole | None -> 2);
+    kvjson = (if V.is_null kvheld || None <> kvwhole then text "kvjson" else V.json kvheld);
     vaultnamespace = text "vaultnamespace";
     auth;
     command = text "command";

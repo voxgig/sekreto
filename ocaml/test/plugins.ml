@@ -258,7 +258,39 @@ let () =
     (refusal (fun () ->
          ignore
            (Sekreto.sekreto ~plugins:(Allplugins.all ())
-              [ { (spec "hashicorp") with addr = "http://127.0.0.1:1"; token = "t"; kv = 3 } ])))
+              [ { (spec "hashicorp") with addr = "http://127.0.0.1:1"; token = "t"; kv = 3 } ])));
+
+  (* A document's kv reaches the store's check as it was written, by
+     `specof` and by `kvjson` alike. Read as an int on the way, "two" passed
+     for none given and 1.5 for version 1. *)
+  List.iter
+    (fun (held, written, refused) ->
+      let wanted = if "" = refused then "" else "sekreto: hashicorp: unsupported kv version: " ^ refused in
+      let base = { (spec "hashicorp") with addr = "http://127.0.0.1:1"; token = "t" } in
+      let options = Provider.optionsof base in
+      Value.set options "kv" held;
+      List.iter
+        (fun given ->
+          same ("kv: " ^ written) wanted
+            (refusal (fun () -> ignore (Sekreto.sekreto ~plugins:(Allplugins.all ()) [ given ]))))
+        [ Provider.specof options; { base with kvjson = written } ])
+    [
+      (Value.Num 1.0, "1", "");
+      (Value.Num 2.0, "2", "");
+      (Value.Null, "null", "");
+      (Value.Num 0.0, "0", "");
+      (Value.Str "", "\"\"", "");
+      (Value.Bool false, "false", "");
+      (Value.Num 3.0, "3", "3");
+      (Value.Num 1.5, "1.5", "1.5");
+      (Value.Str "two", "\"two\"", "two");
+      (Value.Str "1", "\"1\"", "1");
+      (Value.Bool true, "true", "true");
+      (Value.Num (-1.0), "-1", "-1");
+      (Value.Num 4294967297.0, "4294967297", "4294967297");
+      (Value.List (ref [ Value.Num 1.0 ]), "[1]", "[1]");
+      (Value.Map (ref [ ("a", Value.Num 1.0) ]), "{\"a\":1}", "{\"a\":1}");
+    ]
 
 (* ...and any other error is not sekreto's to rewrite: it surfaces as the
    host reports it, naming the instance and the cause.

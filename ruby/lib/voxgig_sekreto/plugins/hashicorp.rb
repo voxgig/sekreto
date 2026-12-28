@@ -26,20 +26,33 @@ module VoxgigSekreto
   # AppRole. A failed login is an error, never a miss - it means this
   # store could not answer at all.
   class HashicorpProvider
+    # The KV version a spec names. None given is 2, as are JavaScript's
+    # other falsy values, which Ruby holds true: 0 and an empty text. Of
+    # the rest the numbers 1 and 2 alone are versions.
+    def self.kvof(given)
+      isnum = given.is_a?(Integer) || given.is_a?(Float)
+
+      return 2 if given.nil? || false == given || '' == given || (isnum && given.zero?)
+      return given.to_i if isnum && [1, 2].include?(given)
+
+      # A version typo like kv: 3 must not quietly behave as v2 and turn
+      # its 404s into misses; there is nothing safe to assume it meant.
+      text = if given.is_a?(String) then given
+             elsif given.is_a?(Float) && given.finite? && given == given.to_i then given.to_i.to_s
+             else JSON.generate(given)
+             end
+
+      raise SekretoError, 'sekreto: hashicorp: unsupported kv version: ' + text
+    end
+
     def initialize(addr, token, options = nil)
       opts = options || {}
       @addr = addr
       @mount = opts['mount'] || 'secret'
-      @kv = opts['kv'] || 2
+      @kv = HashicorpProvider.kvof(opts['kv'])
       @vaultnamespace = opts['vaultnamespace']
       @auth = opts['auth']
       @refuse = opts['refuse']
-
-      # A version typo like kv: 3 must not quietly behave as v2 and turn
-      # its 404s into misses; there is nothing safe to assume it meant.
-      if 1 != @kv && 2 != @kv
-        raise SekretoError, 'sekreto: hashicorp: unsupported kv version: ' + @kv.to_s
-      end
 
       # The working token: a configured token is kept forever, a logged-in
       # token is renewed shortly before its lease runs out - a long-running

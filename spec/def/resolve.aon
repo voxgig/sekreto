@@ -111,6 +111,111 @@ resolve: set: [
     }
     err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
   }
+
+  # A `kv` is the number 1 or the number 2. A fraction, a text, a boolean,
+  # a list and a number out of range are each refused, whatever a port's
+  # own conversions would make of them. The refused request is not reached;
+  # it names the version a port that let one through chose.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: 1.5 } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: 'two' } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: '1' } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: true } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: -1 } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: 4294967297 } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: [ 1 ] } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+
+  # Version 1 has no `data` in its path.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: 1 } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/api$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: 2 } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
+  }
+
+  # None given is version 2, and so are 0, an empty text and false.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: 0 } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: '' } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: false } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
+  }
 ]
 
 

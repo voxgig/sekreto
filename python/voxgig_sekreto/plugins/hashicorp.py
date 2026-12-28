@@ -9,6 +9,30 @@ from ..providers import Provider, providerplugin
 from .httpjson import fetchjson, tonumber
 
 
+def kvof(given):
+    """The KV version a spec names. None given is 2, as are JavaScript's
+    other falsy values, and of the rest the numbers 1 and 2 alone are
+    versions: True is not 1 here, and '1' is a text."""
+    isnum = isinstance(given, (int, float)) and not isinstance(given, bool)
+
+    if given is None or given is False or '' == given or (isnum and 0 == given):
+        return 2
+
+    if isnum and given in (1, 2):
+        return int(given)
+
+    # A version typo like kv: 3 must not quietly behave as v2 and turn
+    # its 404s into misses; there is nothing safe to assume it meant.
+    if isinstance(given, str):
+        text = given
+    elif isinstance(given, float) and given.is_integer():
+        text = str(int(given))
+    else:
+        text = writejson(given)
+
+    raise SekretoError('sekreto: hashicorp: unsupported kv version: ' + text)
+
+
 class HashicorpProvider(Provider):
     """HashiCorp Vault.
 
@@ -31,16 +55,9 @@ class HashicorpProvider(Provider):
         self.addr = addr
         self.refuse = refuse
         self.mount = mount or 'secret'
-        self.kv = kv or 2
+        self.kv = kvof(kv)
         self.vaultnamespace = vaultnamespace
         self.auth = auth
-
-        # A version typo like kv: 3 must not quietly behave as v2 and turn
-        # its 404s into misses; there is nothing safe to assume it meant.
-        if 1 != self.kv and 2 != self.kv:
-            raise SekretoError(
-                'sekreto: hashicorp: unsupported kv version: ' + str(self.kv)
-            )
 
         # The working token: a configured token is kept forever, a logged-in
         # token is renewed shortly before its lease runs out - a long-running

@@ -358,36 +358,48 @@ struct Reader {
     return false;
   }
 
+  bool nextis(char ch) const { return pos < text.size() && ch == text[pos]; }
+
+  size_t skipdigits() {
+    size_t start = pos;
+    while (pos < text.size() && '0' <= text[pos] && '9' >= text[pos]) pos++;
+    return pos - start;
+  }
+
+  Json bad() {
+    ok = false;
+    return Json();
+  }
+
+  // JSON's grammar and nothing wider: numread would also take `+1`, `01`,
+  // `1.` and `.5`. What is left of such a text fails its caller.
   Json number() {
     size_t start = pos;
 
-    if (pos < text.size() && ('-' == text[pos] || '+' == text[pos])) pos++;
+    if (nextis('-')) pos++;
 
-    while (pos < text.size()) {
-      char ch = text[pos];
-      bool part = ('0' <= ch && '9' >= ch) || '.' == ch || 'e' == ch || 'E' == ch ||
-                  '-' == ch || '+' == ch;
-      if (!part) break;
+    if (nextis('0')) {
       pos++;
+    } else if (0 == skipdigits()) {
+      return bad();
     }
 
-    if (start == pos) {
-      ok = false;
-      return Json();
+    if (nextis('.')) {
+      pos++;
+      if (0 == skipdigits()) return bad();
     }
 
-    std::string span = text.substr(start, pos - start);
+    if (nextis('e') || nextis('E')) {
+      pos++;
+      if (nextis('+') || nextis('-')) pos++;
+      if (0 == skipdigits()) return bad();
+    }
 
-    char* stop = nullptr;
-    double val = Json::numread(span.c_str(), &stop);
+    double val = Json::numread(text.substr(start, pos - start).c_str(), nullptr);
 
-    // A span the float parser did not consume whole is not a number, and
     // 1e999 parses to infinity - which JSON has no literal for and which
     // would blow up a token-expiry computation later.
-    if (nullptr == stop || '\0' != *stop || !std::isfinite(val)) {
-      ok = false;
-      return Json();
-    }
+    if (!std::isfinite(val)) return bad();
 
     return Json::num(val);
   }

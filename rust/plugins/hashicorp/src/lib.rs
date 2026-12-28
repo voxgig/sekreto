@@ -12,7 +12,8 @@ use std::time::Instant;
 
 use voxgig_plugin::catalog::Definition;
 use voxgig_sekreto::{
-    checkaddr, providerplugin, vaultref, Answer, AuthSpec, Provider, Refuse, SekretoError,
+    checkaddr, providerplugin, vaultref, Answer, AuthSpec, Provider, ProviderSpec, Refuse,
+    SekretoError,
 };
 use voxgig_sekreto_httpjson::json::{self, Json};
 use voxgig_sekreto_httpjson::{
@@ -183,20 +184,41 @@ impl Provider for HashicorpProvider {
     }
 }
 
+/// The version a spec names. None given is version 2, as are JavaScript's
+/// other falsy values. Any other kv is the number 1 or the number 2, or it
+/// is refused: a typo must not quietly behave as v2. A document's kv is
+/// judged as written, from its JSON, which says what the u32 beside it
+/// cannot: that it was "1", 1.5 or true.
+fn kvof(spec: &ProviderSpec) -> Result<u32, SekretoError> {
+    let refused = |text: String| {
+        SekretoError::new(format!(
+            "sekreto: hashicorp: unsupported kv version: {}",
+            text
+        ))
+    };
+
+    if spec.kvjson.is_empty() {
+        return match spec.kv {
+            0 => Ok(2),
+            1 | 2 => Ok(spec.kv),
+            other => Err(refused(other.to_string())),
+        };
+    }
+
+    match json::parse(&spec.kvjson) {
+        Some(Json::Null) | Some(Json::Bool(false)) => Ok(2),
+        Some(Json::Str(text)) if text.is_empty() => Ok(2),
+        Some(Json::Num(num)) if 0.0 == num => Ok(2),
+        Some(Json::Num(num)) if 1.0 == num || 2.0 == num => Ok(num as u32),
+        Some(given) => Err(refused(given.text())),
+        None => Err(refused(spec.kvjson.clone())),
+    }
+}
+
 /// The `hashicorp` kind, as a plugin definition.
 pub fn plugin() -> Definition {
     providerplugin("hashicorp", |spec| {
-        let kv = if 0 == spec.kv { 2 } else { spec.kv };
-
-        // A version typo like kv: 3 must not quietly behave as v2 and
-        // turn its 404s into misses; there is nothing safe to assume
-        // it meant.
-        if 1 != kv && 2 != kv {
-            return Err(SekretoError::new(format!(
-                "sekreto: hashicorp: unsupported kv version: {}",
-                kv
-            )));
-        }
+        let kv = kvof(spec)?;
 
         Ok(Rc::new(HashicorpProvider {
             refuse: spec.refuse.clone(),

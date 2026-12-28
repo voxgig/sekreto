@@ -51,18 +51,13 @@ class Hashicorp extends Provider {
     String? token,
     String? mount,
     int? kv,
+    String? kvjson,
     this.vaultnamespace,
     this.auth,
     this.refuse,
   })  : mount = (null == mount || mount.isEmpty) ? 'secret' : mount,
-        kv = kv ?? 2,
-        _livetoken = (null == token || token.isEmpty) ? null : token {
-    // A version typo like kv: 3 must not quietly behave as v2 and turn its
-    // 404s into misses; there is nothing safe to assume it meant.
-    if (1 != this.kv && 2 != this.kv) {
-      throw SekretoError('sekreto: hashicorp: unsupported kv version: ${this.kv}');
-    }
-  }
+        kv = _kvof(kv, kvjson),
+        _livetoken = (null == token || token.isEmpty) ? null : token;
 
   Map<String, String> _baseheaders() {
     if (null != vaultnamespace && vaultnamespace!.isNotEmpty) {
@@ -179,6 +174,49 @@ class Hashicorp extends Provider {
   String describe() => 'hashicorp:$addr/$mount';
 }
 
+/// The version a spec names. None given is 2, as are JavaScript's other
+/// falsy values, and of the rest the numbers 1 and 2 alone are versions.
+/// What a document wrote is judged as written, from its JSON: the int
+/// beside it cannot say that a kv was "1", 1.5 or true.
+///
+/// A version typo like kv: 3 must not quietly behave as v2 and turn its
+/// 404s into misses; there is nothing safe to assume it meant.
+int _kvof(int? kv, String? kvjson) {
+  const refused = 'sekreto: hashicorp: unsupported kv version: ';
+
+  if (null == kvjson || kvjson.isEmpty) {
+    if (null == kv || 0 == kv) {
+      return 2;
+    }
+
+    if (1 == kv || 2 == kv) {
+      return kv;
+    }
+
+    throw SekretoError('$refused$kv');
+  }
+
+  final given = jsonparse(kvjson);
+
+  if (null == given) {
+    throw SekretoError('$refused$kvjson');
+  }
+
+  if (given is JsonNull ||
+      (given is JsonBool && !given.value) ||
+      (given is JsonStr && given.value.isEmpty) ||
+      (given is JsonNum && 0 == given.value)) {
+    return 2;
+  }
+
+  if (given is JsonNum && (1 == given.value || 2 == given.value)) {
+    return given.value.toInt();
+  }
+
+  throw SekretoError(
+      '$refused${given is JsonStr ? given.value : jsonstringify(given)}');
+}
+
 /// The `hashicorp` provider kind. Pass it in `plugins` to name it in a
 /// chain: `sekreto(chain, plugins: [hashicorp])`.
 final Definition hashicorp = providerplugin(
@@ -188,6 +226,7 @@ final Definition hashicorp = providerplugin(
     token: spec.token,
     mount: spec.mount,
     kv: spec.kv,
+    kvjson: spec.kvjson,
     vaultnamespace: spec.vaultnamespace,
     auth: spec.auth,
     refuse: spec.refuse,

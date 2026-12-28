@@ -190,6 +190,12 @@ struct ProviderSpec {
   /// RefuseScope.
   Refuse refuse;
 
+  /// hashicorp: a `kv` that is no whole number, as its document wrote it, in
+  /// JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot hold, and
+  /// it is judged in place of `kv`. Last, so that an initializer list keeps
+  /// its meaning.
+  std::string kvjson;
+
   /// Printed without its credentials. See AuthSpec::str.
   std::string str() const;
 };

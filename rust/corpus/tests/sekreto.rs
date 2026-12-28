@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use voxgig_omni::util::jsonstr;
 use voxgig_omni::{
     make_runner, Flags, Json as OmniJson, Provider as OmniProvider, RunPack, Subject,
 };
@@ -58,9 +59,10 @@ fn specof(value: &OmniJson) -> ProviderSpec {
         }
     }
 
-    let kv = match field(value, "kv") {
-        OmniJson::Num(entry) => entry as u32,
-        _ => 0,
+    // As it is written: the store judges it.
+    let kvjson = match field(value, "kv") {
+        OmniJson::Absent => String::new(),
+        written => jsonstr(&written),
     };
 
     let auth = match field(value, "auth") {
@@ -92,7 +94,7 @@ fn specof(value: &OmniJson) -> ProviderSpec {
         addr: text(&field(value, "addr")),
         token: text(&field(value, "token")),
         mount: text(&field(value, "mount")),
-        kv,
+        kvjson,
         command: text(&field(value, "command")),
         namespace: text(&field(value, "namespace")),
         home: text(&field(value, "home")),

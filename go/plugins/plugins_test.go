@@ -6,6 +6,7 @@
 package plugins_test
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"testing"
@@ -127,5 +128,136 @@ func TestARefusalComesBackOutAsItself(t *testing.T) {
 	}
 	if _, is := err.(*sekreto.SekretoError); !is {
 		t.Fatalf("not a SekretoError: %T", err)
+	}
+}
+
+// A spec, a list of specs and a list of pointers to them are each decoded
+// into twice. The second document's kv is the one the store is opened
+// with: the first's is not left beside it.
+func TestASecondDocumentsKVReplacesTheFirsts(t *testing.T) {
+	const refused = "sekreto: hashicorp: unsupported kv version: "
+	const body = `"kind":"hashicorp","addr":"http://127.0.0.1:1","token":"t"`
+
+	cases := []struct {
+		first, second string
+		kv            int
+		kvjson        string
+		wanted        string
+	}{
+		{`"kv":1.0`, `"kv":2`, 2, "", ""},
+		{`"kv":"two"`, `"kv":1`, 1, "", ""},
+		{`"kv":1.5`, `"kv":null`, 0, "", ""},
+		{`"kv":2`, `"kv":"two"`, 0, `"two"`, refused + "two"},
+		{`"kv":3`, `"kv":1.0`, 0, "1.0", ""},
+		{`"kv":1.5`, `"kv":2,"kvjson":"1"`, 2, "1", ""},
+		{`"kv":1.5`, `"kvjson":"2"`, 0, "2", ""},
+		{`"kv":1.5`, `"mount":"kv"`, 0, "1.5", refused + "1.5"},
+		{`"kv":1`, `"mount":"kv"`, 1, "", ""},
+	}
+
+	for _, entry := range cases {
+		first := "{" + body + "," + entry.first + "}"
+		second := "{" + body + "," + entry.second + "}"
+		name := entry.first + " then " + entry.second
+
+		one := &sekreto.ProviderSpec{}
+		var list []sekreto.ProviderSpec
+		var pointers []*sekreto.ProviderSpec
+
+		for _, document := range []string{first, second} {
+			if err := json.Unmarshal([]byte(document), one); nil != err {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if err := json.Unmarshal([]byte("["+document+"]"), &list); nil != err {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if err := json.Unmarshal([]byte("["+document+"]"), &pointers); nil != err {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+
+		for _, spec := range []*sekreto.ProviderSpec{one, &list[0], pointers[0]} {
+			if entry.kv != spec.KV || entry.kvjson != spec.KVJSON {
+				t.Fatalf("%s: wanted KV %d and KVJSON %q, got %d and %q",
+					name, entry.kv, entry.kvjson, spec.KV, spec.KVJSON)
+			}
+
+			got := ""
+			_, err := sekreto.New(&sekreto.Options{
+				Plugins:   []plugin.Definition{hashicorp.Plugin},
+				Providers: []*sekreto.ProviderSpec{spec},
+			})
+			if nil != err {
+				got = err.Error()
+			}
+
+			if entry.wanted != got {
+				t.Fatalf("%s: wanted %q, got %q", name, entry.wanted, got)
+			}
+		}
+	}
+}
+
+// A document's kv reaches the store's check as it was written, by SpecOf
+// and by KVJSON alike. Read as an int on the way, "two" and 1.5 were
+// refused in the decoder's words, which name a Go type.
+func TestADocumentsKVIsJudgedAsWritten(t *testing.T) {
+	cases := [][2]string{
+		{"1", ""},
+		{"2", ""},
+		{"1.0", ""},
+		{"null", ""},
+		{"0", ""},
+		{`""`, ""},
+		{"false", ""},
+		{"3", "3"},
+		{"1.5", "1.5"},
+		{`"two"`, "two"},
+		{`"1"`, "1"},
+		{"true", "true"},
+		{"-1", "-1"},
+		{"4294967297", "4294967297"},
+		{"[1]", "[1]"},
+		{`{"a":1}`, `{"a":1}`},
+	}
+
+	for _, entry := range cases {
+		written, wanted := entry[0], ""
+		if "" != entry[1] {
+			wanted = "sekreto: hashicorp: unsupported kv version: " + entry[1]
+		}
+
+		var options map[string]any
+		document := `{"kind":"hashicorp","addr":"http://127.0.0.1:1","token":"t","kv":` + written + `}`
+		if err := json.Unmarshal([]byte(document), &options); nil != err {
+			t.Fatalf("%s: %v", written, err)
+		}
+
+		read, err := sekreto.SpecOf(options)
+		if nil != err {
+			t.Fatalf("SpecOf %s: %v", written, err)
+		}
+
+		direct := &sekreto.ProviderSpec{}
+		if err := json.Unmarshal([]byte(document), direct); nil != err {
+			t.Fatalf("Unmarshal %s: %v", written, err)
+		}
+
+		set := &sekreto.ProviderSpec{Kind: "hashicorp", Addr: "http://127.0.0.1:1", Token: "t", KVJSON: written}
+
+		for _, spec := range []*sekreto.ProviderSpec{read, direct, set} {
+			got := ""
+			_, err := sekreto.New(&sekreto.Options{
+				Plugins:   []plugin.Definition{hashicorp.Plugin},
+				Providers: []*sekreto.ProviderSpec{spec},
+			})
+			if nil != err {
+				got = err.Error()
+			}
+
+			if wanted != got {
+				t.Fatalf("kv %s: wanted %q, got %q", written, wanted, got)
+			}
+		}
 	}
 }

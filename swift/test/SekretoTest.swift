@@ -20,6 +20,8 @@ import Omni
 import Sekreto
 import SekretoPlugins
 
+import enum VoxgigPlugin.Value
+
 typealias J = Omni.Json
 
 var ONLY: String? = nil
@@ -56,6 +58,22 @@ func plain(_ value: J) -> Any? {
   case .list(let entries): return entries.map(plain)
   case .map(let entries): return entries.map { ($0.0, plain($0.1)) }
   case .provider: return nil
+  }
+}
+
+/// omni's model -> the library's document value, with nothing narrowed.
+func written(_ value: J) -> Value? {
+  switch value {
+  case .absent, .provider: return nil
+  case .null: return .null
+  case .bool(let entry): return .bool(entry)
+  case .num(let entry): return .num(entry)
+  case .str(let entry): return .str(entry)
+  case .list(let entries): return .list(entries.compactMap(written))
+  case .map(let entries):
+    var out: [String: Value] = [:]
+    for (key, entry) in entries { out[key] = written(entry) }
+    return .map(out)
   }
 }
 
@@ -99,7 +117,7 @@ func chainspec(_ entry: J) -> ProviderSpec {
     )
   }
 
-  return ProviderSpec(
+  var spec = ProviderSpec(
     kind: entry.get("kind").asstr ?? "",
     name: entry.get("name").asstr,
     prefix: entry.get("prefix").asstr,
@@ -109,7 +127,6 @@ func chainspec(_ entry: J) -> ProviderSpec {
     addr: entry.get("addr").asstr,
     token: entry.get("token").asstr,
     mount: entry.get("mount").asstr,
-    kv: entry.get("kv").asnum.map { Int($0) },
     vaultnamespace: entry.get("vaultnamespace").asstr,
     auth: auth,
     command: entry.get("command").asstr,
@@ -135,6 +152,11 @@ func chainspec(_ entry: J) -> ProviderSpec {
     environment: entry.get("environment").asstr,
     path: entry.get("path").asstr
   )
+
+  // As it is written: the store judges it.
+  spec.kv = written(entry.get("kv"))
+
+  return spec
 }
 
 /// Build a Sekreto from the spec's declarative chain description.

@@ -564,6 +564,73 @@ static const char *asekretoerrorcomesbackout(void) {
   return same("sekreto: hashicorp: unsupported kv version: 3", refusal(opts), "the refusal");
 }
 
+/* A document's kv reaches the store's check as it was written, by the
+ * reader of a plugin's options and by `kvjson` alike. Read as an int on
+ * the way, "two" passed for none given and 1.5 for version 1. */
+static const char *adocumentskvisjudgedaswritten(void) {
+  static const char *CASES[][2] = {
+      {"1", ""},
+      {"2", ""},
+      {"1.0", ""},
+      {"null", ""},
+      {"0", ""},
+      {"\"\"", ""},
+      {"false", ""},
+      {"3", "3"},
+      {"1.5", "1.5"},
+      {"\"two\"", "two"},
+      {"\"1\"", "1"},
+      {"true", "true"},
+      {"-1", "-1"},
+      {"4294967297", "4294967297"},
+      {"[1]", "[1]"},
+      {"{\"a\":1}", "{\"a\":1}"},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(CASES) / sizeof(CASES[0]); index++) {
+    const char *wanted = '\0' == CASES[index][1][0]
+                             ? ""
+                             : sek_fmt(POOL, "sekreto: hashicorp: unsupported kv version: %s",
+                                       CASES[index][1]);
+    const char *parsefault = NULL;
+    Value *document = vparse(
+        sek_fmt(POOL, "{\"kind\":\"hashicorp\",\"addr\":\"http://127.0.0.1:1\",\"token\":\"t\",\"kv\":%s}",
+                CASES[index][0]),
+        &parsefault);
+    sek_options *opts = options();
+    sek_spec chain[1];
+    Definition *plugins[1];
+
+    if (NULL == document) {
+      return sek_fmt(POOL, "%s: %s", CASES[index][0], parsefault);
+    }
+
+    plugins[0] = sek_plugin_hashicorp();
+    opts->providers = chain;
+    opts->count = 1;
+    opts->plugins = plugins;
+    opts->plugincount = 1;
+
+    chain[0] = sek_specof(POOL, document);
+    WHY = same(wanted, refusal(opts), sek_fmt(POOL, "a document's kv: %s", CASES[index][0]));
+    if (NULL != WHY) {
+      return WHY;
+    }
+
+    chain[0] = sek_spec_new("hashicorp");
+    chain[0].addr = "http://127.0.0.1:1";
+    chain[0].token = "t";
+    chain[0].kvjson = CASES[index][0];
+    WHY = same(wanted, refusal(opts), sek_fmt(POOL, "kvjson: %s", CASES[index][0]));
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  return NULL;
+}
+
 /* ...and any other error is not sekreto's to rewrite: it surfaces as the
  * host reports it, naming the instance and the cause.
  *
@@ -1268,6 +1335,49 @@ static const char *anumberisjsonsinanylocale(void) {
   return truth(500 <= half - whole, "an expiry of 61.5 seconds was read as 61");
 }
 
+/* The reader takes JSON's numbers and no others: what JSON.parse refuses
+ * is refused here, alone and inside a store's answer. */
+static const char *anumberthatisnotjsonsisrefused(void) {
+  static const char *REFUSED[] = {
+      "+1",   "01",   "-01",  "00",   "1.",    "-1.",   ".5",       "-.5",
+      "+.5",  "1.e2", "1e",   "1e+",  "-",     "+",     ".",        "0x10",
+      "[01]", "[1.]", "[.5]", "[+1]", "[1,]",  "[-]",   "{\"a\":01}",
+      "{\"data\":{\"data\":{\"token\":01}}}",
+  };
+  static const char *READ[][2] = {
+      {"0", "0"},
+      {"-0", "0"},
+      {"10", "10"},
+      {"-1", "-1"},
+      {"0.5", "0.5"},
+      {"-0.5", "-0.5"},
+      {"1e2", "100"},
+      {"1E+2", "100"},
+      {"1.5e-3", "0.0015"},
+      {"0e0", "0"},
+      {"[0,10,0.5]", "[0,10,0.5]"},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(REFUSED) / sizeof(REFUSED[0]); index++) {
+    if (NULL != sek_json_parse(POOL, REFUSED[index])) {
+      return sek_fmt(POOL, "%s was read", REFUSED[index]);
+    }
+  }
+
+  for (index = 0; index < sizeof(READ) / sizeof(READ[0]); index++) {
+    sek_json *read = sek_json_parse(POOL, READ[index][0]);
+
+    WHY = NULL == read ? sek_fmt(POOL, "%s was refused", READ[index][0])
+                       : same(READ[index][1], sek_json_stringify(POOL, read), READ[index][0]);
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  return NULL;
+}
+
 /* ---- the runner ---------------------------------------------------- */
 
 static void runcase(const char *name, checkfn body) {
@@ -1309,6 +1419,7 @@ int main(int argc, char **argv) {
   runcase("repeatedstore", arepeatedstorename);
   runcase("storename", astorenamemustbeatag);
   runcase("sekretoerror", asekretoerrorcomesbackout);
+  runcase("kvjson", adocumentskvisjudgedaswritten);
   runcase("othererror", anyothererroristhehostsreport);
   runcase("notaplugin", adefinitionthatisnotaproviderplugin);
   runcase("customkind", acustomkindisonecall);
@@ -1322,6 +1433,7 @@ int main(int argc, char **argv) {
   runcase("surrogates", asurrogatepairisonecharacter);
   runcase("locale", thelocaleistheoneasked);
   runcase("numbers", anumberisjsonsinanylocale);
+  runcase("grammar", anumberthatisnotjsonsisrefused);
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
 

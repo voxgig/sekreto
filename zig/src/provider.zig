@@ -119,6 +119,10 @@ pub const ProviderSpec = struct {
     mount: []const u8 = "",
     /// hashicorp: KV engine version, 1 or 2 (default 2). Zero means unset.
     kv: i64 = 0,
+    /// hashicorp: a `kv` that is no whole number, as its document wrote it,
+    /// in JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot
+    /// hold, and it is judged in place of `kv`.
+    kvjson: []const u8 = "",
     /// hashicorp: Vault Enterprise namespace (X-Vault-Namespace).
     vaultnamespace: []const u8 = "",
     /// hashicorp: log in for a token instead of being handed one.
@@ -342,7 +346,8 @@ pub fn specof(options: ?*const pv.Value) ProviderSpec {
         if ([]const u8 == f.type) {
             @field(spec, f.name) = pv.asStr(given);
         } else if (i64 == f.type) {
-            if (pv.isNum(given)) {
+            // `kv` is read after the loop.
+            if (pv.isNum(given) and comptime !std.mem.eql(u8, "kv", f.name)) {
                 @field(spec, f.name) = @intFromFloat(pv.asNum(given));
             }
         } else if (?Auth == f.type) {
@@ -372,6 +377,15 @@ pub fn specof(options: ?*const pv.Value) ProviderSpec {
         } else {
             @compileError("ProviderSpec field with no options encoding: " ++ f.name);
         }
+    }
+
+    // A kv the i64 cannot hold is kept as written, for hashicorp to judge:
+    // @intFromFloat makes 1 of 1.5, and is undefined past an i64.
+    const kv = pv.get(options, "kv");
+    if (pv.isNum(kv) and @abs(pv.asNum(kv)) < 9007199254740992.0 and @trunc(pv.asNum(kv)) == pv.asNum(kv)) {
+        spec.kv = @intFromFloat(pv.asNum(kv));
+    } else if (!pv.isNull(kv)) {
+        spec.kvjson = pv.json(kv);
     }
 
     return spec;

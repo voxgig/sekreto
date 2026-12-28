@@ -55,6 +55,8 @@ pub struct ProviderSpec {
     pub token: String,
     pub mount: String,
     pub kv: u32,
+    /// hashicorp: a document's `kv` that `kv` cannot hold, as JSON.
+    pub kvjson: String,
     pub vaultnamespace: String,
     /// hashicorp: log in for a token instead of being handed one.
     pub auth: Option<AuthSpec>,
@@ -339,6 +341,11 @@ pub fn specof(options: &Value) -> ProviderSpec {
 
     let auth = options.get("auth");
 
+    let whole = match options.get("kv").as_int() {
+        Some(held) if (0..=u32::MAX as i64).contains(&held) => Some(held as u32),
+        _ => None,
+    };
+
     ProviderSpec {
         kind: gettext(options, "kind"),
         name: gettext(options, "name"),
@@ -349,7 +356,12 @@ pub fn specof(options: &Value) -> ProviderSpec {
         addr: gettext(options, "addr"),
         token: gettext(options, "token"),
         mount: gettext(options, "mount"),
-        kv: options.get("kv").as_int().unwrap_or(0) as u32,
+        kv: whole.unwrap_or(0),
+        kvjson: if whole.is_some() || options.get("kv").is_null() {
+            gettext(options, "kvjson")
+        } else {
+            options.get("kv").json()
+        },
         vaultnamespace: gettext(options, "vaultnamespace"),
         auth: if auth.is_null() {
             None
@@ -431,6 +443,8 @@ pub fn optionsof(spec: &ProviderSpec) -> Value {
     if 0 != spec.kv {
         out.set("kv", Value::Num(spec.kv as f64));
     }
+
+    puttext(&mut out, "kvjson", &spec.kvjson);
 
     puttext(&mut out, "vaultnamespace", &spec.vaultnamespace);
 

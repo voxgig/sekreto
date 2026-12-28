@@ -11,6 +11,33 @@ import scala.collection.immutable.ListMap
 import com.voxgig.sekreto.*
 import com.voxgig.sekreto.Providers.checkaddr
 
+/** The version a spec names. None given is 2, as are JavaScript's other
+  * falsy values, and of the rest the numbers 1 and 2 alone are versions.
+  * What a document wrote is judged as written, from its JSON: the Int
+  * beside it cannot say that a kv was "1", 1.5 or true.
+  *
+  * A version typo like kv: 3 must not quietly behave as v2 and turn its
+  * 404s into misses; there is nothing safe to assume it meant.
+  */
+private def kvof(kv: Option[Int], kvjson: Option[String]): Int =
+  def refused(text: String) = SekretoError(s"sekreto: hashicorp: unsupported kv version: $text")
+
+  kvjson.filter(_.nonEmpty) match
+    case None =>
+      kv.getOrElse(0) match
+        case 0     => 2
+        case 1     => 1
+        case 2     => 2
+        case other => throw refused(other.toString)
+    case Some(text) =>
+      Json.parse(text) match
+        case Some(Json.Null) | Some(Json.Bool(false)) | Some(Json.Str("")) => 2
+        case Some(Json.Num(num)) if 0.0 == num                             => 2
+        case Some(Json.Num(num)) if 1.0 == num || 2.0 == num               => num.toInt
+        case Some(Json.Str(held))                                          => throw refused(held)
+        case Some(other) => throw refused(Json.stringify(other))
+        case None        => throw refused(text)
+
 /** HashiCorp Vault.
   *
   * KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` and
@@ -34,21 +61,17 @@ class Hashicorp(
     vaultnamespace: Option[String] = None,
     auth: Option[AuthSpec] = None,
     refuse: Option[Refuse] = None,
+    kvjson: Option[String] = None,
 ) extends Provider:
 
   private val mount: String = mountgiven.filter(_.nonEmpty).getOrElse("secret")
-  private val kv: Int = kvgiven.getOrElse(2)
+  private val kv: Int = kvof(kvgiven, kvjson)
 
   // The working token: a configured token is kept forever, a logged-in
   // token is renewed shortly before its lease runs out - a long-running
   // process must not keep presenting a token the vault already expired.
   private var livetoken: Option[String] = token.filter(_.nonEmpty)
   private var renewat: Long = Long.MaxValue
-
-  // A version typo like kv: 3 must not quietly behave as v2 and turn its
-  // 404s into misses; there is nothing safe to assume it meant.
-  if 1 != kv && 2 != kv then
-    throw SekretoError(s"sekreto: hashicorp: unsupported kv version: $kv")
 
   private def baseheaders(): ListMap[String, String] =
     vaultnamespace.filter(_.nonEmpty) match
@@ -127,4 +150,5 @@ val hashicorp: Definition = providerplugin("hashicorp", spec =>
     spec.vaultnamespace,
     spec.auth,
     spec.refuse,
+    spec.kvjson,
   ))

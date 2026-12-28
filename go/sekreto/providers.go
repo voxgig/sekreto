@@ -67,6 +67,47 @@ type ProviderSpec struct {
 
 	Provider Provider `json:"-"`
 	Refuse   Refuse   `json:"-"`
+
+	// KVJSON is a document's `kv` that KV cannot hold, as JSON.
+	KVJSON string `json:"kvjson,omitempty"`
+}
+
+// UnmarshalJSON keeps a `kv` that is no int as written, for hashicorp to
+// judge. Each `kv` sets both fields: Unmarshal reuses a spec it is handed.
+func (spec *ProviderSpec) UnmarshalJSON(text []byte) error {
+	type plain ProviderSpec
+
+	read := struct {
+		*plain
+		KV     json.RawMessage `json:"kv"`
+		KVJSON *string         `json:"kvjson"`
+	}{plain: (*plain)(spec)}
+
+	if err := json.Unmarshal(text, &read); nil != err {
+		return err
+	}
+
+	if nil != read.KVJSON {
+		spec.KVJSON = *read.KVJSON
+	}
+
+	if nil == read.KV {
+		return nil
+	}
+
+	var whole int
+	if err := json.Unmarshal(read.KV, &whole); nil != err {
+		spec.KV = 0
+		spec.KVJSON = string(read.KV)
+		return nil
+	}
+
+	spec.KV = whole
+	if nil == read.KVJSON {
+		spec.KVJSON = ""
+	}
+
+	return nil
 }
 
 // Refuse is asked before each HTTP request a plugin sends; an error refuses it.

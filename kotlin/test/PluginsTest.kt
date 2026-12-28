@@ -301,6 +301,54 @@ fun main(args: Array<String>) {
         )
     }
 
+    // A document's kv reaches the store's check as it was written, by
+    // `specof` and by `kvjson` alike. Read as an Int on the way, "two"
+    // passed for none given and 1.5 for version 1.
+    testcase("a document's kv is judged as written") {
+        val cases = listOf(
+            "1" to "",
+            "2" to "",
+            "1.0" to "",
+            "null" to "",
+            "0" to "",
+            "\"\"" to "",
+            "false" to "",
+            "3" to "3",
+            "1.5" to "1.5",
+            "\"two\"" to "two",
+            "\"1\"" to "1",
+            "true" to "true",
+            "-1" to "-1",
+            "4294967297" to "4294967297",
+            "[1]" to "[1]",
+            "{\"a\":1}" to "{\"a\":1}",
+        )
+
+        for ((written, refused) in cases) {
+            @Suppress("UNCHECKED_CAST")
+            val document = voxgig.plugin.Json.parse(
+                "{\"kind\":\"hashicorp\",\"addr\":\"http://127.0.0.1:1\",\"token\":\"t\",\"kv\":$written}",
+            ) as Map<String, Any?>
+            val read = specof(document)
+            val set = ProviderSpec(
+                kind = "hashicorp", addr = "http://127.0.0.1:1", token = "t", kvjson = written,
+            )
+
+            for (spec in listOf(read, set)) {
+                val got = try {
+                    refusal { Sekreto(providers = listOf(spec), plugins = listOf(hashicorp)) }
+                } catch (err: Failed) {
+                    ""
+                }
+
+                eq(
+                    if (refused.isEmpty()) "" else "sekreto: hashicorp: unsupported kv version: $refused",
+                    got,
+                )
+            }
+        }
+    }
+
     // ...and any other error is not sekreto's to rewrite: it surfaces as
     // the host reports it, naming the instance and the cause.
     testcase("any other error raised in define is the host's report of it") {

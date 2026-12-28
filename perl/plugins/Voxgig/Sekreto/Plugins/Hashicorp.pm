@@ -13,6 +13,7 @@ use warnings;
 
 use Exporter 'import';
 
+use B        ();
 use JSON::PP ();
 
 use Voxgig::Sekreto ();
@@ -40,18 +41,43 @@ our @EXPORT_OK = qw(hashicorp);
 
     package Voxgig::Sekreto::Plugins::Hashicorp::Provider;
 
+    # The KV version a spec names. None given is 2, as are JavaScript's
+    # other falsy values, and of the rest the numbers 1 and 2 alone are
+    # versions. A number is told from a text by the scalar's flags, as
+    # JSON::PP tells them apart, so that "1" is refused here as it is in
+    # every other port; a boolean is an object, and is no number either.
+    sub kvof {
+        my ($given) = @_;
+
+        return 2 if !defined $given;
+
+        if ( JSON::PP::is_bool($given) ) {
+            return 2 if !$given;
+        }
+        elsif ( !ref $given ) {
+            my $flags = B::svref_2object( \$given )->FLAGS;
+            my $isnum = ( $flags & ( B::SVp_IOK() | B::SVp_NOK() ) ) && !( $flags & B::SVf_POK() );
+
+            return 2 if $isnum ? 0 == $given : '' eq $given;
+            return 0 + $given if $isnum && ( 1 == $given || 2 == $given );
+        }
+
+        # A version typo like kv: 3 must not quietly behave as v2 and turn
+        # its 404s into misses; there is nothing safe to assume it meant.
+        my $text =
+          ref $given && !JSON::PP::is_bool($given)
+          ? JSON::PP->new->canonical(1)->encode($given)
+          : Voxgig::Sekreto::Plugins::Httpjson::stringof($given);
+
+        return Voxgig::Sekreto::fail( 'sekreto: hashicorp: unsupported kv version: ' . $text );
+    }
+
     sub new {
         my ( $class, $addr, $token, $options ) = @_;
 
         my $opts = $options || {};
         my $usetoken = defined $token ? $token : '';
-        my $kv = $opts->{kv} || 2;
-
-        # A version typo like kv: 3 must not quietly behave as v2 and turn
-        # its 404s into misses; there is nothing safe to assume it meant.
-        Voxgig::Sekreto::fail(
-            'sekreto: hashicorp: unsupported kv version: ' . $kv )
-          if 1 != $kv && 2 != $kv;
+        my $kv = kvof( $opts->{kv} );
 
         return bless {
             addr           => defined $addr ? $addr : '',
