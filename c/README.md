@@ -382,7 +382,10 @@ obligation is made to fail before it is made to pass.
   first means the store could not answer. Objects are insertion-ordered,
   because an AWS payload's field order is signed and the spec compares
   whole maps. The parser caps nesting at 128 — a response body arrives
-  before any trust check, and `[[[[…` must not overflow the stack.
+  before any trust check, and `[[[[…` must not overflow the stack. A
+  number is scanned by JSON's grammar before `sek_numread` converts it:
+  that scanner would also take `+1`, `01`, `1.` and `.5`, and an answer
+  that holds one of those is malformed, as it is to `JSON.parse`.
 - **HTTP/1.1 is framed in-tree, and that is why the binding is OpenSSL
   and not libcurl.** libcurl is an HTTP client; taking it would carry the
   framing across the line the dependency rule draws. The client follows

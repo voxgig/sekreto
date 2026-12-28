@@ -1268,6 +1268,49 @@ static const char *anumberisjsonsinanylocale(void) {
   return truth(500 <= half - whole, "an expiry of 61.5 seconds was read as 61");
 }
 
+/* The reader takes JSON's numbers and no others: what JSON.parse refuses
+ * is refused here, alone and inside a store's answer. */
+static const char *anumberthatisnotjsonsisrefused(void) {
+  static const char *REFUSED[] = {
+      "+1",   "01",   "-01",  "00",   "1.",    "-1.",   ".5",       "-.5",
+      "+.5",  "1.e2", "1e",   "1e+",  "-",     "+",     ".",        "0x10",
+      "[01]", "[1.]", "[.5]", "[+1]", "[1,]",  "[-]",   "{\"a\":01}",
+      "{\"data\":{\"data\":{\"token\":01}}}",
+  };
+  static const char *READ[][2] = {
+      {"0", "0"},
+      {"-0", "0"},
+      {"10", "10"},
+      {"-1", "-1"},
+      {"0.5", "0.5"},
+      {"-0.5", "-0.5"},
+      {"1e2", "100"},
+      {"1E+2", "100"},
+      {"1.5e-3", "0.0015"},
+      {"0e0", "0"},
+      {"[0,10,0.5]", "[0,10,0.5]"},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(REFUSED) / sizeof(REFUSED[0]); index++) {
+    if (NULL != sek_json_parse(POOL, REFUSED[index])) {
+      return sek_fmt(POOL, "%s was read", REFUSED[index]);
+    }
+  }
+
+  for (index = 0; index < sizeof(READ) / sizeof(READ[0]); index++) {
+    sek_json *read = sek_json_parse(POOL, READ[index][0]);
+
+    WHY = NULL == read ? sek_fmt(POOL, "%s was refused", READ[index][0])
+                       : same(READ[index][1], sek_json_stringify(POOL, read), READ[index][0]);
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  return NULL;
+}
+
 /* ---- the runner ---------------------------------------------------- */
 
 static void runcase(const char *name, checkfn body) {
@@ -1322,6 +1365,7 @@ int main(int argc, char **argv) {
   runcase("surrogates", asurrogatepairisonecharacter);
   runcase("locale", thelocaleistheoneasked);
   runcase("numbers", anumberisjsonsinanylocale);
+  runcase("grammar", anumberthatisnotjsonsisrefused);
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
 

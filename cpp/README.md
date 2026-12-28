@@ -241,7 +241,10 @@ make build
   JSON and `true` with a `Null` for the literal `null`, which is the
   distinction `fetchjson` needs: only the first means the store could not
   answer. The parser caps nesting at 128, because a response body arrives
-  before anything about it has been trusted.
+  before anything about it has been trusted. A number is scanned by
+  JSON's grammar before `Json::numread` converts it: that scanner would
+  also take `+1`, `01`, `1.` and `.5`, and an answer that holds one of
+  those is malformed, as it is to `JSON.parse`.
 - **The TLS binding is four obligations, not one.** `plugins/Tls.cpp` verifies
   the chain against the system trust store, verifies the *hostname*
   separately — `SSL_set1_host` for a name, `X509_VERIFY_PARAM_set1_ip_asc`

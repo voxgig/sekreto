@@ -718,38 +718,57 @@ static char *readstring(reader *rd) {
   return NULL;
 }
 
-static sek_json *readnumber(reader *rd) {
-  size_t start = rd->at;
-  char *span;
-  char *stop = NULL;
-  double num;
+static int nextis(const reader *rd, char ch) {
+  return rd->at < rd->len && ch == rd->text[rd->at];
+}
 
-  if (rd->at < rd->len && '-' == rd->text[rd->at]) {
+static size_t skipdigits(reader *rd) {
+  size_t start = rd->at;
+
+  while (rd->at < rd->len && '0' <= rd->text[rd->at] && '9' >= rd->text[rd->at]) {
     rd->at++;
   }
 
-  while (rd->at < rd->len) {
-    char ch = rd->text[rd->at];
-    if (('0' <= ch && '9' >= ch) || '.' == ch || 'e' == ch || 'E' == ch || '+' == ch ||
-        '-' == ch) {
-      rd->at++;
-    } else {
-      break;
+  return rd->at - start;
+}
+
+/* JSON's grammar and nothing wider: sek_numread would also take `+1`,
+ * `01`, `1.` and `.5`. What is left of such a text fails its caller. */
+static sek_json *readnumber(reader *rd) {
+  size_t start = rd->at;
+  double num;
+
+  if (nextis(rd, '-')) {
+    rd->at++;
+  }
+
+  if (nextis(rd, '0')) {
+    rd->at++;
+  } else if (0 == skipdigits(rd)) {
+    rd->bad = 1;
+    return NULL;
+  }
+
+  if (nextis(rd, '.')) {
+    rd->at++;
+    if (0 == skipdigits(rd)) {
+      rd->bad = 1;
+      return NULL;
     }
   }
 
-  if (start == rd->at) {
-    rd->bad = 1;
-    return NULL;
+  if (nextis(rd, 'e') || nextis(rd, 'E')) {
+    rd->at++;
+    if (nextis(rd, '+') || nextis(rd, '-')) {
+      rd->at++;
+    }
+    if (0 == skipdigits(rd)) {
+      rd->bad = 1;
+      return NULL;
+    }
   }
 
-  span = sek_strndup(rd->pool, rd->text + start, rd->at - start);
-  num = sek_numread(span, &stop);
-
-  if (NULL == stop || '\0' != *stop) {
-    rd->bad = 1;
-    return NULL;
-  }
+  num = sek_numread(sek_strndup(rd->pool, rd->text + start, rd->at - start), NULL);
 
   /* `1e999` parses to infinity, which JSON cannot express and which would
    * later blow up a token-expiry computation. */
