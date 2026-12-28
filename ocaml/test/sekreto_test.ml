@@ -259,6 +259,8 @@ let () =
   testcase "parsedotenv" (fun () ->
       pack.Omni.runset (pack.Omni.set "parsedotenv") (Some parsedotenv_sub));
   testcase "resolve" (fun () -> pack.Omni.runset (pack.Omni.set "resolve") (Some resolve_sub));
+  testcase "nulloption" (fun () ->
+      pack.Omni.runsetflags (pack.Omni.set "nulloption") Omni.nonull_flags (Some resolve_sub));
   testcase "trysecret" (fun () -> pack.Omni.runset (pack.Omni.set "trysecret") (Some trysecret_sub));
   testcase "sources" (fun () -> pack.Omni.runset (pack.Omni.set "sources") (Some sources_sub));
   testcase "stores" (fun () -> pack.Omni.runset (pack.Omni.set "stores") (Some stores_sub));

@@ -293,8 +293,8 @@ pack = Runner.make_runner(SekretoTest.specfile("sekreto.json")).("sekreto", nil)
 
 state = {only, 0, 0}
 
-# validname is the only group carrying real JSON nulls as inputs, so it is
-# the only one that runs with null-normalisation off.
+# validname and nulloption run with null-normalisation off: with it on, a
+# JSON null among the inputs reaches the subject as a marker.
 state =
   SekretoTest.testcase(
     "validname",
@@ -322,6 +322,13 @@ state =
 
 state =
   SekretoTest.testcase("resolve", fn -> pack.runset.(pack.set.("resolve"), resolve) end, state)
+
+state =
+  SekretoTest.testcase(
+    "nulloption",
+    fn -> pack.runsetflags.(pack.set.("nulloption"), %{null: false}, resolve) end,
+    state
+  )
 
 state =
   SekretoTest.testcase(

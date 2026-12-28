@@ -272,6 +272,7 @@ object SekretoTest:
     testcase("awsparam")(R.runset(R.set("awsparam"), Some(AWSPARAM)))
     testcase("parsedotenv")(R.runset(R.set("parsedotenv"), Some(PARSEDOTENV)))
     testcase("resolve")(R.runset(R.set("resolve"), Some(RESOLVE)))
+    testcase("nulloption")(R.runsetflags(R.set("nulloption"), Flags.nonull(), Some(RESOLVE)))
     testcase("trysecret")(R.runset(R.set("trysecret"), Some(TRYSECRET)))
     testcase("sources")(R.runset(R.set("sources"), Some(SOURCES)))
     testcase("stores")(R.runset(R.set("stores"), Some(STORES)))

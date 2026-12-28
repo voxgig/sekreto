@@ -255,7 +255,7 @@ A port is complete when it has all four:
   AES-256-GCM and PBKDF2-HMAC-SHA256 within rule 3, and prove it against
   every vault in `test/fixture/`
 - a conformance suite running `spec/sekreto.json` through that language's
-  voxgig/omni runner, covering all fourteen groups
+  voxgig/omni runner, covering all fifteen groups
 - a CLI at the path `test/integration.sh` expects, printing exactly
   `{"ok":true,"lang":"<lang>","source":"<source>","caller":"<lang>"}`
 - `build`, `test`, `clean` and `inspect` targets in its `Makefile`

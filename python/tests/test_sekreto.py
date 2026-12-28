@@ -120,6 +120,9 @@ class TestSekreto(unittest.TestCase):
     def test_resolve(self):
         runset(spec['resolve'], lambda vin: chainof(vin).get(vin['name']))
 
+    def test_nulloption(self):
+        runsetflags(spec['nulloption'], {'null': False}, lambda vin: chainof(vin).get(vin['name']))
+
     def test_trysecret(self):
         runset(spec['trysecret'], lambda vin: chainof(vin).try_(vin['name']))
 

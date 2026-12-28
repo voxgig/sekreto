@@ -694,6 +694,7 @@ def main (argv : List String) : IO UInt32 := do
   run "awsparam" (R.runset (R.set "awsparam") (some AWSPARAM))
   run "parsedotenv" (R.runset (R.set "parsedotenv") (some PARSEDOTENV))
   run "resolve" (R.runset (R.set "resolve") (some RESOLVE))
+  run "nulloption" (R.runsetflags (R.set "nulloption") Flags.nonull (some RESOLVE))
   run "trysecret" (R.runset (R.set "trysecret") (some TRYSECRET))
   run "sources" (R.runset (R.set "sources") (some SOURCES))
   run "stores" (R.runset (R.set "stores") (some STORES))

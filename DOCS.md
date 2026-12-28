@@ -1113,6 +1113,7 @@ The groups:
 | `awsparam` | `awsparam` |
 | `parsedotenv` | `parsedotenv` |
 | `resolve` | `Sekreto.get` over a chain of `memory` providers |
+| `nulloption` | `Sekreto.get` where a store option is null, run with the runner's `null` flag off |
 | `trysecret` | `Sekreto.try` |
 | `sources` | `Sekreto.sources` |
 | `stores` | `Sekreto.stores` |

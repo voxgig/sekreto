@@ -655,6 +655,27 @@
           }
         ]
       },
+      "nulloption": {
+        "set": [
+          {
+            "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1",
+                  "kind": "hashicorp",
+                  "kv": null,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "GET"
+              ]
+            }
+          }
+        ]
+      },
       "parsedotenv": {
         "set": [
           {

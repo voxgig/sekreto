@@ -341,8 +341,8 @@ int main(int argc, char** argv) {
 
   omni::RunPack R = omni::makeRunner(specfile("sekreto.json")).runner("sekreto");
 
-  // `validname` is the only group with nonull: its set carries real JSON
-  // nulls as inputs, which default flags would rewrite to a sentinel.
+  // `validname` runs with nonull, as `nulloption` does: default flags
+  // would rewrite a JSON null among the inputs to a sentinel.
   testcase("validname",
            [&R] { R.runsetflags(R.set("validname"), omni::Flags::nonull(), VALIDNAME); });
   testcase("envkey", [&R] { R.runset(R.set("envkey"), ENVKEY); });
@@ -351,6 +351,8 @@ int main(int argc, char** argv) {
   testcase("awsparam", [&R] { R.runset(R.set("awsparam"), AWSPARAM); });
   testcase("parsedotenv", [&R] { R.runset(R.set("parsedotenv"), PARSEDOTENV); });
   testcase("resolve", [&R] { R.runset(R.set("resolve"), RESOLVE); });
+  testcase("nulloption",
+           [&R] { R.runsetflags(R.set("nulloption"), omni::Flags::nonull(), RESOLVE); });
   testcase("trysecret", [&R] { R.runset(R.set("trysecret"), TRYSECRET); });
   testcase("sources", [&R] { R.runset(R.set("sources"), SOURCES); });
   testcase("stores", [&R] { R.runset(R.set("stores"), STORES); });

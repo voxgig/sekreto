@@ -260,6 +260,7 @@ func TestSekreto(t *testing.T) {
 		{"awsparam", AWSPARAM, nil},
 		{"parsedotenv", PARSEDOTENV, nil},
 		{"resolve", RESOLVE, nil},
+		{"nulloption", RESOLVE, omni.Flags{"null": false}},
 		{"trysecret", TRYSECRET, nil},
 		{"sources", SOURCES, nil},
 		{"stores", STORES, nil},

@@ -95,7 +95,7 @@ goes stale the day the canonical changes, and there are 22 other copies
 of it that will not be updated in the same commit.
 
 **A divergence is stated where it happens, and pointed at the record.**
-The record is the spec (`spec/def/*.aon`, and the fourteen groups
+The record is the spec (`spec/def/*.aon`, and the fifteen groups
 `DOCS.md` lists under `## The shared spec`) and the port's own tests. A
 port page names the divergence, says what this port does, and names the
 spec group or the test that pins it. The design notes under
@@ -183,7 +183,7 @@ Ten habits, with the register they apply in:
 8. **Show that the code is real.** Nothing executes the listings on
    these pages, so a listing is a claim, and a claim's home is the spec:
    a sentence that says what a call returns names the spec group that
-   pins it (`resolve`, `getfrom`, `sigv4`, and the rest of the fourteen
+   pins it (`resolve`, `getfrom`, `sigv4`, and the rest of the fifteen
    under `## The shared spec`), and a sentence that says a port can reach
    a store names the `test/integration.sh` or `test/realstores.sh` check
    that proves it. A claim with neither is reviewed by hand and said so.
@@ -387,7 +387,7 @@ The rest:
   "reference implementation"; the spec is the reference.
 - **the spec** — `spec/sekreto.aon` and the case files under `spec/def/`,
   compiled to `spec/sekreto.json`. It is the **contract**: a port that
-  disagrees with it is wrong. A **spec group** is one of its fourteen
+  disagrees with it is wrong. A **spec group** is one of its fifteen
   named sets; an entry within one is a **case**. Never "the test suite",
   which is a port's own runner, and never "the corpus", which is struct's
   word for its own contract.

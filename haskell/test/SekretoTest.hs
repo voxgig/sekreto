@@ -305,8 +305,8 @@ main = do
   let check = testcase passcount failcount only
       group name subject = check name (runset pack (packSet pack name) (Just subject))
 
-  -- validname is the only group with real JSON nulls in its inputs, so it
-  -- is the only one that runs with the null modifier off.
+  -- validname and nulloption run with the null modifier off: with it on,
+  -- a JSON null among the inputs reaches the subject as a marker.
   check "validname" (runsetFlags pack (packSet pack "validname") nonullFlags (Just validnamesub))
 
   group "envkey" envkeysub
@@ -315,6 +315,7 @@ main = do
   group "awsparam" awsparamsub
   group "parsedotenv" parsedotenvsub
   group "resolve" resolvesub
+  check "nulloption" (runsetFlags pack (packSet pack "nulloption") nonullFlags (Just resolvesub))
   group "trysecret" trysecretsub
   group "sources" sourcessub
   group "stores" storessub

@@ -219,6 +219,21 @@ resolve: set: [
 ]
 
 
+# A store option of null is none given. The entries hold a real null, so
+# every suite runs this set with the runner's `null` flag off: with it on,
+# the option reaches the store as the runner's marker text.
+nulloption: set: [
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1', token: 't', kv: null } ]
+      refuse: [ 'GET' ]
+      name: 'api.token'
+    }
+    err: '/^refused GET http://127[.]0[.]0[.]1:1/v1/secret/data/api$/'
+  }
+]
+
+
 # Same walk, miss reported as null instead of an error.
 trysecret: set: [
   {

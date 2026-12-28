@@ -255,10 +255,10 @@ tables. Absent, null and value stay distinct across the boundary.
 
 That suite proves this port computes the same answers as the others. It
 does not prove it can fetch anything: no corpus case opens a socket, so a
-build with no transport at all would pass all fourteen groups. It also
+build with no transport at all would pass all fifteen groups. It also
 hands every plugin to every chain it builds, so it can never see a
 consumer that passes the wrong set — measured here: truncating the CLI's
-list to one plugin left all fourteen groups green and failed nine
+list to one plugin left all fifteen groups green and failed nine
 integration checks. Three things answer that. `make plugins`, which
 `make test` also runs, pins the seam from both sides — the full set, the
 CLI's call site, the refusal of an unloaded kind, and the module graph

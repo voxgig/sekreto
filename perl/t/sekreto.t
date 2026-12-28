@@ -10,7 +10,7 @@ use warnings;
 use File::Basename qw(dirname);
 use File::Spec;
 use JSON::PP ();
-use Test::More tests => 14;
+use Test::More tests => 15;
 
 # voxgig/plugin: installed, or a sibling checkout (see t/PluginHome.pm). It
 # has to be on @INC before Voxgig::Sekreto is compiled, because the core
@@ -137,6 +137,13 @@ group( 'awsparam',
 group( 'parsedotenv', sub { $runset->( $spec->{parsedotenv}, sub { parsedotenv( $_[0] ) } ) } );
 group( 'resolve',
     sub { $runset->( $spec->{resolve}, sub { chainof( $_[0] )->get( $_[0]->{name} ) } ) } );
+group(
+    'nulloption',
+    sub {
+        $runsetflags->( $spec->{nulloption}, { null => 0 },
+            sub { chainof( $_[0] )->get( $_[0]->{name} ) } );
+    }
+);
 group( 'trysecret',
     sub { $runset->( $spec->{trysecret}, sub { chainof( $_[0] )->try( $_[0]->{name} ) } ) } );
 group( 'sources', sub { $runset->( $spec->{sources}, sub { chainof( $_[0] )->sources() } ) } );

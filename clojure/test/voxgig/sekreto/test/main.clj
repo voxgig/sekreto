@@ -212,6 +212,7 @@
     (testcase "awsparam" #(runset (group "awsparam") AWSPARAM))
     (testcase "parsedotenv" #(runset (group "parsedotenv") PARSEDOTENV))
     (testcase "resolve" #(runset (group "resolve") RESOLVE))
+    (testcase "nulloption" #(runsetflags (group "nulloption") {:null false} RESOLVE))
     (testcase "trysecret" #(runset (group "trysecret") TRYSECRET))
     (testcase "sources" #(runset (group "sources") SOURCES))
     (testcase "stores" #(runset (group "stores") STORES))

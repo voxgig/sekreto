@@ -276,6 +276,22 @@ fn resolve_group() {
 }
 
 #[test]
+fn nulloption_group() {
+    let R = runner();
+
+    let subject: Subject = Rc::new(|args: &[OmniJson]| {
+        let mut secrets = chainof(&args[0])?;
+        secrets
+            .get(&text(&field(&args[0], "name")))
+            .map(OmniJson::Str)
+            .map_err(|err| err.message)
+    });
+
+    R.runsetflags(&R.set("nulloption"), &Flags::nonull(), Some(&subject))
+        .expect("nulloption");
+}
+
+#[test]
 fn trysecret_group() {
     let R = runner();
 

@@ -289,6 +289,8 @@ void main(List<String> args) {
   testcase('awsparam', () => R.runset(R.set('awsparam'), AWSPARAM));
   testcase('parsedotenv', () => R.runset(R.set('parsedotenv'), PARSEDOTENV));
   testcase('resolve', () => R.runset(R.set('resolve'), RESOLVE));
+  testcase('nulloption',
+      () => R.runsetflags(R.set('nulloption'), Flags.nonull, RESOLVE));
   testcase('trysecret', () => R.runset(R.set('trysecret'), TRYSECRET));
   testcase('sources', () => R.runset(R.set('sources'), SOURCES));
   testcase('stores', () => R.runset(R.set('stores'), STORES));

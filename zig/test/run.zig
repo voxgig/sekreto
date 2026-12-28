@@ -953,6 +953,7 @@ pub fn main(init: std.process.Init) !void {
     try rungroup(&pack, "awsparam", &AWSPARAM, .{});
     try rungroup(&pack, "parsedotenv", &PARSEDOTENV, .{});
     try rungroup(&pack, "resolve", &RESOLVE, .{});
+    try rungroup(&pack, "nulloption", &RESOLVE, omni.Flags.nonull());
     try rungroup(&pack, "trysecret", &TRYSECRET, .{});
     try rungroup(&pack, "sources", &SOURCES, .{});
     try rungroup(&pack, "stores", &STORES, .{});
