@@ -2,7 +2,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use voxgig_sekreto::{Options, ProviderSpec, Sekreto, BUILTIN_KINDS, PLUGIN_KINDS};
+use voxgig_sekreto::voxgig_plugin::value::parse;
+use voxgig_sekreto::{specof, Options, ProviderSpec, Sekreto, BUILTIN_KINDS, PLUGIN_KINDS};
 use voxgig_sekreto_plugins::{all, hashicorp};
 
 const KINDS: [&str; 11] = [
@@ -172,6 +173,64 @@ fn a_refusal_comes_back_out_as_itself() {
         "{:?}",
         err
     );
+}
+
+// A document's kv reaches the store's check as it was written, by `specof`
+// and by `kvjson` alike. Read as a u32 on the way, "two" passed for none
+// given, 1.5 for version 1 and 4294967297 for version 1.
+#[test]
+fn a_documents_kv_is_judged_as_written() {
+    let cases = [
+        ("1", ""),
+        ("2", ""),
+        ("1.0", ""),
+        ("null", ""),
+        ("0", ""),
+        ("\"\"", ""),
+        ("false", ""),
+        ("3", "3"),
+        ("1.5", "1.5"),
+        ("\"two\"", "two"),
+        ("\"1\"", "1"),
+        ("true", "true"),
+        ("-1", "-1"),
+        ("4294967297", "4294967297"),
+        ("[1]", "[1]"),
+        ("{\"a\":1}", "{\"a\":1}"),
+    ];
+
+    for (written, refused) in cases {
+        let document = format!(
+            "{{\"kind\":\"hashicorp\",\"addr\":\"http://127.0.0.1:1\",\"token\":\"t\",\"kv\":{}}}",
+            written
+        );
+        let read = specof(&parse(&document).expect(written));
+        let set = ProviderSpec {
+            addr: "http://127.0.0.1:1".to_string(),
+            token: "t".to_string(),
+            kvjson: written.to_string(),
+            ..ProviderSpec::of("hashicorp")
+        };
+
+        for spec in [read, set] {
+            let got = Sekreto::new(Options {
+                plugins: vec![hashicorp::plugin()],
+                providers: vec![spec],
+                ..Default::default()
+            })
+            .err()
+            .map(|err| err.message())
+            .unwrap_or_default();
+
+            let wanted = if refused.is_empty() {
+                String::new()
+            } else {
+                format!("sekreto: hashicorp: unsupported kv version: {}", refused)
+            };
+
+            assert_eq!(wanted, got, "kv: {}", written);
+        }
+    }
 }
 
 // --- what each crate actually links ------------------------------------

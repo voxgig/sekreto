@@ -30,6 +30,7 @@
 // A translation of python/tests/test_plugins.py, which is the model.
 
 import 'dart:async';
+import 'dart:convert' show jsonDecode;
 import 'dart:io';
 
 import '../src/providers.dart';
@@ -369,6 +370,61 @@ void main(List<String> args) {
             plugins: [hashicorp],
           )),
     );
+  });
+
+  // A document's kv reaches the store's check as it was written, by
+  // `specof` and by `kvjson` alike. Read as an int on the way, "two" passed
+  // for none given and 1.5 for version 1.
+  testcase("a document's kv is judged as written", () {
+    const cases = {
+      '1': '',
+      '2': '',
+      '1.0': '',
+      'null': '',
+      '0': '',
+      '""': '',
+      'false': '',
+      '3': '3',
+      '1.5': '1.5',
+      '"two"': 'two',
+      '"1"': '1',
+      'true': 'true',
+      '-1': '-1',
+      '4294967297': '4294967297',
+      '[1]': '[1]',
+      '{"a":1}': '{"a":1}',
+    };
+
+    cases.forEach((written, refused) {
+      final read = specof({
+        'kind': 'hashicorp',
+        'addr': 'http://127.0.0.1:1',
+        'token': 't',
+        'kv': jsonDecode(written),
+      });
+      final set = ProviderSpec(
+        kind: 'hashicorp',
+        addr: 'http://127.0.0.1:1',
+        token: 't',
+        kvjson: written,
+      );
+
+      for (final spec in [read, set]) {
+        var got = '';
+        try {
+          sekreto([spec], plugins: [hashicorp]);
+        } on SekretoError catch (err) {
+          got = err.message;
+        }
+
+        eq(
+          refused.isEmpty
+              ? ''
+              : 'sekreto: hashicorp: unsupported kv version: $refused',
+          got,
+        );
+      }
+    });
   });
 
   // ...and any other error is not sekreto's to rewrite: it surfaces as the

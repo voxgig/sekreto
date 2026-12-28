@@ -95,6 +95,11 @@ class ProviderSpec {
   /// hashicorp: KV engine version, 1 or 2 (default 2).
   final int? kv;
 
+  /// hashicorp: a `kv` that is no whole number, as its document wrote it,
+  /// in JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot hold,
+  /// and it is judged in place of `kv`.
+  final String? kvjson;
+
   /// hashicorp: Vault Enterprise namespace (X-Vault-Namespace).
   final String? vaultnamespace;
 
@@ -169,6 +174,7 @@ class ProviderSpec {
     this.token,
     this.mount,
     this.kv,
+    this.kvjson,
     this.vaultnamespace,
     this.auth,
     this.command,
