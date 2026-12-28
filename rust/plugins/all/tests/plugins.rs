@@ -175,6 +175,42 @@ fn a_refusal_comes_back_out_as_itself() {
     );
 }
 
+// A document's `iterations` is none given, a count a stretch runs, or
+// `u32::MAX`, which the vault refuses.
+#[test]
+fn a_documents_round_count_is_a_count_or_none() {
+    let cases = [
+        ("null", 0),
+        ("0", 0),
+        ("\"\"", 0),
+        ("false", 0),
+        ("1", 1),
+        ("1000", 1000),
+        ("1000.0", 1000),
+        ("2147483647", 2147483647),
+        ("1.5", u32::MAX),
+        ("\"5\"", u32::MAX),
+        ("\"five\"", u32::MAX),
+        ("true", u32::MAX),
+        ("[1000]", u32::MAX),
+        ("{\"a\":1}", u32::MAX),
+        ("-1", u32::MAX),
+        ("2147483648", u32::MAX),
+        ("4294967297", u32::MAX),
+        ("1e21", u32::MAX),
+    ];
+
+    let absent = specof(&parse("{\"kind\":\"minivault\"}").expect("absent"));
+    assert_eq!(0, absent.iterations, "absent");
+
+    for (written, want) in cases {
+        let document = format!("{{\"kind\":\"minivault\",\"iterations\":{}}}", written);
+        let read = specof(&parse(&document).expect(written));
+
+        assert_eq!(want, read.iterations, "iterations: {}", written);
+    }
+}
+
 // A document's kv reaches the store's check as it was written, by `specof`
 // and by `kvjson` alike. Read as a u32 on the way, "two" and 1.5 passed for
 // none given, and 4294967297 for version 1.

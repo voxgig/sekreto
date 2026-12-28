@@ -733,6 +733,39 @@ fn an_empty_key_means_the_master_key() {
     assert_eq!("master", opened.open().expect("open").key);
 }
 
+// A count past what a stretch runs is refused where a key would be made,
+// and makes no vault.
+#[test]
+fn an_unusable_round_count_makes_no_vault() {
+    for iterations in [2147483648, u32::MAX] {
+        let want = format!("sekreto: minivault: unusable round count: {}", iterations);
+        let where_ = vaultpath();
+        let asked = VaultOptions {
+            iterations,
+            create: true,
+            ..opts(&where_, "", MASTER)
+        };
+
+        assert_eq!(want, refusal("create", createvault(&asked)));
+
+        let creates = openvault(&asked).expect("openvault");
+        assert_eq!(want, refusal("a store that creates", creates.list()));
+
+        assert!(!std::path::Path::new(&where_).exists(), "a file of {}", iterations);
+    }
+
+    let v = fresh();
+    let grant = GrantSpec {
+        iterations: u32::MAX,
+        ..grantof("ci", "ci-passphrase", &["api.token"], false)
+    };
+
+    assert_eq!(
+        "sekreto: minivault: unusable round count: 4294967295",
+        refusal("grant", v.grant(&grant))
+    );
+}
+
 #[test]
 fn create_makes_the_file_only_when_asked() {
     let where_ = vaultpath();

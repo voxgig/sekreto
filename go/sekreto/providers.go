@@ -79,12 +79,17 @@ func (spec *ProviderSpec) UnmarshalJSON(text []byte) error {
 
 	read := struct {
 		*plain
-		KV     json.RawMessage `json:"kv"`
-		KVJSON *string         `json:"kvjson"`
+		KV         json.RawMessage `json:"kv"`
+		KVJSON     *string         `json:"kvjson"`
+		Iterations json.RawMessage `json:"iterations"`
 	}{plain: (*plain)(spec)}
 
 	if err := json.Unmarshal(text, &read); nil != err {
 		return err
+	}
+
+	if nil != read.Iterations {
+		spec.Iterations = roundsof(read.Iterations)
 	}
 
 	if nil != read.KVJSON {
@@ -108,6 +113,38 @@ func (spec *ProviderSpec) UnmarshalJSON(text []byte) error {
 	}
 
 	return nil
+}
+
+// roundsof reads the round count a document asks for: 0, which is none
+// given, where the canonical's `||` reads none, and -1, which the vault
+// refuses, for whatever is not a whole number a stretch runs.
+func roundsof(text json.RawMessage) int {
+	var held any
+	if err := json.Unmarshal(text, &held); nil != err {
+		return -1
+	}
+
+	switch asked := held.(type) {
+	case nil:
+		return 0
+	case bool:
+		if !asked {
+			return 0
+		}
+	case string:
+		if "" == asked {
+			return 0
+		}
+	case float64:
+		if 0 == asked {
+			return 0
+		}
+		if 1 <= asked && asked <= 0x7fffffff && float64(int(asked)) == asked {
+			return int(asked)
+		}
+	}
+
+	return -1
 }
 
 // Refuse is asked before each HTTP request a plugin sends; an error refuses it.

@@ -47,6 +47,9 @@ pub fn fail<T>(text: &str) -> Answer<T> {
 
 pub const IDMAX: usize = 255;
 
+/// The most rounds a stretch runs: the canonical's limit, which is node's.
+pub const STRETCHMAX: u32 = 0x7fff_ffff;
+
 pub fn checkid(id: &str, what: &str) -> Answer<()> {
     if id.is_empty() {
         return fail(what);
@@ -71,8 +74,8 @@ pub fn mac(key: &[u8], text: &str) -> Vec<u8> {
 /// The key-encryption key a passphrase unwraps a ring with.
 pub fn kek(passphrase: &str, salt: &[u8], iters: u32) -> Answer<Vec<u8>> {
     let rounds = match NonZeroU32::new(iters) {
-        Some(held) => held,
-        None => return fail(&format!("unusable round count: {}", iters)),
+        Some(held) if iters <= STRETCHMAX => held,
+        _ => return fail(&format!("unusable round count: {}", iters)),
     };
 
     let mut out = vec![0u8; KEYLEN];
