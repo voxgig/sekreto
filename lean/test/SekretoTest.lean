@@ -361,6 +361,28 @@ def seamStoreNames : IO Fault := do
     wants "getfrom pair" "pair2" (← secrets.getfrom "pair" "api.token"),
     wants "an unusable store name" "sekreto: invalid store name: my store" bad]
 
+-- A document's `iterations` is none given, a count a stretch runs, or
+-- 4294967295, which the vault refuses.
+def seamRoundCount : IO Fault := do
+  let cases : List (Plugin.Value × String × Option Nat) := [
+    (.null, "null", none), (.num 0, "0", none), (.str "", "\"\"", none),
+    (.bool false, "false", none), (.num 1, "1", some 1), (.num 1000, "1000", some 1000),
+    (.num 2147483647, "2147483647", some 2147483647), (.num 1.5, "1.5", some 4294967295),
+    (.str "5", "\"5\"", some 4294967295), (.str "five", "\"five\"", some 4294967295),
+    (.bool true, "true", some 4294967295), (.list [.num 1000], "[1000]", some 4294967295),
+    (.map [("a", .num 1)], "{\"a\":1}", some 4294967295), (.num (-1), "-1", some 4294967295),
+    (.num 2147483648, "2147483648", some 4294967295),
+    (.num 4294967297, "4294967297", some 4294967295), (.num 1e21, "1e21", some 4294967295)]
+  let base : ProviderSpec := { kind := "minivault" }
+  let absent := (Sekreto.specof (optionsof base)).iterations
+  let mut faults : List Fault := [
+    wants "no iterations" (toString (none : Option Nat)) (toString absent)]
+  for (held, written, wanted) in cases do
+    let read := Sekreto.specof ((optionsof base).set "iterations" held)
+    faults := faults ++
+      [wants ("iterations: " ++ written) (toString wanted) (toString read.iterations)]
+  return firstfault faults
+
 -- A document's kv reaches the store's check as it was written, by
 -- `specof` and by `kvjson` alike. Read as a Nat on the way, "two" passed
 -- for none given and 1.5 for version 1.
@@ -629,6 +651,7 @@ def SEAMS : List Seam := [
   { name := "plugins/storenames", check := seamStoreNames },
   { name := "plugins/refusal", check := seamRefusal },
   { name := "plugins/kvjson", check := seamKvWritten },
+  { name := "plugins/rounds", check := seamRoundCount },
   { name := "plugins/custom", check := seamCustom },
   { name := "plugins/replace", check := seamReplace },
   { name := "plugins/close", check := seamClose },

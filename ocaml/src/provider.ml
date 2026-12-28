@@ -543,6 +543,17 @@ let optionsof (spec : spec) : V.t =
    "configured empty" mean the same thing everywhere in this library. *)
 let optiontext (options : V.t) (key : string) : string = V.as_str (V.get options key)
 
+(* The round count a document asks for: 0, which is none given, where the
+   canonical's `||` reads none, and -1, which the vault refuses, for
+   whatever is not a whole number a stretch runs. *)
+let roundsof asked =
+  match asked with
+  | V.Null | V.Bool false | V.Str "" -> 0
+  | V.Num held when 0.0 = held || Float.is_nan held -> 0
+  | V.Num held when 1.0 <= held && held <= 2147483647.0 && Float.of_int (int_of_float held) = held ->
+      int_of_float held
+  | _ -> -1
+
 let specof (options : V.t) : spec =
   let kvheld = V.get options "kv" in
   let kvwhole =
@@ -619,10 +630,7 @@ let specof (options : V.t) : spec =
     secretpath = text "path";
     passphrase = text "passphrase";
     vaultkey = text "vaultkey";
-    iterations =
-      (match V.get options "iterations" with
-      | held when V.is_num held -> int_of_float (V.as_num held)
-      | _ -> 0);
+    iterations = roundsof (V.get options "iterations");
     create =
       (match V.get options "create" with held when V.is_bool held -> V.as_bool held | _ -> false);
     refuse = None;

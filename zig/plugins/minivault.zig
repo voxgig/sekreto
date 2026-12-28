@@ -88,6 +88,17 @@ const SALTLEN = 16;
 /// The PBKDF2-HMAC-SHA256 round count when a caller names none.
 pub const ITERATIONS: u32 = 210000;
 
+/// The most rounds a stretch runs: the canonical's limit, which is node's.
+pub const STRETCHMAX: u32 = 0x7fffffff;
+
+/// A spec's round count as the vault's own: 0 is none given, and a count
+/// below zero or past STRETCHMAX becomes one the vault refuses.
+fn roundsofspec(asked: i64) u32 {
+    if (0 == asked) return 0;
+
+    return if (0 < asked and asked <= STRETCHMAX) @intCast(asked) else std.math.maxInt(u32);
+}
+
 /// The key id a vault gets when a caller names none.
 pub const MASTERKEY = "master";
 
@@ -157,6 +168,10 @@ fn kek(
     salt: []const u8,
     iters: u32,
 ) Allocator.Error!Answer([]const u8) {
+    if (STRETCHMAX < iters) {
+        return .{ .err = try fail(alloc, "unusable round count: {d}", .{iters}) };
+    }
+
     const out = try alloc.alloc(u8, KEYLEN);
     std.crypto.pwhash.pbkdf2(out, passphrase, salt, iters, HmacSha256) catch {
         return .{ .err = try fail(alloc, "unusable round count: {d}", .{iters}) };
@@ -1906,7 +1921,7 @@ fn define(inst: *sekreto.provider.Inst) pt.Err!void {
         .file = spec.file,
         .key = spec.vaultkey,
         .passphrase = spec.passphrase,
-        .iterations = if (0 < spec.iterations) @intCast(spec.iterations) else 0,
+        .iterations = roundsofspec(spec.iterations),
         .create = spec.create,
     }) catch {
         b.oom = true;

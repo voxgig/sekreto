@@ -205,6 +205,10 @@ idmax = 255
 itermax :: Int
 itermax = 0xffffffff
 
+-- | The most rounds a stretch runs: the canonical's limit, which is node's.
+stretchmax :: Int
+stretchmax = 0x7fffffff
+
 mvfail :: String -> IO a
 mvfail why = throwIO (SekretoError ("sekreto: minivault: " ++ why))
 
@@ -250,16 +254,18 @@ mac key text =
 -- A round count below one is refused in the shim, which is what a damaged
 -- or hostile file records to make the derivation free.
 kek :: String -> B.ByteString -> Int -> IO B.ByteString
-kek passphrase salt iters =
-  withbytes (bytesof passphrase) $ \(pp, plen) ->
-    withbytes salt $ \(sp, slen) ->
-      allocaBytes keylen $ \out -> do
-        got <-
-          c_pbkdf2 pp (fromIntegral plen) sp (fromIntegral slen) (fromIntegral iters) out
-            (fromIntegral keylen)
-        if 0 > got
-          then mvfail ("unusable round count: " ++ show iters)
-          else B.packCStringLen (out, keylen)
+kek passphrase salt iters
+  | iters < 1 || stretchmax < iters = mvfail ("unusable round count: " ++ show iters)
+  | otherwise =
+      withbytes (bytesof passphrase) $ \(pp, plen) ->
+        withbytes salt $ \(sp, slen) ->
+          allocaBytes keylen $ \out -> do
+            got <-
+              c_pbkdf2 pp (fromIntegral plen) sp (fromIntegral slen) (fromIntegral iters) out
+                (fromIntegral keylen)
+            if 0 > got
+              then mvfail ("unusable round count: " ++ show iters)
+              else B.packCStringLen (out, keylen)
 
 -- | The key one named secret's value is encrypted with.
 --
@@ -1073,7 +1079,7 @@ vaultgrant v spec = locked v $ do
       root
       (grantkey spec)
       (grantpassphrase spec)
-      (if 0 < grantiterations spec then grantiterations spec else viterations v)
+      (if 0 /= grantiterations spec then grantiterations spec else viterations v)
       (grantring (grantwrite spec) grants)
       (metaof False (grantwrite spec) names)
 
@@ -1216,7 +1222,7 @@ openvault options = do
        { vfile = optfile options,
          vkey = held,
          vpassphrase = phrase,
-         viterations = if 0 < optiterations options then optiterations options else iterations,
+         viterations = if 0 /= optiterations options then optiterations options else iterations,
          vcreate = optcreate options,
          vopened = opened
        })

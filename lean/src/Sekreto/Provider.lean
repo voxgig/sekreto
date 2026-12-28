@@ -388,6 +388,20 @@ private def strof (options : Plugin.Value) (key : String) : String :=
 private def pairsof (value : Plugin.Value) : Pairs String :=
   (value.keys).map (fun key => (key, (value.get key).asStr))
 
+/-- The round count a document asks for: none where it gives none, as the
+canonical's `||` reads none, and 4294967295, which the vault refuses, for
+whatever is not a whole number a stretch runs. -/
+private def roundsof (asked : Plugin.Value) : Option Nat :=
+  if asked.isNull || (asked.isBool && !asked.asBool) then none
+  else if asked.isStr then (if asked.asStr.isEmpty then none else some 4294967295)
+  else if !asked.isNum then some 4294967295
+  else
+    let held := asked.asNum
+    if held == 0 || held.isNaN then none
+    else if 1 <= held && held <= 2147483647 && held.floor == held then
+      some held.toUInt64.toNat
+    else some 4294967295
+
 /-- The spec a plugin instance's options describe: the inverse of
 `optionsof`. -/
 def specof (options : Plugin.Value) : ProviderSpec :=
@@ -427,7 +441,7 @@ def specof (options : Plugin.Value) : ProviderSpec :=
     apiversion := field "apiversion", config := field "config",
     environment := field "environment", path := field "path",
     passphrase := field "passphrase", vaultkey := field "vaultkey",
-    iterations := if iterations.isNum then some iterations.asNum.toUInt64.toNat else none,
+    iterations := roundsof iterations,
     create := create.isBool && create.asBool }
 
 /-- A provider kind, as a voxgig/plugin definition.

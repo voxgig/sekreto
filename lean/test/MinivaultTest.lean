@@ -638,6 +638,29 @@ def anemptykeymeansthemasterkey : IO Unit := do
   same "api.token" "tok01" (← valueof opened "api.token")
   same "key" "master" (← vaultopen opened).key
 
+-- A count past what a stretch runs is refused where a key would be made,
+-- and makes no vault. Read as a UInt32 on the way, 4294967297 was one round.
+def anunusableroundcountmakesnovault : IO Unit := do
+  for iterations in [4294967297, 2147483648, 4294967295] do
+    let where' ← vaultpath
+    let wanted := "sekreto: minivault: unusable round count: " ++ toString iterations
+    let asked : VaultOptions :=
+      { vaultopts where' "" master with iterations := iterations, create := true }
+
+    same "create" wanted (← refusal "create" (createvault asked))
+    let creates ← openvault asked
+    same "a store that creates" wanted
+      (← refusal "a store that creates" (vaultget creates "api.token"))
+
+    let off ← openas where' "" master
+    holds "no file" "no vault file" (← refusal "no file" (vaultget off "api.token"))
+
+  let v ← fresh
+  let grant : GrantSpec :=
+    { grantof "ci" "ci-passphrase" ["api.token"] false with iterations := 4294967295 }
+  same "grant" "sekreto: minivault: unusable round count: 4294967295"
+    (← refusal "grant" (vaultgrant v grant))
+
 def createmakesthefileonlywhenasked : IO Unit := do
   let where' ← vaultpath
 
@@ -911,6 +934,7 @@ def main (args : List String) : IO UInt32 := do
   testcase "concurrent" twohandleswritingatoncelosenothing
   testcase "emptykey" anemptykeymeansthemasterkey
   testcase "createflag" createmakesthefileonlywhenasked
+  testcase "roundcount" anunusableroundcountmakesnovault
   testcase "longkeyid" akeyidlongerthantheformatallows
   testcase "infocopy" theinfoacallergetscannotchangewhatthekeymaydo
   testcase "revokedcached" arevokedkeystopsreading

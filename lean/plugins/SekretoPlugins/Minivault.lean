@@ -146,6 +146,9 @@ private def IDMAX : Nat := 255
 /-- The largest round count the format's u32 field holds. -/
 private def ITERMAX : Nat := 0xffffffff
 
+/-- The most rounds a stretch runs: the canonical's limit, which is node's. -/
+private def STRETCHMAX : Nat := 0x7fffffff
+
 private def mvfail {α : Type} (why : String) : IO α :=
   fail ("sekreto: minivault: " ++ why)
 
@@ -187,6 +190,7 @@ private def mac (key : ByteArray) (text : String) : IO ByteArray := do
 
 /-- The key-encryption key a passphrase unwraps a ring with. -/
 private def kek (passphrase : String) (salt : ByteArray) (iters : Nat) : IO ByteArray := do
+  if iters < 1 || STRETCHMAX < iters then mvfail ("unusable round count: " ++ toString iters)
   let out := mvpbkdf2 (bytesof passphrase) salt (UInt32.ofNat iters)
   if out.isEmpty then mvfail ("unusable round count: " ++ toString iters)
   return out

@@ -260,6 +260,36 @@ let () =
            (Sekreto.sekreto ~plugins:(Allplugins.all ())
               [ { (spec "hashicorp") with addr = "http://127.0.0.1:1"; token = "t"; kv = 3 } ])));
 
+  (* A document's `iterations` is none given, a count a stretch runs, or
+     -1, which the vault refuses. *)
+  List.iter
+    (fun (held, written, want) ->
+      let options = Provider.optionsof (spec "minivault") in
+      Value.set options "iterations" held;
+      same ("iterations: " ^ written) (string_of_int want)
+        (string_of_int (Provider.specof options).iterations))
+    [
+      (Value.Null, "null", 0);
+      (Value.Num 0.0, "0", 0);
+      (Value.Str "", "\"\"", 0);
+      (Value.Bool false, "false", 0);
+      (Value.Num 1.0, "1", 1);
+      (Value.Num 1000.0, "1000", 1000);
+      (Value.Num 2147483647.0, "2147483647", 2147483647);
+      (Value.Num 1.5, "1.5", -1);
+      (Value.Str "5", "\"5\"", -1);
+      (Value.Str "five", "\"five\"", -1);
+      (Value.Bool true, "true", -1);
+      (Value.List (ref [ Value.Num 1000.0 ]), "[1000]", -1);
+      (Value.Map (ref [ ("a", Value.Num 1.0) ]), "{\"a\":1}", -1);
+      (Value.Num (-1.0), "-1", -1);
+      (Value.Num 2147483648.0, "2147483648", -1);
+      (Value.Num 4294967297.0, "4294967297", -1);
+      (Value.Num 1e21, "1e21", -1);
+    ];
+  same "no iterations" "0"
+    (string_of_int (Provider.specof (Provider.optionsof (spec "minivault"))).iterations);
+
   (* A document's kv reaches the store's check as it was written, by
      `specof` and by `kvjson` alike. Read as an int on the way, "two" passed
      for none given and 1.5 for version 1. *)
