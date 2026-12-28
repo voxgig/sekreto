@@ -81,11 +81,12 @@ func runcmd(_ argv: [String], _ environment: [String: String], _ command: String
     throw SekretoError("sekreto: cannot run \(command): \(why(error))")
   }
 
-  var errdata = Data()
+  let errdata = Drained()
+  let errstream = errpipe.fileHandleForReading
   let drained = DispatchSemaphore(value: 0)
 
   DispatchQueue.global().async {
-    errdata = errpipe.fileHandleForReading.readDataToEndOfFile()
+    errdata.put(errstream.readDataToEndOfFile())
     drained.signal()
   }
 
@@ -96,7 +97,28 @@ func runcmd(_ argv: [String], _ environment: [String: String], _ command: String
 
   return Ran(
     out: String(decoding: outdata, as: UTF8.self),
-    why: String(decoding: errdata, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
+    why: String(decoding: errdata.take(), as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines),
     status: process.terminationStatus
   )
+}
+
+/// A stream's bytes, put by the queue that drained it and taken by the
+/// caller on another, under a lock.
+private final class Drained: @unchecked Sendable {
+
+  private let lock = NSLock()
+  private var data = Data()
+
+  func put(_ read: Data) {
+    lock.lock()
+    data = read
+    lock.unlock()
+  }
+
+  func take() -> Data {
+    lock.lock()
+    defer { lock.unlock() }
+    return data
+  }
 }

@@ -209,7 +209,7 @@ public indirect enum Json {
   public static func parse(_ text: String?) -> Json? {
     guard let text = text, !text.isEmpty else { return nil }
 
-    var reader = Reader(Array(text))
+    var reader = Reader(Array(text.unicodeScalars))
     reader.skip()
 
     guard let value = reader.value(0) else { return nil }
@@ -230,10 +230,12 @@ public indirect enum Json {
     // with a stack overflow.
     static let MAXDEPTH = 128
 
-    let text: [Character]
+    // Scalars, not Characters: "\r\n" is one Character, and so is a quote
+    // with a combining mark after it, and neither is a token of JSON.
+    let text: [Unicode.Scalar]
     var at: Int = 0
 
-    init(_ text: [Character]) {
+    init(_ text: [Unicode.Scalar]) {
       self.text = text
     }
 
@@ -272,7 +274,7 @@ public indirect enum Json {
 
     /// A literal is matched WHOLE: `tru` and `nullx` are not values.
     mutating func word(_ want: String) -> Bool {
-      for expect in want {
+      for expect in want.unicodeScalars {
         guard !done, text[at] == expect else { return false }
         at += 1
       }
@@ -356,8 +358,11 @@ public indirect enum Json {
 
         if "\"" == ch { return out }
 
+        // JSON has no raw control character inside a string.
+        if 0x20 > ch.value { return nil }
+
         if "\\" != ch {
-          out.append(ch)
+          out.unicodeScalars.append(ch)
           continue
         }
 
@@ -376,7 +381,7 @@ public indirect enum Json {
         case "t": out.append("\t")
         case "u":
           guard let scalar = unicode() else { return nil }
-          out.append(Character(scalar))
+          out.unicodeScalars.append(scalar)
         default: return nil
         }
       }
@@ -401,27 +406,50 @@ public indirect enum Json {
       return Unicode.Scalar(code) ?? "\u{FFFD}"
     }
 
-    /// Four hex digits as one UTF-16 code unit.
+    /// Four hex digits as one UTF-16 code unit. Digit by digit: a radix
+    /// conversion of the four together would take a sign for one.
     func hexunit(_ from: Int) -> UInt32? {
       guard from + 4 <= text.count else { return nil }
-      return UInt32(String(text[from..<(from + 4)]), radix: 16)
+
+      var code: UInt32 = 0
+      for ch in text[from..<(from + 4)] {
+        guard let digit = UInt32(String(ch), radix: 16) else { return nil }
+        code = code * 16 + digit
+      }
+
+      return code
     }
 
+    /// A run of ASCII digits, and how many there were.
+    mutating func digits() -> Int {
+      let from = at
+      while !done, "0"..."9" ~= text[at] { at += 1 }
+      return at - from
+    }
+
+    /// A number by JSON's grammar, and no other:
+    /// -? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?
     mutating func num() -> Json? {
       let start = at
 
-      if !done, "-" == text[at] || "+" == text[at] { at += 1 }
+      if !done, "-" == text[at] { at += 1 }
 
-      while !done {
-        let ch = text[at]
-        if ch.isNumber || "." == ch || "e" == ch || "E" == ch || "-" == ch || "+" == ch {
-          at += 1
-        } else {
-          break
-        }
+      let leadzero = !done && "0" == text[at]
+      let whole = digits()
+      if 0 == whole || (leadzero && 1 < whole) { return nil }
+
+      if !done, "." == text[at] {
+        at += 1
+        if 0 == digits() { return nil }
       }
 
-      let span = String(text[start..<at])
+      if !done, "e" == text[at] || "E" == text[at] {
+        at += 1
+        if !done, "-" == text[at] || "+" == text[at] { at += 1 }
+        if 0 == digits() { return nil }
+      }
+
+      let span = String(String.UnicodeScalarView(text[start..<at]))
 
       // `1e999` parses to infinity, which JSON has no notation for and
       // which would later blow up a token-expiry computation.

@@ -31,7 +31,9 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
+import scala.annotation.tailrec
 
 object Providers:
 
@@ -45,18 +47,33 @@ object Providers:
     * denied, an unreadable mount, a failing disk - is an ERROR, because
     * returning a miss there falls silently through to a weaker store.
     *
-    * Asked of the directory, not of the file. The obvious spelling,
-    * `!Files.exists(file)`, is wrong in exactly the case the rule exists
-    * for: `Files.exists` is "did checkAccess throw", so it answers *false*
-    * for an `AccessDeniedException` and turned a locked directory - the
-    * canonical "unreadable mount" - into a miss. A path whose parent is a
-    * plain file (ENOTDIR) really is "no secrets here", and that is what this
-    * asks. The reason string is not consulted: it comes from the C library's
+    * Asked of the directories above the file, not of the file. The obvious
+    * spelling, `!Files.exists(file)`, is wrong in exactly the case the rule
+    * exists for: `Files.exists` is "did checkAccess throw", so it answers
+    * *false* for an `AccessDeniedException` and turned a locked directory -
+    * the canonical "unreadable mount" - into a miss. `Files.isDirectory`
+    * answers false the same way, for a directory it could not reach. A path
+    * through a plain file (ENOTDIR) really is "no secrets here", and the
+    * nearest directory entry the system will describe says whether this is
+    * one. The reason string is not consulted: it comes from the C library's
     * strerror and follows the machine's locale.
     */
   private[sekreto] def absent(file: Path): Boolean =
-    val dir = file.getParent
-    null != dir && !Files.isDirectory(dir)
+    @tailrec def under(at: Path): Boolean =
+      if null == at then false
+      else
+        val known: Option[Boolean] =
+          try Some(!Files.readAttributes(at, classOf[BasicFileAttributes]).isDirectory)
+          catch
+            case _: NoSuchFileException => Some(true)
+            // Not reached either: the one above it decides.
+            case _: IOException => None
+
+        known match
+          case Some(answer) => answer
+          case None => under(at.getParent)
+
+    under(file.getParent)
 
   /** An address with any userinfo replaced by `[redacted]`, for messages.
     *

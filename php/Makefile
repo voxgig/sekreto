@@ -37,10 +37,12 @@ build: deps
 
 # The conformance suite, then the plugin seam. The first hands every plugin
 # to every chain it builds and so can never see a missing one; the second is
-# what pins the split.
+# what pins the split. test/stores.php is the two stores that read a file,
+# where the file cannot be read.
 test: deps
 	PLUGIN_HOME=$(PLUGIN) php test/run.php
 	PLUGIN_HOME=$(PLUGIN) php test/plugins.php
+	PLUGIN_HOME=$(PLUGIN) php test/stores.php
 	PLUGIN_HOME=$(PLUGIN) php test/minivault.php
 
 # The boundary, on its own, as a grep of the require graph: requiring the

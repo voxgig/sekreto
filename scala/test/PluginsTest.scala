@@ -24,6 +24,9 @@ import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.zip.ZipFile
 import scala.collection.immutable.ListMap
 import scala.collection.mutable.ListBuffer
@@ -640,6 +643,62 @@ object PluginsTest:
 
       eq(11, loaded, "the full set is eleven")
       eq(KINDFILES, recorder.files(), "reaching the full set loads every plugin file")
+
+    // A store the system would not let the port reach could not answer, and
+    // that is a failure however far above the file the refusal was. A store
+    // under a plain file is absent, and so is one in a folder that is not
+    // there.
+    testcase("a store that cannot be reached fails"):
+      val dir = Files.createTempDirectory("sekreto-scala-")
+      val shut = dir.resolve("shut")
+
+      def answer(kind: String, at: String): Option[String] =
+        val first =
+          if "file" == kind then ProviderSpec(kind = "file", dir = Some(at))
+          else ProviderSpec(kind = "dotenv", file = Some(s"$at/.env"))
+        val secrets = Sekreto(
+          providers = List(
+            first,
+            ProviderSpec(kind = "memory", values = Some(Map("API_TOKEN" -> "weaker"))),
+          ),
+          docache = false,
+        )
+
+        try secrets.tryget("api.token")
+        finally secrets.close()
+
+      try
+        Files.createDirectories(shut.resolve("inner"))
+        Files.writeString(shut.resolve("inner/API_TOKEN"), "stronger\n")
+        Files.writeString(shut.resolve("inner/.env"), "API_TOKEN=stronger\n")
+        Files.createSymbolicLink(dir.resolve("loop"), Paths.get("loop"))
+        Files.writeString(dir.resolve("plain"), "a file\n")
+
+        for kind <- List("file", "dotenv") do
+          eq(Some("stronger"), answer(kind, s"$dir/shut/inner"), s"$kind, in a folder that can be entered")
+
+          for under <- List("/plain", "/plain/inner", "/absent", "/absent/inner") do
+            eq(Some("weaker"), answer(kind, s"$dir$under"), s"$kind, in $under")
+
+        // Root enters a folder of any mode, so only another user can ask this.
+        Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("---------"))
+        val closed =
+          List("/loop", "/loop/inner") ++ (if Files.isExecutable(shut) then Nil else List("/shut/inner"))
+
+        for
+          under <- closed
+          kind <- List("file", "dotenv")
+        do
+          val message = refusal(answer(kind, s"$dir$under"))
+
+          ok(
+            s"$kind, in $under: $message",
+            message.startsWith(s"sekreto: $kind provider cannot read $dir$under/"),
+          )
+      finally
+        Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("rwx------"))
+        Using.resource(Files.walk(dir)): walk =>
+          walk.iterator().asScala.toList.reverse.foreach(Files.delete)
 
     println(s"\n$passcount passed, $failcount failed")
 

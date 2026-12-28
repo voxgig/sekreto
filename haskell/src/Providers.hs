@@ -59,12 +59,13 @@ import Data.Char (isSpace, toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
+import Foreign.C.Error (Errno (..), eNOTDIR)
+import GHC.IO.Exception (ioe_errno)
 import Host (instExport)
 import Names (envkey, parsedotenv)
 import Provider (Provider (..), Refuse, SekretoError (..), forced)
-import System.Directory (doesDirectoryExist)
 import System.Environment (lookupEnv)
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath ((</>))
 import System.IO.Error (isDoesNotExistError)
 import System.IO.Unsafe (unsafePerformIO)
 import Types (details2, raise)
@@ -399,10 +400,10 @@ checkaddr addr = do
 -- else is an error, because returning a miss there falls silently through
 -- to a weaker store.
 --
--- Absence is asked of the directory, not through an @exists@ predicate:
--- the obvious spelling answers "does not exist" for a permission error
--- too, and that would turn a locked mount - the canonical "unreadable
--- store" - into a miss.
+-- Absence is read from the system's own code for the failure, not asked
+-- through an @exists@ predicate or of the directory: both answer "not
+-- there" for a permission error too, and that would turn a locked mount -
+-- the canonical "unreadable store" - into a miss.
 readsecret :: String -> IO (Either String (Maybe String))
 readsecret path = do
   outcome <- try (B.readFile path)
@@ -410,12 +411,14 @@ readsecret path = do
   case outcome of
     Right raw -> pure (Right (Just (utf8decode raw)))
     Left err
-      | isDoesNotExistError err -> pure (Right Nothing)
-      | otherwise -> do
-          here <- doesDirectoryExist (takeDirectory path)
-          if not here
-            then pure (Right Nothing)
-            else pure (Left (show (err :: IOException)))
+      | isDoesNotExistError err || throughafile err -> pure (Right Nothing)
+      | otherwise -> pure (Left (show (err :: IOException)))
+
+-- | ENOTDIR: a path through a plain file, which is "no secrets here" as
+-- much as a path that is not there. The error's type cannot say so: a
+-- directory read as a file has the same one.
+throughafile :: IOException -> Bool
+throughafile err = let Errno code = eNOTDIR in Just code == ioe_errno err
 
 -- ---------------------------------------------------------- built in
 

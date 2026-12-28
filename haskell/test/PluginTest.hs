@@ -24,11 +24,12 @@ module Main (main) where
 import AllPlugins (allplugins)
 import Bytes (utf8decode)
 import Catalog (catalogNames)
-import Control.Exception (Exception, SomeException, displayException, fromException, throwIO, try)
-import Control.Monad (when)
+import Control.Exception (Exception, IOException, SomeException, displayException, finally, fromException, throwIO, try)
+import Control.Monad (forM_, when)
 import qualified Data.ByteString as B
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (isInfixOf, nub, sort)
+import Data.Either (isLeft)
+import Data.List (isInfixOf, isPrefixOf, nub, sort)
 import Data.Maybe (isJust)
 import Defs (Definition (..))
 import Hashicorp (hashicorp)
@@ -59,9 +60,23 @@ import Sekreto
     stores,
     tryget,
   )
+import System.Directory
+  ( createDirectoryIfMissing,
+    createFileLink,
+    emptyPermissions,
+    getTemporaryDirectory,
+    listDirectory,
+    removeFile,
+    removePathForcibly,
+    setOwnerReadable,
+    setOwnerSearchable,
+    setOwnerWritable,
+    setPermissions,
+  )
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
-import System.IO (hFlush, hPutStrLn, stderr, stdout)
+import System.FilePath ((</>))
+import System.IO (hClose, hFlush, hPutStrLn, openTempFile, stderr, stdout)
 import System.Process (proc, readCreateProcessWithExitCode)
 import Types (PluginError (..), raise)
 import Value (Value (..), asStr, vget, vkeys)
@@ -493,6 +508,76 @@ artifact claim = do
 
 -- ------------------------------------------------------------ the runner
 
+-- ------------------------------------------------------ the file stores
+
+-- | What a chain answers whose first store is in @at@, with a weaker one
+-- behind it: the secret, or the message of the 'SekretoError' it raised.
+answer :: String -> FilePath -> IO (Either String (Maybe String))
+answer kind at = do
+  let first =
+        if "file" == kind
+          then emptyspec {speckind = "file", specdir = at}
+          else emptyspec {speckind = "dotenv", specfile = at </> ".env"}
+
+  secrets <-
+    sekreto
+      emptyoptions
+        { optproviders = [first, memoryspec [("API_TOKEN", "weaker")]],
+          optcache = False
+        }
+
+  outcome <- try (tryget secrets "api.token")
+  close secrets
+
+  pure $ case outcome of
+    Left (SekretoError message) -> Left message
+    Right value -> Right value
+
+-- A store the system would not let the port reach could not answer, and
+-- that is a failure however far above the file the refusal was. A store
+-- under a plain file is absent, and so is one in a folder that is not there.
+astorethatcannotbereachedfails :: IO ()
+astorethatcannotbereachedfails = do
+  base <- getTemporaryDirectory
+  (marker, held) <- openTempFile base "sekreto-haskell"
+  hClose held
+
+  let dir = marker ++ ".d"
+      shut = dir </> "shut"
+      kinds = ["file", "dotenv"]
+      mode readable =
+        setPermissions shut $
+          setOwnerReadable readable $
+            setOwnerWritable readable $
+              setOwnerSearchable readable emptyPermissions
+
+  flip finally (mode True >> removePathForcibly dir >> removeFile marker) $ do
+    createDirectoryIfMissing True (shut </> "inner")
+    writeFile (shut </> "inner" </> "API_TOKEN") "stronger\n"
+    writeFile (shut </> "inner" </> ".env") "API_TOKEN=stronger\n"
+    createFileLink "loop" (dir </> "loop")
+    writeFile (dir </> "plain") "a file\n"
+
+    forM_ kinds $ \kind -> do
+      same (kind ++ ", in a folder that can be entered") (Right (Just "stronger"))
+        =<< answer kind (shut </> "inner")
+
+      forM_ ["plain", "plain/inner", "absent", "absent/inner"] $ \under ->
+        same (kind ++ ", in " ++ under) (Right (Just "weaker")) =<< answer kind (dir </> under)
+
+    -- Root enters a folder of any mode, so only another user can ask this.
+    mode False
+    entered <- try (listDirectory shut) :: IO (Either IOException [FilePath])
+
+    forM_ (["loop", "loop/inner"] ++ ["shut/inner" | isLeft entered]) $ \under ->
+      forM_ kinds $ \kind -> do
+        outcome <- answer kind (dir </> under)
+        let wanted = "sekreto: " ++ kind ++ " provider cannot read " ++ (dir </> under) ++ "/"
+
+        case outcome of
+          Left message | wanted `isPrefixOf` message -> pure ()
+          _ -> throwIO (Failed (kind ++ ", in " ++ under ++ ": " ++ show outcome))
+
 testcase :: IORef Int -> IORef Int -> Maybe String -> String -> IO () -> IO ()
 testcase passcount failcount only name body =
   case only of
@@ -537,6 +622,7 @@ main = do
   check "a definition that is not a provider plugin is refused" adefinitionthatisnotaproviderpluginisrefused
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
+  check "a store that cannot be reached fails" astorethatcannotbereachedfails
   check "the core imports no plugin" (artifact "core")
   check "one plugin imports only itself" (artifact "one")
   check "the core reaches no socket, no TLS and no child process" (artifact "platform")

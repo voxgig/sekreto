@@ -203,25 +203,46 @@ func callapi(_ url: String, _ token: String) throws -> (Int, String) {
   let session = URLSession(configuration: config)
   let waiting = DispatchSemaphore(value: 0)
 
-  var status = 0
-  var body = ""
-  var failure: Error?
+  let reply = Reply()
 
   session.dataTask(with: request) { data, response, err in
-    failure = err
-    if let http = response as? HTTPURLResponse { status = http.statusCode }
-    if let data = data { body = String(decoding: data, as: UTF8.self) }
+    reply.put(
+      (response as? HTTPURLResponse)?.statusCode ?? 0,
+      data.map { String(decoding: $0, as: UTF8.self) } ?? "",
+      err)
     waiting.signal()
   }.resume()
 
   waiting.wait()
   session.finishTasksAndInvalidate()
 
+  let (status, body, failure) = reply.take()
+
   if let failure = failure {
     throw SekretoError("\(failure)")
   }
 
   return (status, body)
+}
+
+/// What the API call came to, put by the session's queue and taken by the
+/// caller on another, under a lock.
+final class Reply: @unchecked Sendable {
+
+  private let lock = NSLock()
+  private var held: (status: Int, body: String, failure: Error?) = (0, "", nil)
+
+  func put(_ status: Int, _ body: String, _ failure: Error?) {
+    lock.lock()
+    held = (status, body, failure)
+    lock.unlock()
+  }
+
+  func take() -> (status: Int, body: String, failure: Error?) {
+    lock.lock()
+    defer { lock.unlock() }
+    return held
+  }
 }
 
 /// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how

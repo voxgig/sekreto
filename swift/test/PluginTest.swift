@@ -22,6 +22,10 @@ import Sekreto
 import SekretoPlugins
 import VoxgigPlugin
 
+// A SCOPED import beside the whole one: plugin exports a `Json` too, and
+// this names the reader under test.
+import enum Sekreto.Json
+
 let PLUGINKINDS = [
   "awsparams", "awssecrets", "azuresecrets", "boru", "doppler", "gcpsecrets",
   "hashicorp", "infisical", "onepassword", "secretspec",
@@ -112,6 +116,23 @@ func source(_ path: String) throws -> String {
     throw fail("cannot read \(path)")
   }
   return String(decoding: data, as: UTF8.self)
+}
+
+/// A folder of the test's own, removed once `body` is done with it.
+func scratch(_ body: (String) throws -> Void) throws {
+  let dir = (NSTemporaryDirectory() as NSString)
+    .appendingPathComponent("sekreto-swift-" + UUID().uuidString)
+
+  try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(atPath: dir) }
+
+  try body(dir)
+}
+
+func write(_ path: String, _ body: String) throws {
+  if !FileManager.default.createFile(atPath: path, contents: Data(body.utf8)) {
+    throw fail("cannot write \(path)")
+  }
 }
 
 /// Run a command, and say whether it succeeded and what it printed.
@@ -292,6 +313,67 @@ func asekretoerrorthrownindefinecomesbackoutasitself() throws {
         plugins: [hashicorp])
     },
     "sekreto: hashicorp: unsupported kv version: 3", "the refusal")
+}
+
+// A document's `kv` reaches the provider's check as it was written. Read
+// as an Int on the way, a fraction or a text passed for none given, and
+// the store opened as version 2, where a 404 is a miss.
+func akvthatisnoversionisrefused() throws {
+  func open(_ kv: Value) throws {
+    let spec = specof(
+      .map([
+        "kind": .str("hashicorp"), "addr": .str("http://127.0.0.1:1"),
+        "token": .str("t"), "kv": kv,
+      ]))
+    try makesekreto([spec], plugins: [hashicorp]).close()
+  }
+
+  for kv: Value in [.num(1), .num(2), .null] { try open(kv) }
+
+  let refused: [(Value, String)] = [
+    (.num(3), "3"), (.num(-1), "-1"), (.num(1.5), "1.5"), (.str("1"), "1"),
+    (.bool(true), "true"), (.num(1e300), "1e+300"), (.list([.num(1)]), "[1]"),
+  ]
+
+  for (kv, text) in refused {
+    try same(
+      try refusal("kv: \(text)") { try open(kv) },
+      "sekreto: hashicorp: unsupported kv version: \(text)", "kv: \(text)")
+  }
+}
+
+// A null among a memory store's values is a miss. Read as an empty text,
+// it answered ahead of the next store, with an empty credential.
+func anullvalueinadocumentisamiss() throws {
+  let first = specof(
+    .map([
+      "kind": .str("memory"),
+      "values": .map([
+        "API_TOKEN": .null, "API_COUNT": .num(5), "API_RATE": .num(1.5),
+        "API_FLAG": .bool(false), "API_EMPTY": .str(""),
+        "API_LIST": .list([.num(1), .str("a"), .null]),
+        "API_MAP": .map(["a": .num(1)]),
+      ]),
+    ]))
+  let second = specof(
+    .map([
+      "kind": .str("memory"), "name": .str("second"),
+      "values": .map(["API_TOKEN": .str("from-second")]),
+    ]))
+
+  try same(first.values?.pairs.map { $0.0 }.contains("API_TOKEN"), false, "the spec")
+
+  let secrets = try makesekreto([first, second])
+
+  try same(try secrets.tryget("api.token"), "from-second", "a null")
+  try same(try secrets.tryget("api.count"), "5", "a whole number")
+  try same(try secrets.tryget("api.rate"), "1.5", "a fraction")
+  try same(try secrets.tryget("api.flag"), "false", "a boolean")
+  try same(try secrets.tryget("api.empty"), "", "an empty text")
+  try same(try secrets.tryget("api.list"), "[1,\"a\",null]", "a list")
+  try same(try secrets.tryget("api.map"), "{\"a\":1}", "a map")
+
+  try secrets.close()
 }
 
 // ...and any other error is not sekreto's to rewrite: it surfaces as the
@@ -515,6 +597,136 @@ func asurrogatepairisonecharacter() throws {
   try same(Json.parse("\"\\ud83d\\u00\"").asstr, nil, "a cut-off escape after a high half")
 }
 
+/// A JSON text read and written back, or nil for one the reader refuses.
+func rewritten(_ text: String) -> String? {
+  guard let value = Json.parse(text) else { return nil }
+  return Json.stringify(value)
+}
+
+// The reader goes by Unicode scalar. By Character, CR LF between two
+// tokens is one that is neither, and so is a quote with a combining mark
+// after it, so a body that any JSON reader takes was refused.
+func thereadergoesbyscalar() throws {
+  try same(
+    rewritten("{\r\n  \"a\": [1,\r\n 2]\r\n}\r\n"), "{\"a\":[1,2]}", "CR LF between tokens")
+  try same(Json.parse("\"\u{301}\"").asstr, "\u{301}", "a combining mark after the quote")
+  try same(Json.parse("\"e\u{301}\"").asstr, "e\u{301}", "a combining mark inside")
+  try same(Json.parse("[\"a\"\u{301}]").asstr, nil, "a combining mark between tokens")
+}
+
+// ...and by JSON's grammar, so that what it reads is what `JSON.parse`
+// reads. Swift's own `Double` takes `+1`, `01`, `1.` and `.5`.
+func thereadertakesjsonsgrammar() throws {
+  let read = [
+    ("0", "0"), ("-0", "0"), ("1.5", "1.5"), ("1e3", "1000"), ("1E-2", "0.01"),
+    ("-12.5e+2", "-1250"), ("[10,0.5]", "[10,0.5]"), ("\"\\u00e9\\t\"", "\"\u{e9}\\t\""),
+  ]
+
+  for (text, want) in read {
+    try same(rewritten(text), want, text)
+  }
+
+  let refused = [
+    "+1", "01", "-01", "1.", ".5", "-.5", "-", "1e", "1e+", "1.e1", "0x10", "1_000",
+    "\u{661}", "[1 2]", "\"a\tb\"", "\"a\nb\"", "\"a\u{0}b\"", "\"\\u+1ab\"",
+    "\"\\u 1ab\"", "1e999",
+  ]
+
+  for text in refused {
+    try truth(nil == Json.parse(text), "read, where JSON.parse refuses it: \(text.debugDescription)")
+  }
+}
+
+// ------------------------------------------------------ the file stores
+
+// A `file` store drops one line end from its secret, of either kind.
+// "\r\n" is one Character, so dropping two took the secret's last one.
+func afilestoredropsonelineend() throws {
+  let cases = [
+    ("lf", "secret-value\n", "secret-value"),
+    ("crlf", "secret-value\r\n", "secret-value"),
+    ("short", "se\r\n", "se"),
+    ("none", "secret-value", "secret-value"),
+    ("two", "secret-value\n\n", "secret-value\n"),
+    ("cr", "secret-value\r", "secret-value\r"),
+  ]
+
+  try scratch { dir in
+    for (name, body, _) in cases {
+      try write(dir + "/API_" + name.uppercased(), body)
+    }
+
+    let secrets = try makesekreto([ProviderSpec(kind: "file", dir: dir)], cache: false)
+
+    for (name, _, want) in cases {
+      try same(try secrets.tryget("api." + name), want, name)
+    }
+
+    try secrets.close()
+  }
+}
+
+// A store the system would not let the port reach could not answer, and
+// that is a failure however far above the file the refusal was. A store
+// under a plain file is absent, and so is one in a folder that is not there.
+func astorethatcannotbereachedfails() throws {
+  var weaker = Ordered<String>()
+  weaker["API_TOKEN"] = "weaker"
+
+  func answer(_ first: ProviderSpec) throws -> String? {
+    let secrets = try makesekreto(
+      [first, ProviderSpec(kind: "memory", values: weaker)], cache: false)
+    defer { try? secrets.close() }
+
+    return try secrets.tryget("api.token")
+  }
+
+  func stores(_ dir: String) -> [(String, ProviderSpec)] {
+    return [
+      ("file", ProviderSpec(kind: "file", dir: dir)),
+      ("dotenv", ProviderSpec(kind: "dotenv", file: dir + "/.env")),
+    ]
+  }
+
+  try scratch { dir in
+    let files = FileManager.default
+
+    try files.createDirectory(atPath: dir + "/shut/inner", withIntermediateDirectories: true)
+    try write(dir + "/shut/inner/API_TOKEN", "stronger\n")
+    try write(dir + "/shut/inner/.env", "API_TOKEN=stronger\n")
+    try files.createSymbolicLink(atPath: dir + "/loop", withDestinationPath: "loop")
+    try write(dir + "/plain", "a file\n")
+
+    for (kind, spec) in stores(dir + "/shut/inner") {
+      try same(try answer(spec), "stronger", "\(kind), in a folder that can be entered")
+    }
+
+    for under in ["/plain", "/plain/inner", "/absent", "/absent/inner"] {
+      for (kind, spec) in stores(dir + under) {
+        try same(try answer(spec), "weaker", "\(kind), in \(under)")
+      }
+    }
+
+    var refused = ["/loop", "/loop/inner"]
+
+    // Root enters a folder of any mode, so only another user can ask this.
+    if 0 != getuid() {
+      try files.setAttributes([.posixPermissions: 0], ofItemAtPath: dir + "/shut")
+      refused.append("/shut/inner")
+    }
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir + "/shut") }
+
+    for under in refused {
+      for (kind, spec) in stores(dir + under) {
+        let message = try refusal("\(kind), in \(under)") { _ = try answer(spec) }
+        let want = "sekreto: \(kind) provider cannot read \(dir + under)/"
+
+        try truth(message.hasPrefix(want), "\(kind), in \(under): \(message)")
+      }
+    }
+  }
+}
+
 // ------------------------------------------- the core reaches no plugin
 
 // THE MODULE BOUNDARY IS THE COMPILER'S, and the Makefile is where it is
@@ -680,6 +892,8 @@ func main() -> Int32 {
   testcase("repeatedstore", arepeatedstorenamekeepsthestoreandnumberstheinstance)
   testcase("storename", astorenamemustbeavalidtag)
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself)
+  testcase("kvasgiven", akvthatisnoversionisrefused)
+  testcase("nullvalue", anullvalueinadocumentisamiss)
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit)
   testcase("customkind", acustomkindisoneproviderplugincall)
   testcase("replacebuiltin", apluginmayreplaceabuiltinkind)
@@ -689,6 +903,10 @@ func main() -> Int32 {
   testcase("fullsetinert", thefullsetisinert)
   testcase("specroundtrip", everyspecfieldsurvivestheroundtrip)
   testcase("surrogates", asurrogatepairisonecharacter)
+  testcase("readerscalars", thereadergoesbyscalar)
+  testcase("readergrammar", thereadertakesjsonsgrammar)
+  testcase("lineend", afilestoredropsonelineend)
+  testcase("unreachedstore", astorethatcannotbereachedfails)
   testcase("corebuild", thecoreisbuiltfromsrcalone)
   testcase("coresource", thecorenamesnopluginandreachesnoplatform)
   testcase("corearchive", thecorearchivelinksnoplugin)

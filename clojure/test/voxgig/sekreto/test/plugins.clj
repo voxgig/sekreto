@@ -33,7 +33,9 @@
             [voxgig.sekreto.plugins :as plugins]
             [voxgig.sekreto.plugins.hashicorp :refer [hashicorp]]
             [voxgig.sekreto.plugins.proc :as proc])
-  (:import [java.io File])
+  (:import [java.io File]
+           [java.nio.file Files OpenOption Paths]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions])
   (:gen-class))
 
 (def PLUGINS
@@ -366,6 +368,61 @@
          "sekreto: not a provider plugin: bare"
          "a definition that exports no provider"))
 
+;; ---------------------------------------------------------- the file stores
+
+(defn answer
+  "What a chain answers whose first store is in `at`, with a weaker one
+  behind it."
+  [kind at]
+  (let [first-store (if (= "file" kind)
+                      {:kind "file" :dir at}
+                      {:kind "dotenv" :file (str at "/.env")})
+        secrets (sekreto/sekreto
+                 [first-store {:kind "memory" :values {"API_TOKEN" "weaker"}}]
+                 {:cache false})]
+    (try
+      (sekreto/tryget secrets "api.token")
+      (finally (sekreto/close secrets)))))
+
+;; A store the system would not let the port reach could not answer, and
+;; that is a failure however far above the file the refusal was. A store
+;; under a plain file is absent, and so is one in a folder that is not there.
+(defn astorethatcannotbereachedfails []
+  (let [none (make-array FileAttribute 0)
+        dir (Files/createTempDirectory "sekreto-clojure-" none)
+        shut (.resolve dir "shut")
+        mode #(Files/setPosixFilePermissions shut (PosixFilePermissions/fromString %))
+        write #(Files/writeString (.resolve dir ^String %1) %2 (make-array OpenOption 0))]
+    (try
+      (Files/createDirectories (.resolve shut "inner") none)
+      (write "shut/inner/API_TOKEN" "stronger\n")
+      (write "shut/inner/.env" "API_TOKEN=stronger\n")
+      (Files/createSymbolicLink (.resolve dir "loop") (Paths/get "loop" (make-array String 0)) none)
+      (write "plain" "a file\n")
+
+      (doseq [kind ["file" "dotenv"]]
+        (same "stronger" (answer kind (str dir "/shut/inner"))
+              (str kind ", in a folder that can be entered"))
+
+        (doseq [under ["/plain" "/plain/inner" "/absent" "/absent/inner"]]
+          (same "weaker" (answer kind (str dir under)) (str kind ", in " under))))
+
+      ;; Root enters a folder of any mode, so only another user can ask this.
+      (mode "---------")
+
+      (doseq [under (cond-> ["/loop" "/loop/inner"]
+                      (not (Files/isExecutable shut)) (conj "/shut/inner"))
+              kind ["file" "dotenv"]]
+        (let [at (str dir under)
+              message (refused #(answer kind at))]
+          (when-not (string/starts-with? message (str "sekreto: " kind " provider cannot read " at "/"))
+            (throw (ex-info (str kind ", in " under ": " message) {})))))
+
+      (finally
+        (mode "rwx------")
+        (doseq [^File at (reverse (file-seq (.toFile dir)))]
+          (.delete at))))))
+
 ;; ------------------------------------------------------------- the runner
 
 (defn testcase [name body]
@@ -398,6 +455,7 @@
   (testcase "onepluginrequiresitself" onepluginrequiresonlyitself)
   (testcase "fullsetondemand" thefullsetisloadedondemand)
   (testcase "namespaceasplugin" anamespacepassedasapluginisrefused)
+  (testcase "unreachedstore" astorethatcannotbereachedfails)
 
   (println (str "\n" @PASSCOUNT " passed, " @FAILCOUNT " failed"))
 

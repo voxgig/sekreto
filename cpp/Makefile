@@ -286,6 +286,9 @@ test: build check-core lean vaulttest build/sekreto-tlstest build/sekreto-plugin
 	  build/libsekretoplugins.a build/libsekreto.a build/libvoxgigplugin.a $(LIBS)
 	./build/sekreto-test
 	./build/sekreto-plugintest
+# The second run is in a locale with a decimal comma: a store's numbers are
+# read and written the same way in every one.
+	../tools/comma_locale.sh ./build/sekreto-plugintest
 	./build/sekreto-tlstest
 
 clean:

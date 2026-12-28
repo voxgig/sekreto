@@ -76,14 +76,30 @@ struct Answer {
 /// The body is counted as it arrives and the task cancelled one byte over
 /// the bound, so an endless body is refused rather than accumulated in
 /// memory until the deadline.
-final class Roundtrip: NSObject, URLSessionDataDelegate {
+///
+/// The session writes the result on its own queue and the caller reads it
+/// on another, so both go through the lock: the compiler takes a delegate
+/// for `Sendable`, and cannot check that this one is.
+final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
-  var status: Int = 0
-  var data = Data()
-  var oversize = false
-  var failure: Error?
+  private let lock = NSLock()
+  private var status: Int = 0
+  private var data = Data()
+  private var oversize = false
+  private var failure: Error?
 
   let finished = DispatchSemaphore(value: 0)
+
+  /// What the round trip came to, once `finished` has been signalled.
+  var result: (status: Int, data: Data, oversize: Bool, failure: Error?) {
+    return locked { (status, data, oversize, failure) }
+  }
+
+  private func locked<T>(_ body: () -> T) -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return body()
+  }
 
   func urlSession(
     _ session: URLSession,
@@ -92,20 +108,22 @@ final class Roundtrip: NSObject, URLSessionDataDelegate {
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     if let http = response as? HTTPURLResponse {
-      status = http.statusCode
+      locked { status = http.statusCode }
     }
     completionHandler(.allow)
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-    if oversize { return }
+    let over: Bool = locked {
+      if oversize { return false }
 
-    data.append(chunk)
+      data.append(chunk)
+      oversize = MAXBODY < data.count
 
-    if MAXBODY < data.count {
-      oversize = true
-      dataTask.cancel()
+      return oversize
     }
+
+    if over { dataTask.cancel() }
   }
 
   func urlSession(
@@ -115,12 +133,12 @@ final class Roundtrip: NSObject, URLSessionDataDelegate {
     newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
-    status = response.statusCode
+    locked { status = response.statusCode }
     completionHandler(nil)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    failure = error
+    locked { failure = error }
     finished.signal()
   }
 }
@@ -171,30 +189,32 @@ func fetchjson(
   trip.finished.wait()
   session.invalidateAndCancel()
 
+  let result = trip.result
+
   // One byte over the bound is enough to know it was exceeded. An endless
   // body is a store that could not answer, so this raises rather than
   // returning a miss - the latter would fall through to a weaker store on
   // an attacker's cue.
-  if trip.oversize {
+  if result.oversize {
     throw SekretoError("sekreto: oversized response from \(bare(url))")
   }
 
-  if let failure = trip.failure {
+  if let failure = result.failure {
     throw SekretoError("sekreto: cannot reach \(bare(url)): \(why(failure))")
   }
 
-  let text = String(decoding: trip.data, as: UTF8.self)
+  let text = String(decoding: result.data, as: UTF8.self)
   let parsed = Json.parse(text)
 
   // A success status promised JSON; a body that does not parse means the
   // store could not answer coherently, and treating it as a miss would
   // fall through to a weaker store. Error statuses may carry any body -
   // they are decided on status alone.
-  if 200 == trip.status && nil == parsed {
+  if 200 == result.status && nil == parsed {
     throw SekretoError("sekreto: malformed response from \(bare(url))")
   }
 
-  return Answer(status: trip.status, body: parsed)
+  return Answer(status: result.status, body: parsed)
 }
 
 /// When a logged-in token must be renewed, from its expiry in seconds (a

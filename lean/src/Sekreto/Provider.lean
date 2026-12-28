@@ -207,16 +207,26 @@ Absence is a MISS and the chain carries on; anything else - permission
 denied, an unreadable mount, a failing disk - is an ERROR, because
 returning a miss there falls silently through to a weaker store.
 
-Asked of the DIRECTORY, not of the file. The obvious spelling, "does the
-file exist", is wrong in exactly the case the rule exists for: an
-existence predicate answers false for a permission error, and would turn
-a locked directory - the canonical unreadable mount - into a miss. A path
-whose parent is a plain file really is "no secrets here", and that is
-what this asks. -/
-private def absentpath (path : String) : IO Bool := do
-  match (System.FilePath.mk path).parent with
+Asked of the DIRECTORIES above the file, not of the file. The obvious
+spelling, "does the file exist", is wrong in exactly the case the rule
+exists for: an existence predicate answers false for a permission error,
+and would turn a locked directory - the canonical unreadable mount - into
+a miss. "Is its parent a directory" answers false the same way, for one
+that could not be reached. A path through a plain file really is "no
+secrets here", and the nearest directory entry the system will describe
+says whether this is one. -/
+private partial def absentunder : Option System.FilePath → IO Bool
   | none => return false
-  | some dir => return !(← dir.isDir)
+  | some dir =>
+    tryCatch (do return (← dir.metadata).type != .dir)
+      (fun err =>
+        match err with
+        | .noFileOrDirectory _ _ _ => return true
+        -- Not reached either: the one above it decides.
+        | _ => absentunder dir.parent)
+
+private def absentpath (path : String) : IO Bool :=
+  absentunder (System.FilePath.mk path).parent
 
 /-- The bytes of a file; `none` when there are no secrets there.
 

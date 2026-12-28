@@ -28,6 +28,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@
 #include "internal.h"
 #include "sekreto.h"
 #include "sekretoplugins.h"
+#include "support.h"
 
 static sek_pool *POOL = NULL;
 static const char *ONLY = NULL;
@@ -1188,6 +1190,84 @@ static const char *asurrogatepairisonecharacter(void) {
                "a cut-off escape after a high half was read");
 }
 
+/* ---- numbers and the locale ---------------------------------------- */
+
+/* The second run of this suite is in a locale with a decimal comma, and
+ * names the point it set, so a locale that did not load fails here. */
+static const char *thelocaleistheoneasked(void) {
+  const char *asked = getenv("SEKRETO_DECIMAL_POINT");
+
+  if (NULL == asked) {
+    return NULL;
+  }
+
+  return same(asked, localeconv()->decimal_point, "the decimal point");
+}
+
+/* A store's numbers are JSON's, whatever decimal point the locale has. */
+static const char *anumberisjsonsinanylocale(void) {
+  static const struct {
+    double val;
+    const char *text;
+  } WRITTEN[] = {
+      {0.1, "0.1"},
+      {1.5, "1.5"},
+      {-2.25, "-2.25"},
+      {0.1 + 0.2, "0.30000000000000004"},
+      {123456.789, "123456.789"},
+      {0.000001, "0.000001"},
+      {1e-7, "1e-7"},
+      {1.5e-10, "1.5e-10"},
+      {1e21, "1e+21"},
+      {123456789012345680000.0, "123456789012345680000"},
+      {9007199254740993.0, "9007199254740992"},
+      {5e-324, "5e-324"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {7.120236347223045e-307, "7.120236347223045e-307"},
+      {3600.0, "3600"},
+      {-0.0, "0"},
+  };
+  static const char *READ[][2] = {
+      {"{\"a\":1.5}", "{\"a\":1.5}"},
+      {"[1e2,-2.25,0.1]", "[100,-2.25,0.1]"},
+      {"{\"ttl\":3600}", "{\"ttl\":3600}"},
+      {"[1,5]", "[1,5]"},
+  };
+  static const char *REFUSED[] = {"[1-2]", "[1.2.3]", "[1e]", "[--1]"};
+  long long whole;
+  long long half;
+  size_t index;
+
+  for (index = 0; index < sizeof(WRITTEN) / sizeof(WRITTEN[0]); index++) {
+    WHY = same(WRITTEN[index].text, sek_numstr(POOL, WRITTEN[index].val), "written");
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  for (index = 0; index < sizeof(READ) / sizeof(READ[0]); index++) {
+    sek_json *read = sek_json_parse(POOL, READ[index][0]);
+
+    WHY = NULL == read ? sek_fmt(POOL, "%s was refused", READ[index][0])
+                       : same(READ[index][1], sek_json_stringify(POOL, read), READ[index][0]);
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  for (index = 0; index < sizeof(REFUSED) / sizeof(REFUSED[0]); index++) {
+    if (NULL != sek_json_parse(POOL, REFUSED[index])) {
+      return sek_fmt(POOL, "%s was read", REFUSED[index]);
+    }
+  }
+
+  /* An expiry that arrives as text is a number as well. */
+  whole = sek_renewtime(sek_json_str(POOL, "61"));
+  half = sek_renewtime(sek_json_str(POOL, "61.5"));
+
+  return truth(500 <= half - whole, "an expiry of 61.5 seconds was read as 61");
+}
+
 /* ---- the runner ---------------------------------------------------- */
 
 static void runcase(const char *name, checkfn body) {
@@ -1209,6 +1289,11 @@ static void runcase(const char *name, checkfn body) {
 }
 
 int main(int argc, char **argv) {
+  /* Only the second run asks for its locale: the first is in C's own. */
+  if (NULL != getenv("SEKRETO_DECIMAL_POINT")) {
+    setlocale(LC_ALL, "");
+  }
+
   POOL = sek_pool_new();
 
   if (1 < argc) {
@@ -1235,6 +1320,8 @@ int main(int argc, char **argv) {
   runcase("oneobject", onepluginneedsonlyitself);
   runcase("fullsetobject", thefullsetisoneobject);
   runcase("surrogates", asurrogatepairisonecharacter);
+  runcase("locale", thelocaleistheoneasked);
+  runcase("numbers", anumberisjsonsinanylocale);
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
 

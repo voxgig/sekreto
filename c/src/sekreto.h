@@ -192,6 +192,11 @@ char *sek_json_quote(sek_pool *pool, const char *text);
 /* A JSON number as every port prints it: 1 rather than 1.0. */
 char *sek_numstr(sek_pool *pool, double val);
 
+/* Decimal text as strtod reads it in the C locale, whatever the process's
+ * own is: a store's numbers are written with '.', and strtod reads the
+ * locale's decimal point. */
+double sek_numread(const char *text, char **stop);
+
 /* ---- names --------------------------------------------------------- */
 
 /* Is this a well-formed secret name? NULL, empty and anything outside

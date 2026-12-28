@@ -79,6 +79,11 @@ class Json {
   // An integral double below 2^53 prints as an integer, so a JSON 1
   // round-trips as 1 and not 1.0.
   static std::string numstr(double val);
+
+  // Decimal text as strtod reads it in the C locale, whatever the
+  // process's own is: a store's numbers are written with '.', and strtod
+  // reads the locale's decimal point.
+  static double numread(const char* text, char** stop);
 };
 
 }  // namespace sekreto

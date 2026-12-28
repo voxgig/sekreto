@@ -223,6 +223,59 @@ internal static class Seam
             Eq(secrets.Host.List().Values.Distinct(), new[] { "live" }, "host statuses");
         });
 
+        // A spec's `values` arrives as whatever the application built,
+        // and C# has many dictionaries. Each chain has a second store
+        // behind the first, so values read as empty show as its answer.
+        Case("a memory store takes any dictionary keyed by string", () =>
+        {
+            string Answer(object values)
+            {
+                var secrets = new Sekreto(new SekretoOptions
+                {
+                    Providers = new List<object>
+                    {
+                        Spec("kind", "memory", "values", values),
+                        Spec("kind", "memory", "name", "second", "values", Spec("API_TOKEN", "second")),
+                    },
+                });
+
+                return secrets.Get("api.token");
+            }
+
+            var typed = new Dictionary<string, string> { ["API_TOKEN"] = "typed" };
+
+            Eq(Answer(Spec("API_TOKEN", "plain")), "plain", "Dictionary<string, object>");
+            Eq(Answer(typed), "typed", "Dictionary<string, string>");
+            Eq(Answer(new SortedDictionary<string, object> { ["API_TOKEN"] = "sorted" }), "sorted",
+                "SortedDictionary<string, object>");
+            Eq(Answer(new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(typed)), "typed",
+                "ReadOnlyDictionary<string, string>");
+            Eq(Answer(new System.Collections.Concurrent.ConcurrentDictionary<string, string>(typed)), "typed",
+                "ConcurrentDictionary<string, string>");
+            Eq(Answer(new System.Collections.Hashtable { ["API_TOKEN"] = "hashed" }), "hashed", "Hashtable");
+            Eq(Answer(new Dictionary<string, int> { ["API_TOKEN"] = 5 }), "5", "Dictionary<string, int>");
+
+            // What holds no value under the name is a miss, never an error,
+            // as in the canonical port.
+            Eq(Answer(null), "second", "no values");
+            Eq(Answer(new Dictionary<string, string>()), "second", "an empty dictionary");
+            Eq(Answer(new Dictionary<string, string> { ["API_TOKEN"] = null }), "second", "a null value");
+            Eq(Answer(new Dictionary<int, string> { [1] = "one" }), "second", "keys that are not strings");
+            Eq(Answer("API_TOKEN"), "second", "a string, by mistake");
+            Eq(Answer(new List<object> { "API_TOKEN" }), "second", "a list, by mistake");
+
+            // The dictionary is the application's own, read at each lookup.
+            var later = new Dictionary<string, string>();
+            var live = new Sekreto(new SekretoOptions
+            {
+                Providers = new List<object> { Spec("kind", "memory", "values", later) }, Cache = false,
+            });
+
+            Eq(live.TryGet("api.token"), null, "before the value is set");
+            later["API_TOKEN"] = "later";
+            Eq(live.TryGet("api.token"), "later", "after the value is set");
+        });
+
         Case("the cli passes the full set", () =>
         {
             string source = File.ReadAllText(Here("cli", "Program.cs"));

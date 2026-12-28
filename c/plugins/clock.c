@@ -41,7 +41,7 @@ long long sek_renewtime(const sek_json *expires) {
   } else if (SEK_JSON_STR == expires->type) {
     /* Azure IMDS sends expires_in as a STRING. */
     char *stop = NULL;
-    seconds = strtod(expires->strval, &stop);
+    seconds = sek_numread(expires->strval, &stop);
     if (NULL == stop || stop == expires->strval) {
       seconds = 0;
     }

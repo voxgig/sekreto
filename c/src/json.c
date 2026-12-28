@@ -211,6 +211,205 @@ const char *sek_json_text(sek_pool *pool, const sek_json *val) {
 
 /* ---- numbers ------------------------------------------------------- */
 
+/* Past every double in either direction, and small enough to add to. */
+#define EXPONENT_MAX 100000000
+
+static size_t digitrun(const char *text) {
+  size_t len = 0;
+
+  while ('0' <= text[len] && '9' >= text[len]) {
+    len++;
+  }
+
+  return len;
+}
+
+/* strtod takes the decimal point from the process's locale, so it is given
+ * the digits with no point and an exponent that makes up for it. */
+double sek_numread(const char *text, char **stop) {
+  const char *at = text;
+  const char *whole;
+  const char *part;
+  size_t nwhole;
+  size_t npart;
+  size_t len;
+  size_t size;
+  long long exp = 0;
+  char fixed[64];
+  char *digits = fixed;
+  double val;
+  int minus;
+
+  if (NULL != stop) {
+    *stop = (char *)text;
+  }
+
+  while (' ' == *at || ('\t' <= *at && '\r' >= *at)) {
+    at++;
+  }
+
+  minus = '-' == *at;
+  if (minus || '+' == *at) {
+    at++;
+  }
+
+  whole = at;
+  nwhole = digitrun(whole);
+  part = '.' == whole[nwhole] ? whole + nwhole + 1 : NULL;
+  npart = NULL == part ? 0 : digitrun(part);
+
+  if (0 == nwhole + npart) {
+    return 0;
+  }
+
+  at = NULL == part ? whole + nwhole : part + npart;
+
+  if ('e' == *at || 'E' == *at) {
+    const char *power = at + 1;
+    int less = '-' == *power;
+
+    if (less || '+' == *power) {
+      power++;
+    }
+
+    if (0 < digitrun(power)) {
+      for (; '0' <= *power && '9' >= *power; power++) {
+        if (EXPONENT_MAX > exp) {
+          exp = exp * 10 + (*power - '0');
+        }
+      }
+
+      exp = less ? -exp : exp;
+      at = power;
+    }
+  }
+
+  size = nwhole + npart + 32;
+  if (sizeof(fixed) < size) {
+    digits = (char *)malloc(size);
+    if (NULL == digits) {
+      return 0;
+    }
+  }
+
+  len = 0;
+  if (minus) {
+    digits[len++] = '-';
+  }
+  memcpy(digits + len, whole, nwhole);
+  len += nwhole;
+  if (0 < npart) {
+    memcpy(digits + len, part, npart);
+    len += npart;
+  }
+  snprintf(digits + len, size - len, "e%lld", exp - (long long)npart);
+
+  val = strtod(digits, NULL);
+
+  if (digits != fixed) {
+    free(digits);
+  }
+
+  if (NULL != stop) {
+    *stop = (char *)at;
+  }
+
+  return val;
+}
+
+/* mant * 10^scale: text with no decimal point, as sek_numread makes. */
+static double scaled(unsigned long long mant, int scale) {
+  char text[48];
+
+  snprintf(text, sizeof(text), "%llue%d", mant, scale);
+  return strtod(text, NULL);
+}
+
+/* The fewest digits that read back as val, laid out as JavaScript's
+ * String(val) lays them out, with '.' for the point whatever the locale. */
+static void shortest(char *out, size_t size, double val) {
+  double mag = fabs(val);
+  char text[48];
+  char digits[24];
+  unsigned long long mant = 0;
+  const char *at;
+  int scale = 0;
+  int ndigits;
+  int prec;
+  int point;
+  int len = 0;
+  int index;
+
+  for (prec = 0; prec < 17; prec++) {
+    double read;
+
+    snprintf(text, sizeof(text), "%.*e", prec, mag);
+    mant = 0;
+    for (at = text; 'e' != *at; at++) {
+      if ('0' <= *at && '9' >= *at) {
+        mant = mant * 10 + (unsigned long long)(*at - '0');
+      }
+    }
+    scale = atoi(at + 1) - prec;
+
+    read = scaled(mant, scale);
+    if (read == mag) {
+      break;
+    }
+    /* The nearest text of this length is not always one that reads back:
+     * the doubles below a power of two lie closer than those above it, so
+     * the text one step the other way may, where the nearest does not. */
+    if (scaled(read < mag ? mant + 1 : mant - 1, scale) == mag) {
+      mant = read < mag ? mant + 1 : mant - 1;
+      break;
+    }
+  }
+
+  ndigits = snprintf(digits, sizeof(digits), "%llu", mant);
+  point = scale + ndigits;
+  while (1 < ndigits && '0' == digits[ndigits - 1]) {
+    ndigits--;
+  }
+
+  if (val < 0) {
+    out[len++] = '-';
+  }
+
+  if (ndigits <= point && 21 >= point) {
+    for (index = 0; index < point; index++) {
+      out[len++] = index < ndigits ? digits[index] : '0';
+    }
+  } else if (0 < point && 21 >= point) {
+    for (index = 0; index < ndigits; index++) {
+      if (index == point) {
+        out[len++] = '.';
+      }
+      out[len++] = digits[index];
+    }
+  } else if (-6 < point && 0 >= point) {
+    out[len++] = '0';
+    out[len++] = '.';
+    for (index = point; index < 0; index++) {
+      out[len++] = '0';
+    }
+    for (index = 0; index < ndigits; index++) {
+      out[len++] = digits[index];
+    }
+  } else {
+    out[len++] = digits[0];
+    if (1 < ndigits) {
+      out[len++] = '.';
+      for (index = 1; index < ndigits; index++) {
+        out[len++] = digits[index];
+      }
+    }
+    len += snprintf(out + len, size - (size_t)len, "e%c%d", 1 > point ? '-' : '+',
+                    abs(point - 1));
+  }
+
+  out[len] = '\0';
+}
+
 char *sek_numstr(sek_pool *pool, double val) {
   char buf[64];
 
@@ -223,12 +422,12 @@ char *sek_numstr(sek_pool *pool, double val) {
   /* An integral value prints as an integer, so a JSON `1` round-trips as
    * `1` rather than `1.0` - the CLI's output line and the spec's map
    * comparisons both depend on it. */
-  if (val == (double)(long long)val && 9007199254740992.0 > (val < 0 ? -val : val)) {
+  if (9007199254740992.0 > fabs(val) && val == (double)(long long)val) {
     snprintf(buf, sizeof(buf), "%lld", (long long)val);
     return sek_strdup(pool, buf);
   }
 
-  snprintf(buf, sizeof(buf), "%.17g", val);
+  shortest(buf, sizeof(buf), val);
   return sek_strdup(pool, buf);
 }
 
@@ -545,7 +744,7 @@ static sek_json *readnumber(reader *rd) {
   }
 
   span = sek_strndup(rd->pool, rd->text + start, rd->at - start);
-  num = strtod(span, &stop);
+  num = sek_numread(span, &stop);
 
   if (NULL == stop || '\0' != *stop) {
     rd->bad = 1;

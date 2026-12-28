@@ -45,6 +45,113 @@ interface Provider
     public function describe(): string;
 }
 
+/**
+ * A store's file, whole: its text, or null for one that is not there.
+ *
+ * An absent file - or an absent directory - means "no secrets here".
+ * Anything else (permission denied, a directory in the file's place, a
+ * mount that has gone away) is a store that could not answer, and
+ * swallowing it would fall through to a weaker store.
+ *
+ * The read runs under a handler of its own, so the reason reaches this
+ * function whatever handler the application has set, and nothing is left
+ * behind in error_get_last().
+ */
+function slurp(string $kind, string $file): ?string
+{
+    $why = null;
+
+    set_error_handler(static function (int $level, string $message) use (&$why): bool {
+        $why ??= $message;
+
+        return true;
+    });
+
+    try {
+        // PHP reads a directory as '' plus a notice, and some systems read
+        // one as bytes, so it is refused before the read.
+        clearstatcache(true, $file);
+        if (is_dir($file)) {
+            $why = 'Is a directory';
+        } else {
+            $text = file_get_contents($file);
+
+            // Any raised error counts as a failed read, not only a false
+            // return.
+            if (false !== $text && null === $why) {
+                return $text;
+            }
+
+            // PHP's warning carries the system's reason after its preamble.
+            $why = unreadable($file, (string) preg_replace(
+                '/^.*Failed to open stream: /s',
+                '',
+                $why ?? 'unknown error'
+            ));
+        }
+    } finally {
+        restore_error_handler();
+    }
+
+    if (null === $why) {
+        return null;
+    }
+
+    throw new SekretoError("sekreto: $kind provider cannot read $file: $why");
+}
+
+/**
+ * Why a read failed, or null where it failed for want of the file: nothing
+ * at the path, or a parent that is not a directory.
+ *
+ * The system says which by number, and neither the process's language nor
+ * an error handler changes a number. PHP's message is in the application's
+ * language, and words a loop of links as "No such file or directory". Its
+ * words decide only where PHP cannot ask for the number: without the posix
+ * extension, as on Windows, and for a path a stream wrapper takes.
+ */
+function unreadable(string $file, string $why): ?string
+{
+    if (!function_exists('posix_access') || str_contains($file, '://')) {
+        $gone = str_contains($why, 'No such file or directory')
+            || str_contains($why, 'Not a directory');
+
+        return $gone ? null : $why;
+    }
+
+    if (posix_access($file)) {
+        return $why;
+    }
+
+    $errno = posix_get_last_error();
+
+    // ENOENT and ENOTDIR, the same numbers wherever there is POSIX.
+    if (2 === $errno || 20 === $errno || underfile($file)) {
+        return null;
+    }
+
+    // EIO is also PHP's own answer for a path it gives up on before it
+    // asks the system, which is how a loop of links arrives here.
+    return 5 === $errno ? 'the path cannot be followed' : $why;
+}
+
+/**
+ * Whether a path runs through something that is there and is not a
+ * directory. PHP gives up on such a path before it asks the system, so no
+ * number says so.
+ */
+function underfile(string $file): bool
+{
+    for ($at = dirname($file); !file_exists($at); $at = $up) {
+        $up = dirname($at);
+        if ($up === $at) {
+            return false;
+        }
+    }
+
+    return !is_dir($at);
+}
+
 /** Environment variables: `api.token` from `API_TOKEN`. */
 class EnvProvider implements Provider
 {
@@ -86,40 +193,8 @@ class DotenvProvider implements Provider
     private function load(): array
     {
         if (null === $this->values) {
-            // Attempt the read outright rather than pre-checking with
-            // file_exists(): that also reports false when a parent directory
-            // is unreadable for permission reasons, which is a store that
-            // could not answer, not a store without the secret.
-            error_clear_last();
-            $text = @file_get_contents($this->file);
-            $raised = error_get_last();
-
-            if (false === $text || null !== $raised) {
-                $why = $raised['message'] ?? 'unknown error';
-
-                // PHP's warning text carries the OS reason after its
-                // "Failed to open stream:" preamble; keep just the reason.
-                if (1 === preg_match('/Failed to open stream: (.*)$/s', $why, $match)) {
-                    $why = $match[1];
-                }
-
-                // An absent file - or an absent directory - means "no secrets
-                // here", exactly like FileProvider. Anything else (permission
-                // denied, an unreadable mount) is a store that could not
-                // answer, and swallowing it would fall through to a weaker
-                // store.
-                if (!str_contains($why, 'No such file or directory')
-                    && !str_contains($why, 'Not a directory')
-                ) {
-                    throw new SekretoError(
-                        'sekreto: dotenv provider cannot read ' . $this->file . ': ' . $why
-                    );
-                }
-
-                $this->values = [];
-            } else {
-                $this->values = parsedotenv($text);
-            }
+            $text = slurp('dotenv', $this->file);
+            $this->values = null === $text ? [] : parsedotenv($text);
         }
 
         return $this->values;
@@ -180,40 +255,9 @@ class FileProvider implements Provider
     {
         $file = $this->dir . '/' . Name::envkey($name, $this->prefix);
 
-        // Attempt the read outright rather than pre-checking with
-        // file_exists(): that also reports false when a parent directory
-        // is unreadable for permission reasons, which is a store that
-        // could not answer, not a store without the secret. Any raised
-        // error counts as a failed read, not only a false return - PHP
-        // reports reading a directory as '' plus a notice.
-        error_clear_last();
-        $text = @file_get_contents($file);
-        $raised = error_get_last();
+        $text = slurp('file', $file);
 
-        if (false === $text || null !== $raised) {
-            $why = $raised['message'] ?? 'unknown error';
-
-            // PHP's warning text carries the OS reason after its
-            // "Failed to open stream:" preamble; keep just the reason.
-            if (1 === preg_match('/Failed to open stream: (.*)$/s', $why, $match)) {
-                $why = $match[1];
-            }
-
-            // An absent file - or an absent directory - means "no secrets
-            // here", exactly like a missing .env. Anything else (permission
-            // denied, an unreadable mount) is a store that could not answer.
-            if (str_contains($why, 'No such file or directory')
-                || str_contains($why, 'Not a directory')
-            ) {
-                return null;
-            }
-
-            throw new SekretoError(
-                'sekreto: file provider cannot read ' . $file . ': ' . $why
-            );
-        }
-
-        return preg_replace('/\r?\n\z/', '', $text, 1);
+        return null === $text ? null : preg_replace('/\r?\n\z/', '', $text, 1);
     }
 
     public function describe(): string
