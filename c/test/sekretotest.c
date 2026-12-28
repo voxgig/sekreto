@@ -115,9 +115,9 @@ static sek_spec specof(omni_json *entry) {
   spec.environment = field(entry, "environment");
   spec.path = field(entry, "path");
 
-  if (omni_isnum(kv)) {
-    spec.kv = (int)omni_numval(kv);
-    spec.haskv = 1;
+  /* As it is written: the store judges it. */
+  if (NULL != kv && !omni_isabsent(kv)) {
+    spec.kvjson = omni_jsonstr(POOL, kv);
   }
 
   if (omni_ismap(values)) {

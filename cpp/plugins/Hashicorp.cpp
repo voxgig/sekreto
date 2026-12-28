@@ -10,6 +10,41 @@ namespace {
 
 // ------------------------------------------------------------- hashicorp
 
+// The version a spec names. None given is 2, as are JavaScript's other
+// falsy values, and of the rest the numbers 1 and 2 alone are versions.
+// What a document wrote is judged as written, from its JSON: the int
+// beside it cannot say that a kv was "1", 1.5 or true.
+//
+// A version typo like kv: 3 must not quietly behave as v2 and turn its
+// 404s into misses; there is nothing safe to assume it meant.
+int kvof(const ProviderSpec& spec) {
+  const std::string refused = "sekreto: hashicorp: unsupported kv version: ";
+
+  if (spec.kvjson.empty()) {
+    int kv = spec.kv.value_or(0);
+    if (0 == kv) return 2;
+    if (1 == kv || 2 == kv) return kv;
+    throw SekretoError(refused + std::to_string(kv));
+  }
+
+  Json given;
+  if (!Json::parse(spec.kvjson, given)) throw SekretoError(refused + spec.kvjson);
+
+  double num = given.isnum() ? given.numval : -1;
+
+  if (given.isnull() || (given.isbool() && !given.boolval) ||
+      (given.isstr() && given.strval.empty()) || 0 == num) {
+    return 2;
+  }
+
+  if (1 == num || 2 == num) return static_cast<int>(num);
+
+  std::string text;
+  if (!given.text(text) || given.isarr() || given.isobj()) text = Json::stringify(given);
+
+  throw SekretoError(refused + text);
+}
+
 /// HashiCorp Vault.
 ///
 /// KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` and
@@ -23,23 +58,16 @@ namespace {
 class HashicorpProvider : public Provider {
  public:
   HashicorpProvider(const std::string& addr, const std::string& token,
-                    const std::string& mount, const std::optional<int>& kv,
+                    const std::string& mount, int kv,
                     const std::string& vaultnamespace, const std::optional<AuthSpec>& auth,
                     const Refuse& refuse)
       : addr_(addr),
         mount_(first(mount, "secret")),
-        kv_(kv.value_or(2)),
+        kv_(kv),
         vaultnamespace_(vaultnamespace),
         auth_(auth),
         refuse_(refuse) {
     if (!token.empty()) livetoken_ = token;
-
-    // A version typo like kv: 3 must not quietly behave as v2 and turn its
-    // 404s into misses; there is nothing safe to assume it meant.
-    if (1 != kv_ && 2 != kv_) {
-      throw SekretoError("sekreto: hashicorp: unsupported kv version: " +
-                         std::to_string(kv_));
-    }
   }
 
   std::optional<std::string> lookup(const std::string& name) override {
@@ -145,7 +173,7 @@ class HashicorpProvider : public Provider {
 
 Definition hashicorp() {
   return providerplugin("hashicorp", [](const ProviderSpec& spec) -> std::shared_ptr<Provider> {
-    return std::make_shared<HashicorpProvider>(spec.addr, spec.token, spec.mount, spec.kv,
+    return std::make_shared<HashicorpProvider>(spec.addr, spec.token, spec.mount, kvof(spec),
                                                  spec.vaultnamespace, spec.auth, spec.refuse);
   });
 }

@@ -338,6 +338,12 @@ typedef struct {
 
   /* Set from sek_options' own for every spec'd provider; not data either. */
   sek_refuse refuse;
+
+  /* hashicorp: a `kv` that is no whole number, as its document wrote it,
+   * in JSON. sek_specof puts "1", 1.5 and true here, which `kv` cannot
+   * hold, and it is judged in place of `kv`. Last, so that an initializer
+   * list keeps its meaning. */
+  const char *kvjson;
 } sek_spec;
 
 /* A spec with every field at its default. */

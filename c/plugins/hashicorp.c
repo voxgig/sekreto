@@ -195,13 +195,55 @@ static const char *hashicorp_describe(sek_provider *self) {
 
 /* ---- the definition ------------------------------------------------ */
 
+/* The version a spec names. None given is 2, as are JavaScript's other
+ * falsy values, and of the rest the numbers 1 and 2 alone are versions.
+ * What a document wrote is judged as written, from its JSON: the int
+ * beside it cannot say that a kv was "1", 1.5 or true. */
+static sek_err kvof(sek_pool *pool, const sek_spec *spec, int *out) {
+  sek_json *given;
+  const char *text;
+
+  if (sek_empty(spec->kvjson)) {
+    *out = spec->haskv && 0 != spec->kv ? spec->kv : 2;
+    if (1 == *out || 2 == *out) {
+      return NULL;
+    }
+    return sek_fmt(pool, "sekreto: hashicorp: unsupported kv version: %d", *out);
+  }
+
+  given = sek_json_parse(pool, spec->kvjson);
+  text = spec->kvjson;
+
+  if (NULL != given) {
+    double num = SEK_JSON_NUM == given->type ? given->numval : -1;
+
+    if (SEK_JSON_NULL == given->type || (SEK_JSON_BOOL == given->type && !given->boolval) ||
+        (SEK_JSON_STR == given->type && '\0' == given->strval[0]) || 0 == num) {
+      *out = 2;
+      return NULL;
+    }
+
+    if (1 == num || 2 == num) {
+      *out = (int)num;
+      return NULL;
+    }
+
+    if (NULL != sek_json_text(pool, given)) {
+      text = sek_json_text(pool, given);
+    }
+  }
+
+  return sek_fmt(pool, "sekreto: hashicorp: unsupported kv version: %s", text);
+}
+
 static sek_err hashicorp_make(sek_pool *pool, const sek_spec *spec, sek_provider **out) {
   hashicorpdata *data = (hashicorpdata *)sek_alloc(pool, sizeof(hashicorpdata));
+  sek_err refused;
   data->pool = pool;
   data->refuse = spec->refuse;
   data->addr = sek_own(pool, sek_orempty(spec->addr));
   data->mount = sek_own(pool, sek_empty(spec->mount) ? "secret" : spec->mount);
-  data->kv = spec->haskv ? spec->kv : 2;
+  data->kv = 2;
   data->vaultnamespace = sek_own(pool, spec->vaultnamespace);
   data->livetoken = sek_empty(spec->token) ? NULL : sek_strdup(pool, spec->token);
   data->renewat = SEK_NEVER;
@@ -223,8 +265,9 @@ static sek_err hashicorp_make(sek_pool *pool, const sek_spec *spec, sek_provider
   /* A version typo like `kv: 3` must not quietly behave as v2 and turn
    * its 404s into misses; there is nothing safe to assume it meant. So
    * it is refused at CONSTRUCTION, before an address is even looked at. */
-  if (1 != data->kv && 2 != data->kv) {
-    return sek_fmt(pool, "sekreto: hashicorp: unsupported kv version: %d", data->kv);
+  refused = kvof(pool, spec, &data->kv);
+  if (NULL != refused) {
+    return refused;
   }
 
   *out = sek_provider_new(pool, hashicorp_lookup, hashicorp_describe, data);

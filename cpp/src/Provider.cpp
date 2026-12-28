@@ -126,6 +126,8 @@ plugin::V optionsof(const ProviderSpec& spec) {
     plugin::set(out, "kv", plugin::vnum(spec.kv.value()));
   }
 
+  setstr(out, "kvjson", spec.kvjson);
+
   if (!spec.values.empty()) {
     plugin::V values = plugin::vmap();
     // A plugin map keeps insertion order, so the literal values arrive in
@@ -195,8 +197,22 @@ ProviderSpec specof(const plugin::V& options) {
   plugin::V create = plugin::get(options, "create");
   spec.create = plugin::isbool(create) && plugin::asbool(create);
 
+  // A kv the int cannot hold is kept as written, for hashicorp to judge: a
+  // cast makes 1 of 1.5.
   plugin::V kv = plugin::get(options, "kv");
-  if (plugin::isnum(kv)) spec.kv = static_cast<int>(plugin::asnum(kv));
+  spec.kvjson = strof(options, "kvjson");
+
+  bool whole = false;
+  if (plugin::isnum(kv)) {
+    double held = plugin::asnum(kv);
+    whole = -2147483648.0 <= held && 2147483647.0 >= held && held == static_cast<int>(held);
+  }
+
+  if (whole) {
+    spec.kv = static_cast<int>(plugin::asnum(kv));
+  } else if (plugin::has(options, "kv") && !plugin::isnull(kv)) {
+    spec.kvjson = plugin::json(kv);
+  }
 
   plugin::V values = plugin::get(options, "values");
   if (plugin::ismap(values)) {

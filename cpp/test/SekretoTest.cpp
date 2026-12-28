@@ -153,8 +153,9 @@ sekreto::ProviderSpec specof(const J& entry) {
     }
   }
 
+  // As it is written: the store judges it.
   J kv = entry.get("kv");
-  if (kv.isnum()) spec.kv = static_cast<int>(kv.numval);
+  if (!kv.isabsent()) spec.kvjson = omni::jsonstr(kv);
 
   J auth = entry.get("auth");
   if (auth.ismap()) {
