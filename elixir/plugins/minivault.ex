@@ -98,6 +98,9 @@ defmodule Sekreto.Plugins.Minivault do
   # The largest count the format's u32 rounds field holds.
   @itermax 0xFFFFFFFF
 
+  # The most rounds a stretch runs: the canonical's limit, which is node's.
+  @stretchmax 0x7FFFFFFF
+
   @doc "The export key the vault API is published under, beside `provider`."
   def vault_export, do: "vault"
 
@@ -158,8 +161,25 @@ defmodule Sekreto.Plugins.Minivault do
 
   # The key-encryption key a passphrase unwraps a ring with.
   defp kek(passphrase, salt, iters) do
-    :crypto.pbkdf2_hmac(:sha256, passphrase, salt, iters, @keylen)
+    :crypto.pbkdf2_hmac(:sha256, passphrase, salt, rounds(iters), @keylen)
   end
+
+  # `asked || fallback` as JavaScript reads it: the fallback for nil,
+  # false, 0 and empty text.
+  defp roundsor(asked, fallback) when asked in [nil, :null, false, ""], do: fallback
+  defp roundsor(asked, fallback) when is_number(asked) and asked == 0, do: fallback
+  defp roundsor(asked, _fallback), do: asked
+
+  # The count a stretch runs: a whole number from 1 to @stretchmax, which
+  # is what JSON's 1000.0 is too.
+  defp rounds(iters) when is_float(iters) do
+    if Float.floor(iters) == iters, do: rounds(trunc(iters)), else: norounds(iters)
+  end
+
+  defp rounds(iters) when is_integer(iters) and 1 <= iters and iters <= @stretchmax, do: iters
+  defp rounds(iters), do: norounds(iters)
+
+  defp norounds(iters), do: fail("unusable round count: #{inspect(iters)}")
 
   # The key one named secret's value is encrypted with.
   #
@@ -384,6 +404,7 @@ defmodule Sekreto.Plugins.Minivault do
 
   # A new vault: one master key, no secrets.
   defp newvault(keyid, passphrase, iters) do
+    iters = rounds(iters)
     root = random(@keylen)
     salt = random(@saltlen)
 
@@ -451,7 +472,7 @@ defmodule Sekreto.Plugins.Minivault do
     %{
       file: file,
       key: keyid,
-      iterations: opts["iterations"] || iterations(),
+      iterations: roundsor(opts["iterations"], iterations()),
       create: opts["create"] == true,
       agent: agent
     }
@@ -475,7 +496,7 @@ defmodule Sekreto.Plugins.Minivault do
 
     # No existence check first: the check and the write would be two
     # steps, and `putnew` refuses an existing file in ONE.
-    putnew(file, newvault(keyid, passphrase, opts["iterations"] || iterations()))
+    putnew(file, newvault(keyid, passphrase, roundsor(opts["iterations"], iterations())))
 
     openvault(opts)
   end
@@ -675,7 +696,7 @@ defmodule Sekreto.Plugins.Minivault do
         write = want["write"] == true
 
         record =
-          sealkey(root, id, phrase, want["iterations"] || vault.iterations,
+          sealkey(root, id, phrase, roundsor(want["iterations"], vault.iterations),
             %{"v" => @format, "write" => write, "grants" => grants},
             %{"v" => @format, "master" => false, "write" => write, "grants" => names})
 
@@ -943,6 +964,7 @@ defmodule Sekreto.Plugins.Minivault do
   end
 
   defp sealkey(root, id, phrase, iters, ring, meta) do
+    iters = rounds(iters)
     salt = random(@saltlen)
 
     %{

@@ -124,6 +124,9 @@ local SALTLEN = 16
 -- The format holds a key's round count as a u32.
 local ITERMAX = 0xffffffff
 
+-- The most rounds a stretch runs: the canonical's limit, which is node's.
+local STRETCHMAX = 0x7fffffff
+
 --- The PBKDF2-HMAC-SHA256 round count when a caller names none.
 M.ITERATIONS = 210000
 
@@ -178,12 +181,34 @@ local function mac(key, text)
   return native().hmac(key, text)
 end
 
+--- `asked or fallback` as JavaScript's `||` reads it: the fallback for
+--- nil, null, false, 0, NaN and empty text.
+local function roundsor(asked, fallback)
+  if nil == asked or json.isnull(asked) or false == asked or '' == asked or 0 == asked or
+      asked ~= asked then
+    return fallback
+  end
+  return asked
+end
+
+--- The count a stretch runs: a whole number from 1 to STRETCHMAX, which
+--- is what JSON's 1000.0 is too.
+local function rounds(iters)
+  local whole = 'number' == type(iters) and math.tointeger(iters) or nil
+  if nil == whole or 1 > whole or STRETCHMAX < whole then
+    local ok, shown = pcall(json.stringify, iters)
+    mvfail('unusable round count: ' .. (ok and shown or tostring(iters)))
+  end
+  return whole
+end
+
 --- The key-encryption key a passphrase unwraps a ring with.
 ---
---- A round count below one is refused in the module, which is what a
---- damaged or hostile file records to make the derivation free.
+--- A round count below one is what a damaged or hostile file records to
+--- make the derivation free, and `rounds` refuses it.
 local function kek(passphrase, salt, iters)
-  local ok, got = pcall(function() return native().pbkdf2(passphrase, salt, iters) end)
+  local count = rounds(iters)
+  local ok, got = pcall(function() return native().pbkdf2(passphrase, salt, count) end)
   if not ok then
     mvfail('unusable round count: ' .. tostring(iters))
   end
@@ -587,6 +612,7 @@ local function metaof(master, write, names)
 end
 
 local function sealkey(root, id, passphrase, iters, ring, meta)
+  iters = rounds(iters)
   local salt = random(SALTLEN)
 
   return {
@@ -991,7 +1017,7 @@ function Vault:grant(spec)
   end
 
   local record = sealkey(root, want.key, want.passphrase,
-    (nil ~= want.iterations and 0 < want.iterations) and want.iterations or self.iterations,
+    roundsor(want.iterations, self.iterations),
     grantring(true == want.write, grants),
     metaof(false, true == want.write, names))
 
@@ -1160,8 +1186,7 @@ function M.openvault(options)
     path = want.file,
     keyid = keyid,
     passphrase = want.passphrase,
-    iterations = (nil ~= want.iterations and 0 < want.iterations)
-      and want.iterations or M.ITERATIONS,
+    iterations = roundsor(want.iterations, M.ITERATIONS),
     create = true == want.create,
     opened = nil,
   }, Vault)

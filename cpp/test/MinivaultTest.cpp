@@ -628,6 +628,29 @@ void anemptykeymeansthemasterkey() {
   same(opened->open().key(), "master", "key");
 }
 
+// A count below zero is refused where a key would be made, and makes no
+// vault.
+void anunusableroundcountmakesnovault() {
+  const std::string where = vaultpath();
+  const std::string want = "sekreto: minivault: unusable round count: -1";
+
+  VaultOptions options = vaultopts(where, "", MASTER);
+  options.create = true;
+  options.iterations = -1;
+
+  auto lazy = openvault(options);
+  holds(refusal("a store that creates", [&] { lazy->get("api.token"); }), want,
+        "a store that creates");
+  holds(refusal("create", [&] { createvault(options); }), want, "create");
+  truth(!std::ifstream(where).good(), "a file was made");
+
+  auto vault = fresh();
+  GrantSpec grant = grantof("ci", "ci-passphrase", {"api.token"}, false);
+  grant.iterations = -1;
+  holds(refusal("grant", [&] { vault->grant(grant); }), want, "grant");
+  same(vault->keys().size(), 1, "key count");
+}
+
 void createmakesthefileonlywhenasked() {
   const std::string where = vaultpath();
 
@@ -1201,6 +1224,7 @@ int main(int argc, char** argv) {
   testcase("concurrent", twohandleswritingatoncelosenothing);
   testcase("emptykey", anemptykeymeansthemasterkey);
   testcase("createflag", createmakesthefileonlywhenasked);
+  testcase("roundcount", anunusableroundcountmakesnovault);
   testcase("longkeyid", akeyidlongerthantheformatallows);
   testcase("infocopy", theinfoacallergetscannotchangewhatthekeymaydo);
   testcase("revokedcached", arevokedkeystopsreading);

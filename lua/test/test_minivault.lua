@@ -1019,6 +1019,52 @@ WORK = os.tmpname()
 os.remove(WORK)
 os.execute("mkdir -p '" .. WORK .. "'")
 
+local function aroundcountisawholenumberornonegiven()
+  local function asked(where, iterations)
+    local options = vaultopts(where, nil, MASTER)
+    options.iterations = iterations
+    return options
+  end
+
+  local none = { 0, '', false, 0 / 0 }
+  for index = 0, #none do
+    local where = vaultpath()
+    mv.createvault(asked(where, none[index]))
+    same(keyrecords(where)[1].iters, 210000, 'none given, case ' .. index)
+  end
+
+  for _, pair in ipairs({ { 1, 1 }, { 2, 2 }, { 1000, 1000 }, { 1000.0, 1000 } }) do
+    local where = vaultpath()
+    mv.createvault(asked(where, pair[1]))
+    same(keyrecords(where)[1].iters, pair[2], 'a count of ' .. pair[2])
+  end
+
+  local refused = {
+    { 1.5, '1.5' }, { '5', '"5"' }, { 'five', '"five"' }, { true, 'true' }, { { 1000 }, '' },
+    { -1, '-1' }, { 2147483648, '2147483648' }, { 4294967295, '4294967295' },
+    { 4294967297, '4294967297' }, { 1e21, '' },
+  }
+  for index, pair in ipairs(refused) do
+    local where = vaultpath()
+    local want = 'sekreto: minivault: unusable round count: ' .. pair[2]
+    local what = 'case ' .. index
+
+    holds(refusal(what, function() mv.createvault(asked(where, pair[1])) end), want, what)
+    local options = asked(where, pair[1])
+    options.create = true
+    local lazy = mv.openvault(options)
+    holds(refusal(what, function() lazy:list() end), want, what .. ', a store that creates')
+    same((io.open(where, 'rb')), nil, what .. ', no file')
+  end
+
+  local v = fresh()
+  local grant = grantof('ci', 'ci-passphrase', { 'api.token' }, false)
+  grant.iterations = 1.5
+  same(refusal('grant', function() v:grant(grant) end),
+    'sekreto: minivault: unusable round count: 1.5', 'grant')
+  same(#keyrecords(v.path), 1, 'key count')
+end
+
 testcase('newvault', anewvaultholdsnothing)
 testcase('written', awrittensecretcomesback)
 testcase('binary', thefileisbinary)
@@ -1040,6 +1086,7 @@ testcase('createover', creatingoveranexistingvaultisrefused)
 testcase('needsfile', avaultneedsafileandapassphrase)
 testcase('emptykey', anemptykeymeansthemasterkey)
 testcase('createflag', createmakesthefileonlywhenasked)
+testcase('roundcount', aroundcountisawholenumberornonegiven)
 testcase('longkeyid', akeyidlongerthantheformatallows)
 testcase('infocopy', theinfoacallergetscannotchangewhatthekeymaydo)
 testcase('revokedcached', arevokedkeystopsreading)

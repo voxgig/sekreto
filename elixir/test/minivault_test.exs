@@ -828,6 +828,70 @@ emptykey = fn ->
   MiniVaultTest.same("master", MV.open(opened)["key"], "key")
 end
 
+roundcount = fn ->
+  asked = fn path, iterations ->
+    %{"file" => path, "passphrase" => MiniVaultTest.master(), "iterations" => iterations}
+  end
+
+  for iterations <- [nil, 0, "", false] do
+    path = vaultpath.()
+    MV.createvault(asked.(path, iterations))
+    MiniVaultTest.same(210_000, hd(keyrecords.(path))["iters"], "none: #{inspect(iterations)}")
+  end
+
+  for {iterations, rounds} <- [{1, 1}, {2, 2}, {1000, 1000}, {1000.0, 1000}] do
+    path = vaultpath.()
+    MV.createvault(asked.(path, iterations))
+    MiniVaultTest.same(rounds, hd(keyrecords.(path))["iters"], "count: #{inspect(iterations)}")
+  end
+
+  refused = [
+    {1.5, "1.5"},
+    {"5", ~s("5")},
+    {"five", ~s("five")},
+    {true, "true"},
+    {[1000], "[1000]"},
+    {-1, "-1"},
+    {2_147_483_648, "2147483648"},
+    {4_294_967_295, "4294967295"},
+    {4_294_967_297, "4294967297"},
+    {1.0e21, "1000000000000000000000"}
+  ]
+
+  for {iterations, shown} <- refused do
+    want = "sekreto: minivault: unusable round count: " <> shown
+    path = vaultpath.()
+
+    MiniVaultTest.same(
+      want,
+      MiniVaultTest.refused(fn -> MV.createvault(asked.(path, iterations)) end),
+      "create " <> shown
+    )
+
+    lazy = MV.openvault(Map.put(asked.(path, iterations), "create", true))
+    MiniVaultTest.same(want, MiniVaultTest.refused(fn -> MV.list(lazy) end), "lazy " <> shown)
+    MiniVaultTest.same(false, File.exists?(path), "no file of " <> shown)
+  end
+
+  vault = fresh.()
+  before = File.read!(MV.file(vault))
+
+  MiniVaultTest.same(
+    "sekreto: minivault: unusable round count: 1.5",
+    MiniVaultTest.refused(fn ->
+      MV.grant(vault, %{
+        "key" => "ci",
+        "passphrase" => "ci-phrase",
+        "names" => ["api.token"],
+        "iterations" => 1.5
+      })
+    end),
+    "grant"
+  )
+
+  MiniVaultTest.same(before, File.read!(MV.file(vault)), "the file is unchanged")
+end
+
 createflag = fn ->
   path = vaultpath.()
 
@@ -1227,6 +1291,7 @@ state = MiniVaultTest.testcase("needsfile", needsfile, state)
 state = MiniVaultTest.testcase("concurrent", concurrent, state)
 state = MiniVaultTest.testcase("emptykey", emptykey, state)
 state = MiniVaultTest.testcase("createflag", createflag, state)
+state = MiniVaultTest.testcase("roundcount", roundcount, state)
 state = MiniVaultTest.testcase("longkeyid", longkeyid, state)
 state = MiniVaultTest.testcase("infocopy", infocopy, state)
 state = MiniVaultTest.testcase("revokedcached", revokedcached, state)
