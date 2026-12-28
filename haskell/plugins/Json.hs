@@ -159,7 +159,7 @@ value depth body
       | otherwise = number text'
 
 object :: Int -> String -> [(String, Json)] -> Maybe (Json, String)
-object _ ('}' : rest) sofar = Just (JObj (reverse sofar), rest)
+object _ ('}' : rest) [] = Just (JObj [], rest)
 object depth body sofar = do
   (key, afterkey) <- case body of
     ('"' : rest) -> jstring rest
@@ -182,7 +182,7 @@ object depth body sofar = do
     _ -> Nothing
 
 array :: Int -> String -> [Json] -> Maybe (Json, String)
-array _ (']' : rest) sofar = Just (JArr (reverse sofar), rest)
+array _ (']' : rest) [] = Just (JArr [], rest)
 array depth body sofar = do
   (entry, afterentry) <- value (depth + 1) body
 
@@ -242,20 +242,35 @@ hexunit body
 -- reaching a token-expiry computation blows it up later.
 number :: String -> Maybe (Json, String)
 number body
-  | null span' = Nothing
-  | otherwise = case reads (fixup span') :: [(Double, String)] of
+  | not (isnumber span') = Nothing
+  | otherwise = case reads span' :: [(Double, String)] of
       [(parsed, "")] | not (isNaN parsed) && not (isInfinite parsed) -> Just (JNum parsed, rest)
       _ -> Nothing
   where
     (span', rest) = Prelude.span numeric body
     numeric head = isDigit head || elem head "+-.eE"
 
-    -- `reads` for Double will not take a leading '+' or '.', nor a bare
-    -- trailing '.', so the span is normalised before it is handed over.
-    fixup text' = case dropWhile ('+' ==) text' of
-      ('-' : left) -> '-' : mantissa left
-      left -> mantissa left
+-- | JSON's own grammar for a number. @reads@ takes more: "01" is one.
+isnumber :: String -> Bool
+isnumber given = maybe False null (power =<< part =<< whole (unsigned given))
+  where
+    unsigned ('-' : left) = left
+    unsigned left = left
 
-    mantissa text' = case text' of
-      ('.' : left) -> "0." ++ left
-      left -> left
+    whole left = case Prelude.span isDigit left of
+      ("", _) -> Nothing
+      ('0' : _ : _, _) -> Nothing
+      (_, after) -> Just after
+
+    part ('.' : left) = digits left
+    part left = Just left
+
+    power (mark : left) | elem mark "eE" = digits (unmarked left)
+    power left = Just left
+
+    unmarked (mark : left) | elem mark "+-" = left
+    unmarked left = left
+
+    digits left = case Prelude.span isDigit left of
+      ("", _) -> Nothing
+      (_, after) -> Just after

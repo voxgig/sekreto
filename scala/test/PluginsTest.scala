@@ -38,6 +38,7 @@ import voxgig.plugin.VStr
 
 import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.BUILTINS
+import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.KINDS
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.ProviderSpec
@@ -746,6 +747,25 @@ object PluginsTest:
         Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("rwx------"))
         Using.resource(Files.walk(dir)): walk =>
           walk.iterator().asScala.toList.reverse.foreach(Files.delete)
+
+    // No spec case reaches the JSON reader, so it is asked here. What
+    // JSON.parse refuses is refused, alone and inside a store's answer.
+    testcase("a number that is not JSON's is refused"):
+      val refused = List(
+        "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+        ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+        "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+      )
+      val read = List(
+        "0" -> 0.0, "-0" -> 0.0, "10" -> 10.0, "-1" -> -1.0, "0.5" -> 0.5, "-0.5" -> -0.5,
+        "1e2" -> 100.0, "1E+2" -> 100.0, "1.5e-3" -> 0.0015, "0e0" -> 0.0,
+      )
+
+      for text <- refused do eq(None, Json.parse(text), text)
+
+      for (text, want) <- read do eq(Some(Json.Num(want)), Json.parse(text), text)
+
+      ok("[0,10,0.5]", Json.parse("[0,10,0.5]").exists(_.isInstanceOf[Json.Arr]))
 
     println(s"\n$passcount passed, $failcount failed")
 

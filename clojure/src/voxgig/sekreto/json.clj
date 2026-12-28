@@ -148,6 +148,10 @@
                         (.append out (char (Integer/parseInt (subs text (+ at 2) (+ at 6)) 16)))))
             (bad (str "bad escape [" escape "] at " at))))))))
 
+;; JSON's own grammar for a number. Double/parseDouble reads more: "+1",
+;; "01", "1." and ".5".
+(def ^:private NUMBER #"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
 (defn- numchar? [ch]
   (or (Character/isDigit ^char ch)
       (= \. ch) (= \e ch) (= \E ch) (= \- ch) (= \+ ch)))
@@ -156,6 +160,8 @@
   (let [end (loop [at pos]
               (if (and (> (.length text) at) (numchar? (.charAt text at))) (recur (inc at)) at))
         span (subs text pos end)]
+    (when-not (re-matches NUMBER span)
+      (bad (str "bad number [" span "] at " pos)))
     (try
       [(Double/parseDouble span) end]
       (catch NumberFormatException _ (bad (str "bad number [" span "] at " pos))))))

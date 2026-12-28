@@ -596,6 +596,27 @@ def seamSurrogates : IO Fault := do
     reads "\\ud83d\\ud83d\\ude00" "\uFFFD😀",
     reads "\\ud83d\\u00" "<refused>"]
 
+/-- What JSON.parse refuses is refused, alone and inside a store's answer. -/
+def seamJsonNumbers : IO Fault := do
+  let refused := fun (text : String) =>
+    match Sekreto.Json.parse text with
+    | none => none
+    | some _ => some s!"{text} was read"
+
+  let reads := fun (text : String) (wanted : Float) =>
+    match Sekreto.Json.parse text with
+    | some (.num value) => if value == wanted then none else some s!"{text} was read as {value}"
+    | _ => some s!"{text} was not read as a number"
+
+  return firstfault ([
+    "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+    ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+    "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+    "{\"a\":1,}"].map refused ++ [
+    reads "0" 0.0, reads "-0" 0.0, reads "10" 10.0, reads "-1" (-1.0), reads "0.5" 0.5,
+    reads "-0.5" (-0.5), reads "1e2" 100.0, reads "1E+2" 100.0, reads "1.5e-3" 0.0015,
+    reads "0e0" 0.0])
+
 structure Seam where
   name : String
   check : IO Fault
@@ -614,6 +635,7 @@ def SEAMS : List Seam := [
   { name := "plugins/coreimports", check := seamCoreImports },
   { name := "plugins/pluginimports", check := seamPluginImports },
   { name := "json/surrogates", check := seamSurrogates },
+  { name := "json/numbers", check := seamJsonNumbers },
   { name := "stores/unreached", check := seamUnreached }]
 
 end Seam

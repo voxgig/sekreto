@@ -537,6 +537,23 @@ asurrogatepairisonecharacter = do
 
   same "a cut-off escape after a high half" Nothing (parse "\"\\ud83d\\u00\"")
 
+-- What JSON.parse refuses is refused, alone and inside a store's answer.
+anumberthatisnotjsonsisrefused :: IO ()
+anumberthatisnotjsonsisrefused = do
+  mapM_
+    (\text -> same text Nothing (parse text))
+    [ "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+      ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+      "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+      "{\"a\":1,}"
+    ]
+
+  mapM_
+    (\(text, want) -> same text (Just (JNum want)) (parse text))
+    [ ("0", 0.0), ("-0", 0.0), ("10", 10.0), ("-1", -1.0), ("0.5", 0.5), ("-0.5", -0.5),
+      ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0)
+    ]
+
 -- --------------------------------------------------- the built artifact
 
 -- | One claim of test/checkcore.py, which reads `nm` rather than the
@@ -668,6 +685,7 @@ main = do
   check "a definition that is not a provider plugin is refused" adefinitionthatisnotaproviderpluginisrefused
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
+  check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
   check "a store that cannot be reached fails" astorethatcannotbereachedfails
   check "the core imports no plugin" (artifact "core")
   check "one plugin imports only itself" (artifact "one")

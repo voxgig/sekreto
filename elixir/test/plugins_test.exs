@@ -794,6 +794,36 @@ end
 
 state = PluginsTest.testcase("textexpiry", textexpiry, state)
 
+# No spec case reaches the JSON reader, so it is asked here. What
+# JSON.parse refuses is refused, alone and inside a store's answer.
+jsonnumber = fn ->
+  refused = [
+    "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+    ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+    "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity"
+  ]
+
+  read = [
+    {"0", 0.0}, {"-0", 0.0}, {"10", 10.0}, {"-1", -1.0}, {"0.5", 0.5}, {"-0.5", -0.5},
+    {"1e2", 100.0}, {"1E+2", 100.0}, {"1.5e-3", 0.0015}, {"0e0", 0.0}
+  ]
+
+  for text <- refused do
+    PluginsTest.same(:error, Sekreto.Json.parse(text), text)
+  end
+
+  for {text, want} <- read do
+    case Sekreto.Json.parse(text) do
+      {:ok, {:num, got}} when got == want -> :ok
+      other -> raise RuntimeError, message: "#{text}, read as #{inspect(other)}"
+    end
+  end
+
+  PluginsTest.same(:ok, elem(Sekreto.Json.parse("[0,10,0.5]"), 0), "[0,10,0.5]")
+end
+
+state = PluginsTest.testcase("jsonnumber", jsonnumber, state)
+
 {_only, passcount, failcount} = state
 
 IO.puts("\n#{passcount} passed, #{failcount} failed")

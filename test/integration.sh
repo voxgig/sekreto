@@ -334,6 +334,18 @@ for lang in $LANGS; do
     VAULT_TOKEN="$VAULT_TOKEN" \
     VAULT_MOUNT=secret
 
+  # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under these
+  #     two mounts the vault answers with a number that JSON has not, "01"
+  #     and then "NaN". JSON.parse refuses both, so a port whose reader
+  #     takes either goes on with a value no other port has.
+  for mount in leadingzero nan; do
+    WHY='malformed response' LABEL="$lang/hashicorp not JSON: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
     STORE= check "$lang" boru ok \

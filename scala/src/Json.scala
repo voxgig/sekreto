@@ -142,6 +142,10 @@ object Json:
         write(entry, out)
       out.append('}')
 
+  // JSON's own grammar for a number. toDoubleOption reads more: "+1", "01",
+  // "1." and ".5".
+  private val NUMBER = "-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?".r
+
   private class Reader(val text: String):
 
     var at: Int = 0
@@ -266,6 +270,8 @@ object Json:
       do at += 1
 
       val span = text.substring(start, at)
+
+      if !NUMBER.matches(span) then throw JsonError(s"sekreto: json: bad number [$span] at $start")
 
       span.toDoubleOption match
         case Some(value) => Json.Num(value)

@@ -53,6 +53,16 @@ def writejson(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+def _notjson(name):
+    raise ValueError('not JSON: ' + name)
+
+
+def readjson(text):
+    """A value from JSON text, as JSON.parse reads it. json.loads alone also
+    takes NaN, Infinity and -Infinity, which JSON has not."""
+    return json.loads(text, parse_constant=_notjson)
+
+
 def validname(name):
     """Is this a well-formed secret name?"""
     if not isinstance(name, str) or 0 == len(name):

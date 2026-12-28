@@ -192,7 +192,7 @@ private def readnum (span : List Char) : Option Float :=
     | rest => (false, rest)
 
   let whole := body.takeWhile isdigit
-  if whole.isEmpty then none else
+  if whole.isEmpty || (1 < whole.length && whole.head? == some '0') then none else
 
   let afterwhole := body.drop whole.length
 
@@ -201,6 +201,8 @@ private def readnum (span : List Char) : Option Float :=
       let digits := rest.takeWhile isdigit
       (digits, rest.drop digits.length)
     | rest => ([], rest)
+
+  if afterwhole.head? == some '.' && frac.isEmpty then none else
 
   let expres : Option Int := match afterfrac with
     | [] => some 0
@@ -306,7 +308,9 @@ private partial def readvalue (reader : Reader) : Option (Json × Reader) :=
 private partial def readobj (reader : Reader) (out : List (String × Json)) : Option (Json × Reader) :=
   let reader := skipws reader
   match reader.rest with
-  | '}' :: rest => some (Json.obj out, { reader with rest := rest, depth := reader.depth - 1 })
+  | '}' :: rest =>
+    if out.isEmpty then some (Json.obj out, { reader with rest := rest, depth := reader.depth - 1 })
+    else none
   | '"' :: rest =>
     match readstr rest "" with
     | none => none
@@ -330,7 +334,9 @@ private partial def readobj (reader : Reader) (out : List (String × Json)) : Op
 private partial def readarr (reader : Reader) (out : List Json) : Option (Json × Reader) :=
   let reader := skipws reader
   match reader.rest with
-  | ']' :: rest => some (Json.arr out, { reader with rest := rest, depth := reader.depth - 1 })
+  | ']' :: rest =>
+    if out.isEmpty then some (Json.arr out, { reader with rest := rest, depth := reader.depth - 1 })
+    else none
   | _ =>
     match readvalue reader with
     | none => none

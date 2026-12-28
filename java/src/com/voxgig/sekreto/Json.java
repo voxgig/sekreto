@@ -18,10 +18,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public final class Json {
 
   private Json() {}
+
+  // JSON's own grammar for a number. Double.valueOf reads more: "+1", "01",
+  // "1.", ".5", "NaN" and "1d".
+  private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 
   private static final class Reader {
     private final String text;
@@ -187,11 +192,13 @@ public final class Json {
         at++;
       }
 
-      try {
-        return Double.valueOf(text.substring(start, at));
-      } catch (NumberFormatException err) {
-        return null;
+      String span = text.substring(start, at);
+
+      if (!NUMBER.matcher(span).matches()) {
+        throw new NumberFormatException(span);
       }
+
+      return Double.valueOf(span);
     }
   }
 

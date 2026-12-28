@@ -233,6 +233,20 @@ let () =
   same "not JSON is not null" None (Json.parse "nope");
   same "the literal null is a value" (Some Json.Null) (Json.parse "null");
   same "1e999 is refused, not infinite" None (Json.parse "1e999");
+  (* What JSON.parse refuses is refused, alone and inside a store's answer. *)
+  List.iter
+    (fun text -> same (text ^ " is refused") None (Json.parse text))
+    [
+      "+1"; "01"; "-01"; "00"; "1."; "-1."; ".5"; "-.5"; "+.5"; "1.e2"; "1e"; "1e+"; "-"; "+";
+      "."; "0x10"; "[01]"; "[1.]"; "[.5]"; "[+1]"; "[1,]"; "[-]"; "{\"a\":01}";
+      "{\"data\":{\"data\":{\"token\":01}}}"; "NaN"; "Infinity"; "-Infinity";
+    ];
+  List.iter
+    (fun (text, want) -> same (text ^ " is read") (Some (Json.Num want)) (Json.parse text))
+    [
+      ("0", 0.0); ("-0", 0.0); ("10", 10.0); ("-1", (-1.0)); ("0.5", 0.5); ("-0.5", (-0.5));
+      ("1e2", 100.0); ("1E+2", 100.0); ("1.5e-3", 0.0015); ("0e0", 0.0);
+    ];
   same "trailing content is refused" None (Json.parse "{} {}");
   (* A body arrives before any trust check, so it must not be able to
      recurse until the stack gives out. *)

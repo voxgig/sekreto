@@ -259,6 +259,30 @@ class TestPlugins(unittest.TestCase):
             'sekreto: not a plugin definition: the module voxgig_sekreto.plugins.hashicorp'
             ' - import the definition it holds: from voxgig_sekreto.plugins.hashicorp import hashicorp')
 
+    # No spec case reaches the JSON reader, so it is asked here. JSON has no
+    # NaN and no Infinity, though json.loads reads both.
+    def test_a_number_that_is_not_jsons_is_refused(self):
+        from voxgig_sekreto.plugins import minivault
+        from voxgig_sekreto.sekreto import readjson
+
+        for text in (
+                '+1', '01', '-01', '00', '1.', '-1.', '.5', '-.5', '+.5', '1.e2', '1e', '1e+',
+                '-', '+', '.', '0x10', '[01]', '[1.]', '[.5]', '[+1]', '[1,]', '[-]',
+                '{"a":01}', '{"data":{"data":{"token":01}}}', 'NaN', 'Infinity', '-Infinity',
+                '[NaN]', '{"a":Infinity}', '{"a":-Infinity}'):
+            with self.assertRaises(ValueError, msg=text):
+                readjson(text)
+
+        for text, want in (
+                ('0', 0.0), ('-0', 0.0), ('10', 10.0), ('-1', -1.0), ('0.5', 0.5),
+                ('-0.5', -0.5), ('1e2', 100.0), ('1E+2', 100.0), ('1.5e-3', 0.0015),
+                ('0e0', 0.0)):
+            self.assertEqual(want, readjson(text), text)
+
+        with self.assertRaises(SekretoError) as caught:
+            minivault._jsonof(b'{"iterations":NaN}', 'header')
+        self.assertIn('unreadable header', str(caught.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

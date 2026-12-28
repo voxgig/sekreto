@@ -24,6 +24,7 @@
 
 import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.BUILTINS
+import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.KINDS
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.ProviderSpec
@@ -647,6 +648,31 @@ fun main(args: Array<String>) {
             Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("rwx------"))
             dir.toFile().deleteRecursively()
         }
+    }
+
+    // No spec case reaches the JSON reader, so it is asked here. What
+    // JSON.parse refuses is refused, alone and inside a store's answer.
+    testcase("a number that is not JSON's is refused") {
+        val refused = listOf(
+            "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-",
+            "+", ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+            "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+        )
+        val read = listOf(
+            "0" to 0.0, "-0" to 0.0, "10" to 10.0, "-1" to -1.0, "0.5" to 0.5, "-0.5" to -0.5,
+            "1e2" to 100.0, "1E+2" to 100.0, "1.5e-3" to 0.0015, "0e0" to 0.0,
+        )
+
+        for (text in refused) {
+            eq(null, Json.parse(text), text)
+        }
+
+        for ((text, want) in read) {
+            val got = Json.parse(text)
+            ok("$text, read as $got", got is Json.Num && want == got.value)
+        }
+
+        ok("[0,10,0.5]", Json.parse("[0,10,0.5]") is Json.Arr)
     }
 
     println("\n$passcount passed, $failcount failed")

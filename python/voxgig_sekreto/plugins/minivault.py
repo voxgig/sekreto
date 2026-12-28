@@ -67,7 +67,7 @@ import threading
 
 from voxgig_plugin import PluginError
 
-from ..sekreto import SekretoError, checkname
+from ..sekreto import SekretoError, checkname, readjson
 from ..providers import ERROR_CODE, PROVIDER_EXPORT, Provider
 
 MAGIC = b'SKMV'
@@ -397,7 +397,7 @@ def _dumps(value):
 
 def _jsonof(plain, what):
     try:
-        return json.loads(plain.decode('utf-8'))
+        return readjson(plain.decode('utf-8'))
     except (ValueError, UnicodeDecodeError):
         _fail('unreadable ' + what)
 
