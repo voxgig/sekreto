@@ -122,6 +122,11 @@ case class ProviderSpec(
     create: Option[Boolean] = None,
     /** Set by `Sekreto` from its own `refuse`, for every request a plugin sends. */
     refuse: Option[Refuse] = None,
+    /** hashicorp: a `kv` that is no whole number, as its document wrote it,
+      * in JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot
+      * hold, and it is judged in place of `kv`.
+      */
+    kvjson: Option[String] = None,
 ):
 
   /** Printed without its credentials. See AuthSpec.toString: the generated

@@ -39,6 +39,7 @@ import voxgig.omni.OmniError
 import voxgig.omni.RunPack
 import voxgig.omni.Subject
 import voxgig.omni.errmessage
+import voxgig.omni.jsonstr
 import voxgig.omni.makeRunner
 import voxgig.omni.stringify
 
@@ -130,7 +131,8 @@ fun specof(entry: Json): ProviderSpec {
         addr = entry.get("addr").asstr,
         token = entry.get("token").asstr,
         mount = entry.get("mount").asstr,
-        kv = entry.get("kv").asnum?.toInt(),
+        // As it is written: the store judges it.
+        kvjson = entry.get("kv").let { if (it.isabsent) null else jsonstr(it) },
         vaultnamespace = entry.get("vaultnamespace").asstr,
         auth = auth,
         command = entry.get("command").asstr,

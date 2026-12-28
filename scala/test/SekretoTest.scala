@@ -125,7 +125,8 @@ object SekretoTest:
       addr = entry.get("addr").asstr,
       token = entry.get("token").asstr,
       mount = entry.get("mount").asstr,
-      kv = entry.get("kv").asnum.map(_.toInt),
+      // As it is written: the store judges it.
+      kvjson = Option(entry.get("kv")).filterNot(_.isabsent).map(Util.jsonstr),
       vaultnamespace = entry.get("vaultnamespace").asstr,
       auth = auth,
       command = entry.get("command").asstr,

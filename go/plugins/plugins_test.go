@@ -6,6 +6,7 @@
 package plugins_test
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"testing"
@@ -127,5 +128,69 @@ func TestARefusalComesBackOutAsItself(t *testing.T) {
 	}
 	if _, is := err.(*sekreto.SekretoError); !is {
 		t.Fatalf("not a SekretoError: %T", err)
+	}
+}
+
+// A document's kv reaches the store's check as it was written, by SpecOf
+// and by KVJSON alike. Read as an int on the way, "two" and 1.5 were
+// refused in the decoder's words, which name a Go type.
+func TestADocumentsKVIsJudgedAsWritten(t *testing.T) {
+	cases := [][2]string{
+		{"1", ""},
+		{"2", ""},
+		{"1.0", ""},
+		{"null", ""},
+		{"0", ""},
+		{`""`, ""},
+		{"false", ""},
+		{"3", "3"},
+		{"1.5", "1.5"},
+		{`"two"`, "two"},
+		{`"1"`, "1"},
+		{"true", "true"},
+		{"-1", "-1"},
+		{"4294967297", "4294967297"},
+		{"[1]", "[1]"},
+		{`{"a":1}`, `{"a":1}`},
+	}
+
+	for _, entry := range cases {
+		written, wanted := entry[0], ""
+		if "" != entry[1] {
+			wanted = "sekreto: hashicorp: unsupported kv version: " + entry[1]
+		}
+
+		var options map[string]any
+		document := `{"kind":"hashicorp","addr":"http://127.0.0.1:1","token":"t","kv":` + written + `}`
+		if err := json.Unmarshal([]byte(document), &options); nil != err {
+			t.Fatalf("%s: %v", written, err)
+		}
+
+		read, err := sekreto.SpecOf(options)
+		if nil != err {
+			t.Fatalf("SpecOf %s: %v", written, err)
+		}
+
+		direct := &sekreto.ProviderSpec{}
+		if err := json.Unmarshal([]byte(document), direct); nil != err {
+			t.Fatalf("Unmarshal %s: %v", written, err)
+		}
+
+		set := &sekreto.ProviderSpec{Kind: "hashicorp", Addr: "http://127.0.0.1:1", Token: "t", KVJSON: written}
+
+		for _, spec := range []*sekreto.ProviderSpec{read, direct, set} {
+			got := ""
+			_, err := sekreto.New(&sekreto.Options{
+				Plugins:   []plugin.Definition{hashicorp.Plugin},
+				Providers: []*sekreto.ProviderSpec{spec},
+			})
+			if nil != err {
+				got = err.Error()
+			}
+
+			if wanted != got {
+				t.Fatalf("kv %s: wanted %q, got %q", written, wanted, got)
+			}
+		}
 	}
 }

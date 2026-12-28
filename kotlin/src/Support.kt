@@ -87,6 +87,21 @@ private fun put(out: MutableMap<String, Any?>, key: String, value: Any?) {
 
 private fun str(options: Map<String, Any?>, key: String): String? = options[key] as? String
 
+/** A whole number as an Int, and nothing else: toInt makes 1 of 1.5. */
+private fun whole(value: Any?): Int? {
+    val held = (value as? Number)?.toDouble() ?: return null
+
+    return if (held.toInt().toDouble() == held) held.toInt() else null
+}
+
+/** A kv the Int cannot hold, as its document wrote it, in JSON, for hashicorp to judge. */
+private fun written(value: Any): String =
+    try {
+        voxgig.plugin.Json.write(value)
+    } catch (err: RuntimeException) {
+        voxgig.plugin.Json.write("$value")
+    }
+
 /** A ProviderSpec as plugin instance options. */
 fun optionsof(spec: ProviderSpec): Map<String, Any?> {
     val out = TreeMap<String, Any?>()
@@ -102,6 +117,7 @@ fun optionsof(spec: ProviderSpec): Map<String, Any?> {
     put(out, "mount", spec.mount)
     // Every number in plugin's model is a Double, JSON's one number type.
     put(out, "kv", spec.kv?.toDouble())
+    put(out, "kvjson", spec.kvjson)
     put(out, "vaultnamespace", spec.vaultnamespace)
     put(
         out, "auth",
@@ -178,7 +194,9 @@ fun specof(options: Map<String, Any?>): ProviderSpec {
         addr = str(options, "addr"),
         token = str(options, "token"),
         mount = str(options, "mount"),
-        kv = (options["kv"] as? Number)?.toInt(),
+        kv = whole(options["kv"]),
+        kvjson = options["kv"]?.takeIf { null == whole(it) }?.let { written(it) }
+            ?: str(options, "kvjson"),
         vaultnamespace = str(options, "vaultnamespace"),
         auth = auth,
         command = str(options, "command"),

@@ -131,6 +131,7 @@ def optionsof(spec: ProviderSpec): Value =
       "mount" -> str(spec.mount),
       // Every number in plugin's model is a Double, JSON's one number type.
       "kv" -> spec.kv.map(value => VNum(value.toDouble)),
+      "kvjson" -> str(spec.kvjson),
       "vaultnamespace" -> str(spec.vaultnamespace),
       "auth" -> auth,
       "command" -> str(spec.command),
@@ -181,6 +182,10 @@ def specof(options: Value): ProviderSpec =
         secretid = optstr(entry, "secretid"),
       )
 
+  // A kv the Int cannot hold is kept as written, for hashicorp to judge:
+  // toInt makes 1 of 1.5.
+  val kv = options.get("kv").flatMap(_.asDouble).filter(held => held.toInt.toDouble == held).map(_.toInt)
+
   ProviderSpec(
     kind = optstr(options, "kind").getOrElse(""),
     name = optstr(options, "name"),
@@ -191,7 +196,12 @@ def specof(options: Value): ProviderSpec =
     addr = optstr(options, "addr"),
     token = optstr(options, "token"),
     mount = optstr(options, "mount"),
-    kv = options.get("kv").flatMap(_.asDouble).map(_.toInt),
+    kv = kv,
+    kvjson = options
+      .get("kv")
+      .filter(held => !held.isNull && kv.isEmpty)
+      .map(_.json)
+      .orElse(optstr(options, "kvjson")),
     vaultnamespace = optstr(options, "vaultnamespace"),
     auth = auth,
     command = optstr(options, "command"),

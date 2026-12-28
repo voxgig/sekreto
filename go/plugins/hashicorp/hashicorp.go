@@ -4,6 +4,7 @@
 package hashicorp
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"strconv"
@@ -171,22 +172,69 @@ func (provider *Provider) Describe() string {
 	return "hashicorp:" + provider.Addr + "/" + provider.mount()
 }
 
+// kvof is the version a spec names. None given is version 2, as are
+// JavaScript's other falsy values. Any other kv is the number 1 or the
+// number 2, or it is refused: a typo must not quietly behave as v2. A
+// document's kv is judged as written, from its JSON, which says what the
+// int beside it cannot: that it was "1", 1.5 or true.
+func kvof(spec *sekreto.ProviderSpec) (int, error) {
+	const refused = "sekreto: hashicorp: unsupported kv version: "
+
+	if "" == spec.KVJSON {
+		switch spec.KV {
+		case 0:
+			return 2, nil
+		case 1, 2:
+			return spec.KV, nil
+		}
+		return 0, sekreto.Fail(refused + strconv.Itoa(spec.KV))
+	}
+
+	var given any
+	if err := json.Unmarshal([]byte(spec.KVJSON), &given); nil != err {
+		return 0, sekreto.Fail(refused + spec.KVJSON)
+	}
+
+	switch held := given.(type) {
+	case nil:
+		return 2, nil
+	case bool:
+		if !held {
+			return 2, nil
+		}
+	case string:
+		if "" == held {
+			return 2, nil
+		}
+		return 0, sekreto.Fail(refused + held)
+	case float64:
+		if 0 == held {
+			return 2, nil
+		}
+		if 1 == held || 2 == held {
+			return int(held), nil
+		}
+	}
+
+	text, err := sekreto.WriteJSON(given)
+	if nil != err {
+		return 0, sekreto.Fail(refused + spec.KVJSON)
+	}
+
+	return 0, sekreto.Fail(refused + string(text))
+}
+
 // Plugin is the `hashicorp` provider kind, as a voxgig/plugin definition.
 var Plugin = sekreto.ProviderPlugin("hashicorp", func(spec *sekreto.ProviderSpec) (sekreto.Provider, error) {
-	kv := spec.KV
-	if 0 == kv {
-		kv = 2
-	}
-	// A version typo like kv: 3 must not quietly behave as v2 and turn
-	// its 404s into misses; there is nothing safe to assume it meant.
-	if 1 != kv && 2 != kv {
-		return nil, sekreto.Fail("sekreto: hashicorp: unsupported kv version: " + strconv.Itoa(kv))
+	kv, err := kvof(spec)
+	if nil != err {
+		return nil, err
 	}
 	return &Provider{
 		Addr:           spec.Addr,
 		Token:          spec.Token,
 		Mount:          spec.Mount,
-		KV:             spec.KV,
+		KV:             kv,
 		VaultNamespace: spec.VaultNamespace,
 		Auth:           spec.Auth,
 		Refuse:         spec.Refuse,

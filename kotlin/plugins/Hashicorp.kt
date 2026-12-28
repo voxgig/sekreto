@@ -18,6 +18,39 @@ import java.nio.file.Files
 import java.nio.file.Paths
 
 /**
+ * The version a spec names. None given is 2, as are JavaScript's other
+ * falsy values, and of the rest the numbers 1 and 2 alone are versions.
+ * What a document wrote is judged as written, from its JSON: the Int
+ * beside it cannot say that a kv was "1", 1.5 or true.
+ *
+ * A version typo like kv: 3 must not quietly behave as v2 and turn its
+ * 404s into misses; there is nothing safe to assume it meant.
+ */
+private fun kvof(kv: Int?, kvjson: String?): Int {
+    val refused = "sekreto: hashicorp: unsupported kv version: "
+
+    if (kvjson.isNullOrEmpty()) {
+        return when (kv) {
+            null, 0 -> 2
+            1, 2 -> kv
+            else -> throw SekretoError("$refused$kv")
+        }
+    }
+
+    val given = Json.parse(kvjson) ?: throw SekretoError("$refused$kvjson")
+
+    return when {
+        given is Json.Null -> 2
+        given is Json.Bool && !given.value -> 2
+        given is Json.Str && given.value.isEmpty() -> 2
+        given is Json.Num && 0.0 == given.value -> 2
+        given is Json.Num && (1.0 == given.value || 2.0 == given.value) -> given.value.toInt()
+        given is Json.Str -> throw SekretoError("$refused${given.value}")
+        else -> throw SekretoError("$refused${Json.stringify(given)}")
+    }
+}
+
+/**
  * HashiCorp Vault.
  *
  * KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` and
@@ -41,26 +74,18 @@ class Hashicorp(
     private val vaultnamespace: String? = null,
     private val auth: AuthSpec? = null,
     private val refuse: Refuse? = null,
+    kvjson: String? = null,
 ) : Provider {
 
     private val addr: String = addr ?: ""
     private val mount: String = if (mount.isNullOrEmpty()) "secret" else mount
-    private val kv: Int = kv ?: 2
+    private val kv: Int = kvof(kv, kvjson)
 
     // The working token: a configured token is kept forever, a logged-in
     // token is renewed shortly before its lease runs out - a long-running
     // process must not keep presenting a token the vault already expired.
     private var livetoken: String? = if (token.isNullOrEmpty()) null else token
     private var renewat: Long = Long.MAX_VALUE
-
-    init {
-        // A version typo like kv: 3 must not quietly behave as v2 and
-        // turn its 404s into misses; there is nothing safe to assume it
-        // meant.
-        if (1 != this.kv && 2 != this.kv) {
-            throw SekretoError("sekreto: hashicorp: unsupported kv version: ${this.kv}")
-        }
-    }
 
     private fun baseheaders(): MutableMap<String, String> {
         val out = LinkedHashMap<String, String>()
@@ -151,5 +176,6 @@ class Hashicorp(
 val hashicorp: Definition = providerplugin("hashicorp") { spec ->
     Hashicorp(
         spec.addr, spec.token, spec.mount, spec.kv, spec.vaultnamespace, spec.auth, spec.refuse,
+        spec.kvjson,
     )
 }

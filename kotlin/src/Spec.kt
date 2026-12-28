@@ -134,6 +134,12 @@ data class ProviderSpec(
     val create: Boolean? = null,
     /** Set by `Sekreto` from its own `refuse`, for every request a plugin sends. */
     val refuse: Refuse? = null,
+    /**
+     * hashicorp: a `kv` that is no whole number, as its document wrote it,
+     * in JSON. `specof` puts "1", 1.5 and true here, which `kv` cannot
+     * hold, and it is judged in place of `kv`.
+     */
+    val kvjson: String? = null,
 ) {
     /**
      * Printed without its credentials. See AuthSpec.toString: the generated
