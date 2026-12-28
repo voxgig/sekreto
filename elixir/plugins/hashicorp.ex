@@ -30,6 +30,19 @@ defmodule Sekreto.Plugins.Hashicorp do
   """
   def hashicorp, do: Providers.providerplugin("hashicorp", &fromspec/1)
 
+  # The KV version a spec names. None given is 2, as are JavaScript's other
+  # falsy values, which Elixir holds true: 0 and an empty text. Of the rest
+  # the numbers 1 and 2 alone are versions.
+  defp kvof(given) when given in [nil, false, ""], do: 2
+  defp kvof(given) when is_number(given) and given == 0, do: 2
+  defp kvof(given) when is_number(given) and (given == 1 or given == 2), do: trunc(given)
+
+  # A version typo like kv: 3 must not quietly behave as v2 and turn its
+  # 404s into misses; there is nothing safe to assume it meant.
+  defp kvof(given) do
+    raise Error, message: "sekreto: hashicorp: unsupported kv version: " <> Httpjson.tostr(given)
+  end
+
   @doc """
   HashiCorp Vault.
 
@@ -48,13 +61,7 @@ defmodule Sekreto.Plugins.Hashicorp do
   """
   def hashicorp(addr, token, mountgiven, kvgiven, vaultnamespace, auth, refuse \\ nil) do
     mount = Providers.first([mountgiven, "secret"])
-    kv = kvgiven || 2
-
-    # A version typo like kv: 3 must not quietly behave as v2 and turn its
-    # 404s into misses; there is nothing safe to assume it meant.
-    if 1 != kv and 2 != kv do
-      raise Error, message: "sekreto: hashicorp: unsupported kv version: " <> Httpjson.tostr(kv)
-    end
+    kv = kvof(kvgiven)
 
     # A configured token is kept forever; a logged-in token is renewed
     # shortly before its lease runs out - a long-running process must not

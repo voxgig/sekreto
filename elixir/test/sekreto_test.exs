@@ -101,11 +101,9 @@ defmodule SekretoTest do
           nil
       end
 
-    kv =
-      case U.get(entry, "kv") do
-        value when is_number(value) -> trunc(value)
-        _other -> nil
-      end
+    # As it is written: the store judges it.
+    kv = U.get(entry, "kv")
+    kv = if U.isnone(kv), do: nil, else: kv
 
     %ProviderSpec{
       kind: str(entry, "kind"),

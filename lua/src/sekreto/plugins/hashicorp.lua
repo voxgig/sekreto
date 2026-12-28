@@ -25,6 +25,24 @@ local fetchjson = httpjson.fetchjson
 
 local M = {}
 
+--- The KV version a spec names. None given is 2, as are JavaScript's other
+--- falsy values, which Lua holds true: 0 and an empty text. Of the rest
+--- the numbers 1 and 2 alone are versions.
+local function kvof(given)
+  if nil == given or json.NULL == given or false == given or 0 == given or '' == given then
+    return 2
+  end
+
+  if 1 == given or 2 == given then
+    return math.tointeger(given)
+  end
+
+  -- A version typo like kv: 3 must not quietly behave as v2 and turn its
+  -- 404s into misses; there is nothing safe to assume it meant.
+  fail('sekreto: hashicorp: unsupported kv version: ' ..
+    (json.text(given) or json.stringify(given)))
+end
+
 --- HashiCorp Vault.
 ---
 --- KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api`
@@ -42,13 +60,7 @@ local M = {}
 local function hashicorp(useaddr, token, mount, kv, vaultnamespace, auth, refuse)
   local address = useaddr or ''
   local usemount = nonempty(mount) and mount or 'secret'
-  local usekv = kv or 2
-
-  -- A version typo like kv: 3 must not quietly behave as v2 and turn its
-  -- 404s into misses; there is nothing safe to assume it meant.
-  if 1 ~= usekv and 2 ~= usekv then
-    fail('sekreto: hashicorp: unsupported kv version: ' .. json.numstr(usekv))
-  end
+  local usekv = kvof(kv)
 
   local livetoken = nonempty(token) and token or nil
   local renewat = NEVER

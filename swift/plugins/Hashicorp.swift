@@ -165,9 +165,15 @@ public final class HashicorpProvider: Provider {
 
 /// A spec's `kv` as the Int the provider takes. A fraction, a text or a
 /// number past an Int is no version, and no Int either, so each is refused
-/// here in the provider's words.
+/// here in the provider's words. JavaScript's falsy values are none given,
+/// as in the canonical's `kv || 2`.
 func kvof(_ given: Value?) throws -> Int? {
   guard let given = given, !given.isNull else { return nil }
+
+  switch given {
+  case .bool(false), .num(0), .str(""): return nil
+  default: break
+  }
 
   if case .num(let num) = given, let whole = Int(exactly: num) { return whole }
 

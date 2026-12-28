@@ -328,7 +328,8 @@ func akvthatisnoversionisrefused() throws {
     try makesekreto([spec], plugins: [hashicorp]).close()
   }
 
-  for kv: Value in [.num(1), .num(2), .null] { try open(kv) }
+  // None given, and what the canonical's `kv || 2` takes for it.
+  for kv: Value in [.num(1), .num(2), .null, .num(0), .str(""), .bool(false)] { try open(kv) }
 
   let refused: [(Value, String)] = [
     (.num(3), "3"), (.num(-1), "-1"), (.num(1.5), "1.5"), (.str("1"), "1"),

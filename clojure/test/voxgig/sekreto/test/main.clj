@@ -86,9 +86,9 @@
       (u/ismap values)
       (assoc :values (json/omap (map (fn [[key value]] [key (u/stringify value)]) values)))
 
-      ;; A version arrives as a JSON number and is compared as an integer -
-      ;; and `kv: 3` must be refused, so it is carried through as given.
-      (u/isnum kv) (assoc :kv (long kv))
+      ;; As it is written: the store judges it, and `kv: 3` and
+      ;; `kv: "two"` must each be refused there.
+      (some? kv) (assoc :kv kv)
 
       (u/ismap auth) (assoc :auth (keyed auth AUTHKEYS)))))
 

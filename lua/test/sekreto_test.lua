@@ -81,6 +81,7 @@ local u = require('util')
 
 local sekreto = require('sekreto')
 local providers = require('sekreto.providers')
+local sjson = require('sekreto.plugins.json')
 
 -- THE CONFORMANCE SUITE LOADS EVERY PLUGIN, deliberately. The spec is the
 -- contract for the whole library and exercises all fourteen provider
@@ -177,7 +178,14 @@ local function specof(entry)
     })
   end
 
+  -- As it is written, and as the library reads a document: the store
+  -- judges it.
   local kv = u.get(entry, 'kv')
+  if u.isnone(kv) then
+    kv = nil
+  else
+    kv = sjson.parse(u.jsonstr(kv))
+  end
 
   return providers.spec({
     kind = str(entry, 'kind') or '',
@@ -189,7 +197,7 @@ local function specof(entry)
     addr = str(entry, 'addr'),
     token = str(entry, 'token'),
     mount = str(entry, 'mount'),
-    kv = u.isnum(kv) and math.tointeger(kv) or nil,
+    kv = kv,
     vaultnamespace = str(entry, 'vaultnamespace'),
     auth = auth,
     command = str(entry, 'command'),
