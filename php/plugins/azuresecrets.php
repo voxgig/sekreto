@@ -51,7 +51,7 @@ class AzureSecretsProvider implements Provider
     /** The renewal moment for an expires_in (which may be a string). */
     private function expiry(mixed $expires): float
     {
-        $seconds = (float) $expires;
+        $seconds = lifetime($expires);
 
         return 0 < $seconds ? microtime(true) + max($seconds - 60, 1) : INF;
     }

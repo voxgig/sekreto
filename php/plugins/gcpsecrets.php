@@ -81,7 +81,7 @@ class GcpSecretsProvider implements Provider
             throw new SekretoError('sekreto: gcp: no token and metadata server did not answer');
         }
 
-        $expires = (float) ($body['expires_in'] ?? 0);
+        $expires = lifetime($body['expires_in'] ?? 0);
         $this->renewat = 0 < $expires ? microtime(true) + max($expires - 60, 1) : INF;
 
         return (string) $got;

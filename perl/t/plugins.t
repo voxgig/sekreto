@@ -21,7 +21,7 @@ use warnings;
 
 use File::Basename qw(dirname);
 use File::Spec;
-use Test::More tests => 17;
+use Test::More tests => 18;
 
 use PluginHome ();
 
@@ -418,6 +418,29 @@ subtest 'the core loads no platform module' => sub {
 
         is_deeply( [ map { s/^\s+|\s+$//gr } @named ],
             [], ( File::Spec->splitpath($file) )[2] . ' names no socket, hash or subprocess' );
+    }
+};
+
+# A text expiry is a lifetime only when the whole of it is a number, as
+# the canonical's Number() reads it.
+subtest 'a text expiry is a whole number or none' => sub {
+    require Voxgig::Sekreto::Plugins::Httpjson;
+
+    my @cases = (
+        [ '3600',    3540 ], [ ' 3600 ',       3540 ], [ "3600\n", 3540 ], [ '+3600', 3540 ],
+        [ '1e3',     940 ],  [ '3600.',        3540 ], [ '.5e4',   4940 ], [ '5.e3',  4940 ],
+        [ '3600abc', 0 ],    [ '3600 seconds', 0 ],    [ '36 00',  0 ],    [ '1_000', 0 ],
+        [ '12e',     0 ],    [ '',             0 ],    [ ' ',      0 ],    [ 'abc',   0 ],
+        [ '-5',      0 ],
+    );
+
+    plan tests => scalar @cases;
+
+    for my $case (@cases) {
+        my ( $text, $wanted ) = @$case;
+        my $at  = Voxgig::Sekreto::Plugins::Httpjson::renewafter($text);
+        my $got = defined $at ? int( $at - time() + 0.5 ) : 0;
+        is( $got, $wanted, qq{an expiry of "$text", in seconds, where 0 is never} );
     }
 };
 

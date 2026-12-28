@@ -25,6 +25,16 @@ long long sek_nowms(void) {
   return (long long)now.tv_sec * 1000ll + now.tv_nsec / 1000000ll;
 }
 
+/* Whether nothing but spaces is left, the ones sek_numread skips at the
+ * front. */
+static int blank(const char *rest) {
+  while (' ' == *rest || ('\t' <= *rest && '\r' >= *rest)) {
+    rest++;
+  }
+
+  return '\0' == *rest;
+}
+
 /* now + max(seconds - 60, 1), so a token is renewed shortly before its
  * lease runs out rather than after a vault has already expired it. A
  * missing or zero expiry means never renew, which is what a configured
@@ -39,10 +49,11 @@ long long sek_renewtime(const sek_json *expires) {
   if (SEK_JSON_NUM == expires->type) {
     seconds = expires->numval;
   } else if (SEK_JSON_STR == expires->type) {
-    /* Azure IMDS sends expires_in as a STRING. */
+    /* Azure IMDS sends expires_in as a STRING. The whole of it is a
+     * number or it is none: "3600abc" is no lifetime. */
     char *stop = NULL;
     seconds = sek_numread(expires->strval, &stop);
-    if (NULL == stop || stop == expires->strval) {
+    if (NULL == stop || stop == expires->strval || !blank(stop)) {
       seconds = 0;
     }
   }

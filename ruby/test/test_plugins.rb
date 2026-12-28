@@ -325,4 +325,24 @@ class TestPlugins < Minitest::Test
 
     assert_includes err.message, 'sekreto: not a plugin definition: true'
   end
+
+  # A text expiry is a lifetime only when the whole of it is a number, as
+  # the canonical's Number() reads it.
+  def test_a_text_expiry_is_a_whole_number_or_none
+    require_relative '../lib/voxgig_sekreto/plugins/azuresecrets'
+
+    store = VoxgigSekreto::AzuresecretsProvider.new
+    cases = {
+      '3600' => 3540, ' 3600 ' => 3540, "3600\n" => 3540, '+3600' => 3540, '1e3' => 940,
+      '3600.' => 3540, '.5e4' => 4940, '5.e3' => 4940,
+      '3600abc' => 0, '3600 seconds' => 0, '36 00' => 0, '1_000' => 0, '12e' => 0,
+      '' => 0, ' ' => 0, 'abc' => 0, '-5' => 0
+    }
+
+    cases.each do |text, wanted|
+      at = store.expiry(text)
+      got = at.infinite? ? 0 : (at - Time.now.to_f).round
+      assert_equal wanted, got, "an expiry of #{text.inspect}, in seconds, where 0 is never"
+    end
+  end
 end

@@ -98,7 +98,7 @@ module VoxgigSekreto
         raise SekretoError, 'sekreto: hashicorp login failed: ' + status.to_s + ': ' + url
       end
 
-      lease = resbody['auth']['lease_duration'].to_f
+      lease = VoxgigSekreto.lifetime(resbody['auth']['lease_duration'])
       @renewat = 0 < lease ? Time.now.to_f + [lease - 60, 1].max : Float::INFINITY
 
       got.to_s

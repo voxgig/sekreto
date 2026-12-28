@@ -154,8 +154,14 @@ sub fetchjson {
 sub renewafter {
     my ($seconds) = @_;
 
-    no warnings 'numeric';
-    my $lease = ( defined $seconds && !ref($seconds) ) ? 0 + $seconds : 0;
+    # The whole of it is a number or it is none: perl's own reading makes
+    # 3600 of "3600abc".
+    my $lease = 0;
+    if ( defined $seconds && !ref($seconds)
+        && $seconds =~ /\A\s*[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\z/ )
+    {
+        $lease = 0 + $seconds;
+    }
 
     return undef if !( 0 < $lease );
 

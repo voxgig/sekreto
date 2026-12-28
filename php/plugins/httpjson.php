@@ -17,6 +17,23 @@ require_once __DIR__ . '/../src/Sekreto.php';
 
 use Voxgig\Sekreto\SekretoError;
 
+/** A number written out, with spaces allowed at its ends. */
+const WHOLENUMBER = '/\\A\\s*[+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\s*\\z/';
+
+/**
+ * An expiry in seconds. Text is one only when the whole of it is a number,
+ * as the canonical's Number() reads it: a cast alone makes 3600 of
+ * "3600abc".
+ */
+function lifetime(mixed $expires): float
+{
+    if (!is_string($expires)) {
+        return (float) $expires;
+    }
+
+    return 1 === preg_match(WHOLENUMBER, $expires) ? (float) trim($expires) : 0.0;
+}
+
 /**
  * One JSON round-trip, returning [status, decoded-json-or-null].
  *

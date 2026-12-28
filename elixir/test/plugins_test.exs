@@ -757,6 +757,43 @@ state = PluginsTest.testcase("moduleasplugin", moduleasplugin, state)
 state = PluginsTest.testcase("hexcase", hexcase, state)
 state = PluginsTest.testcase("surrogates", surrogates, state)
 
+# A text expiry is a lifetime only when the whole of it is a number, as
+# the canonical's Number() reads it.
+textexpiry = fn ->
+  cases = [
+    {"3600", 3540},
+    {" 3600 ", 3540},
+    {"3600\n", 3540},
+    {"+3600", 3540},
+    {"1e3", 940},
+    {"3600.", 3540},
+    {".5e4", 4940},
+    {"5.e3", 4940},
+    {"3600abc", 0},
+    {"3600 seconds", 0},
+    {"36 00", 0},
+    {"1_000", 0},
+    {"12e", 0},
+    {"", 0},
+    {" ", 0},
+    {"abc", 0},
+    {"-5", 0}
+  ]
+
+  for {text, wanted} <- cases do
+    at = Sekreto.Plugins.Httpjson.renewtime({:str, text})
+
+    got =
+      if Sekreto.Plugins.Httpjson.never() == at,
+        do: 0,
+        else: round((at - System.system_time(:millisecond)) / 1000)
+
+    PluginsTest.same(wanted, got, "an expiry of #{inspect(text)}, in seconds, where 0 is never")
+  end
+end
+
+state = PluginsTest.testcase("textexpiry", textexpiry, state)
+
 {_only, passcount, failcount} = state
 
 IO.puts("\n#{passcount} passed, #{failcount} failed")

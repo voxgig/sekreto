@@ -37,7 +37,19 @@ module VoxgigSekreto
   # so the failure is the application never starting.
   HTTP_MAXBODY = 8 * 1024 * 1024
 
+  # A number written out, with spaces allowed at its ends.
+  WHOLENUMBER = /\A\s*[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\z/
+
   module_function
+
+  # An expiry in seconds. Text is one only when the whole of it is a
+  # number, as the canonical's Number() reads it: `to_f` alone makes 3600
+  # of "3600abc", and stops at the point of "5.e3".
+  def lifetime(expires)
+    return expires.to_f unless expires.is_a?(String)
+
+    WHOLENUMBER.match?(expires) ? expires.sub(/\.(?=[eE]|\s*\z)/, '').to_f : 0.0
+  end
 
   # One JSON round-trip, returning [status, parsed-json-or-nil]. A 404 is
   # a normal answer here, not an exception: callers decide on status
