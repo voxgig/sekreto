@@ -91,6 +91,9 @@ sub ITERATIONS { return 210_000 }
 # The format holds a key's round count as a u32.
 sub ITERMAX { return 0xffffffff }
 
+# The most rounds a stretch runs: the canonical's limit, which is node's.
+sub STRETCHMAX { return 0x7fffffff }
+
 # The key id a vault gets when a caller names none.
 sub MASTERKEY { return 'master' }
 
@@ -172,10 +175,10 @@ sub textof {
     return $raw;
 }
 
-# A round count for `rekey`: a NUMBER, whole, from 0 to ITERMAX. Read
-# off the scalar's flags, as JSON::PP tells a number from a string, so
-# that the string "1000" is refused here as it is in every other port.
-sub wholerounds {
+# Whether a scalar is a NUMBER. Read off its flags, as JSON::PP tells a
+# number from a string, so that the string "1000" is none here as it is
+# in every other port.
+sub isnumber {
     my ($n) = @_;
 
     return 0 if !defined $n || ref($n);
@@ -183,10 +186,52 @@ sub wholerounds {
     my $flags = B::svref_2object( \$n )->FLAGS;
     return 0 if !( $flags & ( B::SVp_IOK() | B::SVp_NOK() ) ) || ( $flags & B::SVf_POK() );
 
-    no warnings 'numeric';
-    return 0 if $n != $n || int($n) != $n;
+    return 1;
+}
 
-    return 0 <= $n && $n <= ITERMAX() ? 1 : 0;
+sub iswhole {
+    my ($n) = @_;
+
+    return isnumber($n) && $n == $n && int($n) == $n ? 1 : 0;
+}
+
+# A round count for `rekey`: a whole number from 0 to ITERMAX.
+sub wholerounds {
+    my ($n) = @_;
+
+    return iswhole($n) && 0 <= $n && $n <= ITERMAX() ? 1 : 0;
+}
+
+# `$asked || $fallback` as JavaScript reads it: the fallback for undef,
+# false, 0, NaN and empty text.
+sub roundsor {
+    my ( $asked, $fallback ) = @_;
+
+    return $fallback if !defined $asked;
+
+    if ( Scalar::Util::blessed($asked) && $asked->isa('JSON::PP::Boolean') ) {
+        return $asked ? $asked : $fallback;
+    }
+
+    return $asked if ref($asked);
+
+    if ( isnumber($asked) ) {
+        return 0 == $asked || $asked != $asked ? $fallback : $asked;
+    }
+
+    return q{} eq $asked ? $fallback : $asked;
+}
+
+# The count a stretch runs: a whole number from 1 to STRETCHMAX.
+sub rounds {
+    my ($iters) = @_;
+
+    if ( !( iswhole($iters) && 1 <= $iters && $iters <= STRETCHMAX() ) ) {
+        my $shown = eval { JSON::PP->new->allow_nonref->canonical->encode($iters) };
+        fail( 'unusable round count: ' . ( defined $shown ? $shown : "$iters" ) );
+    }
+
+    return int($iters);
 }
 
 sub checkid {
@@ -254,10 +299,10 @@ sub mac {
 sub kek {
     my ( $passphrase, $salt, $iters ) = @_;
 
-    fail( 'unusable round count: ' . $iters ) if 1 > $iters;
+    my $rounds = rounds($iters);
     cryptx();
 
-    return Crypt::KeyDerivation::pbkdf2( bytesof($passphrase), $salt, $iters, 'SHA256',
+    return Crypt::KeyDerivation::pbkdf2( bytesof($passphrase), $salt, $rounds, 'SHA256',
         KEYLEN() );
 }
 
@@ -595,6 +640,8 @@ sub readmaybe {
 sub newvault {
     my ( $keyid, $passphrase, $iterations ) = @_;
 
+    $iterations = rounds($iterations);
+
     my $root = randombytes( KEYLEN() );
     my $salt = randombytes( SALTLEN() );
 
@@ -626,6 +673,8 @@ sub newvault {
 # sealed under the vault's meta key.
 sub sealkey {
     my ( $root, $keyid, $passphrase, $iters, $ring, $meta ) = @_;
+
+    $iters = rounds($iters);
 
     my $salt = randombytes( SALTLEN() );
 
@@ -692,7 +741,7 @@ sub copyinfo {
             file       => $opts->{file},
             keyid      => $MV->can('wantkey')->( $opts->{key} ),
             passphrase => $opts->{passphrase},
-            iterations => $opts->{iterations} || $MV->can('ITERATIONS')->(),
+            iterations => $MV->can('roundsor')->( $opts->{iterations}, $MV->can('ITERATIONS')->() ),
             create     => ( defined $opts->{create} && $opts->{create} ) ? 1 : 0,
             opened     => undef,
         }, $class;
@@ -935,7 +984,7 @@ sub copyinfo {
             $root,
             $spec->{key},
             $spec->{passphrase},
-            $spec->{iterations} || $self->{iterations},
+            Voxgig::Sekreto::Plugins::Minivault::roundsor( $spec->{iterations}, $self->{iterations} ),
 
             # GRANTS IS ALWAYS THERE, even granted nothing. A ring without
             # it is a MASTER's ring in every port's reader, so dropping the
@@ -1331,7 +1380,7 @@ sub createvault {
     # No existence check first: the check and the write would be two
     # steps, and `putnew` refuses an existing file in ONE.
     putnew( $opts->{file},
-        newvault( $keyid, $opts->{passphrase}, $opts->{iterations} || ITERATIONS() ) );
+        newvault( $keyid, $opts->{passphrase}, roundsor( $opts->{iterations}, ITERATIONS() ) ) );
 
     return openvault($opts);
 }

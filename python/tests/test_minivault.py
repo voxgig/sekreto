@@ -628,6 +628,41 @@ class TestMiniVault(MiniVaultCase):
         self.assertEqual('tok01', self.openas(vault.file, '', MASTER).get('api.token'))
         self.assertEqual('tok01', self.openas(vault.file, None, MASTER).get('api.token'))
 
+    def test_a_round_count_is_a_whole_number_or_none_given_and_any_other_makes_no_vault(self):
+        def asked(path, iterations, **more):
+            return dict({'file': path, 'passphrase': MASTER, 'iterations': iterations}, **more)
+
+        for iterations in [None, 0, '', False, float('nan')]:
+            path = self.vaultpath()
+            createvault(asked(path, iterations))
+            self.assertEqual(210000, keyrecords(path)[0]['iters'], repr(iterations))
+
+        for iterations, rounds in [(1, 1), (2, 2), (1000, 1000), (1000.0, 1000)]:
+            path = self.vaultpath()
+            createvault(asked(path, iterations))
+            self.assertEqual(rounds, keyrecords(path)[0]['iters'], repr(iterations))
+
+        refused = [(1.5, '1.5'), ('5', '"5"'), ('five', '"five"'), (True, 'true'),
+                   ([1000], '[1000]'), ({'a': 1}, '{"a":1}'), (-1, '-1'),
+                   (2147483648, '2147483648'), (4294967295, '4294967295'),
+                   (4294967297, '4294967297'), (1e21, '1000000000000000000000')]
+        for iterations, shown in refused:
+            want = 'sekreto: minivault: unusable round count: ' + shown
+            path = self.vaultpath()
+
+            self.assertEqual(want, self.refusal(createvault, asked(path, iterations)), shown)
+            lazy = openvault(asked(path, iterations, create=True))
+            self.assertEqual(want, self.refusal(lazy.list), shown)
+            self.assertFalse(os.path.exists(path), shown)
+
+        vault = self.fresh()
+        before = readbytes(vault.file)
+        self.assertEqual(
+            'sekreto: minivault: unusable round count: 1.5',
+            self.refusal(vault.grant, {'key': 'ci', 'passphrase': 'reader-pass',
+                                       'names': ['api.token'], 'iterations': 1.5}))
+        self.assertEqual(before, readbytes(vault.file))
+
     def test_create_makes_the_file_and_only_when_asked(self):
         path = self.vaultpath()
 

@@ -77,6 +77,9 @@ const MV_ITERATIONS = 210000;
 /** The format holds a key's round count as a u32. */
 const MV_ITERMAX = 0xffffffff;
 
+/** The most rounds a stretch runs: the canonical's limit, which is node's. */
+const MV_STRETCHMAX = 0x7fffffff;
+
 /** The key id a vault gets when a caller names none. */
 const MV_MASTERKEY = 'master';
 
@@ -139,9 +142,38 @@ function mvhmac(string $key, string $text): string
 }
 
 /** The key-encryption key a passphrase unwraps a ring with. */
-function mvkek(string $passphrase, string $salt, int $iters): string
+function mvkek(string $passphrase, string $salt, mixed $iters): string
 {
-    return hash_pbkdf2('sha256', $passphrase, $salt, $iters, MV_KEYLEN, true);
+    return hash_pbkdf2('sha256', $passphrase, $salt, mvrounds($iters), MV_KEYLEN, true);
+}
+
+/**
+ * `$asked || $fallback` as JavaScript reads it: the fallback for null,
+ * false, 0, NaN and empty text.
+ */
+function mvroundsor(mixed $asked, mixed $fallback): mixed
+{
+    $none = null === $asked || false === $asked || '' === $asked || 0 === $asked
+        || (is_float($asked) && (0.0 === $asked || is_nan($asked)));
+
+    return $none ? $fallback : $asked;
+}
+
+/**
+ * The count a stretch runs: a whole number from 1 to MV_STRETCHMAX, which
+ * is what JSON's 1000.0 is too.
+ */
+function mvrounds(mixed $iters): int
+{
+    if (is_float($iters) && floor($iters) === $iters && 1.0 <= $iters && $iters <= MV_STRETCHMAX) {
+        $iters = (int) $iters;
+    }
+    if (!is_int($iters) || $iters < 1 || MV_STRETCHMAX < $iters) {
+        $shown = json_encode($iters, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        mvfail('unusable round count: ' . (false === $shown ? get_debug_type($iters) : $shown));
+    }
+
+    return $iters;
 }
 
 /**
@@ -417,8 +449,9 @@ function mvwritefile(array $vault): string
 // --- creating --------------------------------------------------------
 
 /** A new vault: one master key, no secrets. */
-function mvnew(string $keyid, string $passphrase, int $iterations): array
+function mvnew(string $keyid, string $passphrase, mixed $iterations): array
 {
+    $iterations = mvrounds($iterations);
     $root = mvrandom(MV_KEYLEN);
     $salt = mvrandom(MV_SALTLEN);
 
@@ -538,7 +571,7 @@ final class MiniVault
     private readonly string $file;
     private readonly string $keyid;
     private string $passphrase;
-    private readonly int $iterations;
+    private readonly mixed $iterations;
     private readonly bool $create;
 
     /** @var array<string, mixed>|null */
@@ -566,7 +599,7 @@ final class MiniVault
         $wantkey = (string) ($options['key'] ?? '');
         $this->keyid = mvcheckid('' === $wantkey ? MV_MASTERKEY : $wantkey,
                                  'a vault needs a key id');
-        $this->iterations = (int) ($options['iterations'] ?? MV_ITERATIONS);
+        $this->iterations = mvroundsor($options['iterations'] ?? null, MV_ITERATIONS);
         $this->create = true === ($options['create'] ?? false);
     }
 
@@ -798,7 +831,7 @@ final class MiniVault
 
         $write = true === ($spec['write'] ?? false);
         $vault['keys'][] = $this->sealkey(
-            $root, $id, $phrase, (int) ($spec['iterations'] ?? $this->iterations),
+            $root, $id, $phrase, mvroundsor($spec['iterations'] ?? null, $this->iterations),
             ['v' => MV_FORMAT, 'write' => $write, 'grants' => $grants],
             ['v' => MV_FORMAT, 'master' => false, 'write' => $write, 'grants' => $names]
         );
@@ -1090,9 +1123,10 @@ final class MiniVault
         }
     }
 
-    private function sealkey(string $root, string $id, string $phrase, int $iters,
+    private function sealkey(string $root, string $id, string $phrase, mixed $iters,
                             array $ring, array $meta): array
     {
+        $iters = mvrounds($iters);
         $salt = mvrandom(MV_SALTLEN);
 
         return [
@@ -1177,7 +1211,7 @@ function createvault(array $options): MiniVault
 
     // No existence check first: the check and the write would be two
     // steps, and `mvputnew` refuses an existing file in ONE.
-    mvputnew($file, mvnew($keyid, $passphrase, (int) ($options['iterations'] ?? MV_ITERATIONS)));
+    mvputnew($file, mvnew($keyid, $passphrase, mvroundsor($options['iterations'] ?? null, MV_ITERATIONS)));
 
     return new MiniVault($options);
 }

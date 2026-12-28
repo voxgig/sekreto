@@ -88,6 +88,9 @@ ITERATIONS = 210000
 # The format holds a key's round count as a u32.
 ITERMAX = 0xffffffff
 
+# The most rounds a stretch runs: the canonical's limit, which is node's.
+STRETCHMAX = 0x7fffffff
+
 #: The key id a vault gets when a caller names none.
 MASTERKEY = 'master'
 
@@ -260,11 +263,37 @@ def _mac(key, text):
     return hmaclib.new(key, text.encode('utf-8'), hashlib.sha256).digest()
 
 
+def _roundsor(asked, fallback):
+    """`asked || fallback` as JavaScript reads it: the fallback for null,
+    false, 0, NaN and empty text."""
+    if asked is None or asked is False or (isinstance(asked, str) and '' == asked):
+        return fallback
+    if isinstance(asked, (int, float)) and not isinstance(asked, bool) and (
+            0 == asked or asked != asked):
+        return fallback
+    return asked
+
+
+def _rounds(iters):
+    """The count a stretch runs: a whole number from 1 to STRETCHMAX, which
+    is what JSON's 1000.0 is too."""
+    if isinstance(iters, float) and iters.is_integer():
+        iters = int(iters)
+    if isinstance(iters, bool) or not isinstance(iters, int) or not 1 <= iters <= STRETCHMAX:
+        _fail('unusable round count: ' + _shown(iters))
+    return iters
+
+
+def _shown(value):
+    try:
+        return _dumps(value)
+    except (TypeError, ValueError):
+        return repr(value)
+
+
 def _kek(passphrase, salt, iters):
     """The key-encryption key a passphrase unwraps a ring with."""
-    if 1 > iters:
-        _fail('unusable round count: %d' % iters)
-    return hashlib.pbkdf2_hmac('sha256', passphrase.encode('utf-8'), salt, iters, KEYLEN)
+    return hashlib.pbkdf2_hmac('sha256', passphrase.encode('utf-8'), salt, _rounds(iters), KEYLEN)
 
 
 def _secretkey(root, name):
@@ -634,6 +663,7 @@ def _lockfor(path):
 
 def _newvault(keyid, passphrase, iterations):
     """A new vault: one master key, no secrets."""
+    iterations = _rounds(iterations)
     root = _random(KEYLEN)
     salt = _random(SALTLEN)
 
@@ -657,6 +687,7 @@ def _newvault(keyid, passphrase, iterations):
 def _sealkey(root, keyid, passphrase, iters, ring, meta):
     """One key record: the ring sealed under the passphrase, the metadata
     sealed under the vault's meta key."""
+    iters = _rounds(iters)
     salt = _random(SALTLEN)
 
     return {
@@ -710,7 +741,7 @@ class MiniVault:
         self._file = opts.get('file')
         self._keyid = _wantkey(opts.get('key'))
         self._passphrase = opts.get('passphrase')
-        self._iterations = opts.get('iterations') or ITERATIONS
+        self._iterations = _roundsor(opts.get('iterations'), ITERATIONS)
         self._create = True is opts.get('create')
 
         if not isinstance(self._file, str) or not self._file:
@@ -881,7 +912,7 @@ class MiniVault:
             write = True is spec.get('write')
             vault['keys'].append(_sealkey(
                 root, spec['key'], spec['passphrase'],
-                spec.get('iterations') or self._iterations,
+                _roundsor(spec.get('iterations'), self._iterations),
                 # GRANTS IS ALWAYS THERE, even granted nothing. A ring
                 # without it is a MASTER's ring in every port's reader, so
                 # dropping the empty map would be a key that reads the
@@ -1155,7 +1186,7 @@ def createvault(options):
 
     # No existence check first: the check and the write would be two steps,
     # and `_putnew` refuses an existing file in ONE.
-    _putnew(file, _newvault(keyid, passphrase, opts.get('iterations') or ITERATIONS))
+    _putnew(file, _newvault(keyid, passphrase, _roundsor(opts.get('iterations'), ITERATIONS)))
 
     return openvault(opts)
 
