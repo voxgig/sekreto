@@ -156,16 +156,26 @@ testcase('afolderinthefilesplacefailsthelookup', function () use ($root): void {
     refusals($root);
 });
 
-testcase('aloopoflinksfailsthelookup', function () use ($root, $bywords): ?string {
-    if ($bywords) {
-        return 'PHP words a loop of links as an absent file, and without posix its words decide';
-    }
+// PHP words a loop of links as an absent file. Without posix the port
+// follows the links itself, so this case runs in both runs.
+testcase('aloopoflinksfailsthelookup', function () use ($root): ?string {
     if (!@symlink('loop', "$root/loop")) {
         return 'no symbolic links here';
     }
 
     refused('dotenv', "$root/loop/.env", ['kind' => 'dotenv', 'file' => "$root/loop/.env"], 'a dotenv file');
     refused('file', "$root/loop/API_TOKEN", ['kind' => 'file', 'dir' => "$root/loop"], 'a secret file');
+
+    // Two links that lead to each other through a folder never end either.
+    if (@symlink('there/inner', "$root/here") && @symlink('here/inner', "$root/there")) {
+        refused('dotenv', "$root/here/.env", ['kind' => 'dotenv', 'file' => "$root/here/.env"], 'a pair of links');
+    }
+
+    // A link that ends at a folder is followed, and a file that is not in it is a miss.
+    mkdir("$root/real");
+    if (@symlink('real', "$root/toreal")) {
+        same('weaker', answer(['kind' => 'dotenv', 'file' => "$root/toreal/.env"]), 'a link that ends');
+    }
 
     return null;
 });
@@ -317,7 +327,12 @@ testcase('withoutposixthewordsdecide', function () use ($bywords): ?string {
         throw new \RuntimeException("the run without posix_access failed:\n     " . implode("\n     ", $out));
     }
 
-    foreach (['afilethatisnotthereisamiss', 'afolderinthefilesplacefailsthelookup', 'anerrorhandlerchangesnothing'] as $name) {
+    $names = ['afilethatisnotthereisamiss', 'afolderinthefilesplacefailsthelookup', 'anerrorhandlerchangesnothing'];
+    if (!in_array('skip - aloopoflinksfailsthelookup: no symbolic links here', $out, true)) {
+        $names[] = 'aloopoflinksfailsthelookup';
+    }
+
+    foreach ($names as $name) {
         same(true, in_array("ok   - $name", $out, true), "$name passed without posix_access");
     }
 
