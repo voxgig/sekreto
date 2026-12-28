@@ -176,8 +176,8 @@ fn a_refusal_comes_back_out_as_itself() {
 }
 
 // A document's kv reaches the store's check as it was written, by `specof`
-// and by `kvjson` alike. Read as a u32 on the way, "two" passed for none
-// given, 1.5 for version 1 and 4294967297 for version 1.
+// and by `kvjson` alike. Read as a u32 on the way, "two" and 1.5 passed for
+// none given, and 4294967297 for version 1.
 #[test]
 fn a_documents_kv_is_judged_as_written() {
     let cases = [
