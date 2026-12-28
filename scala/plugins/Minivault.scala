@@ -169,6 +169,8 @@ private def mvhmac(key: Array[Byte], text: String): Array[Byte] =
 
 /** The key-encryption key a passphrase unwraps a ring with. */
 private def mvkek(passphrase: String, salt: Array[Byte], iters: Int): Array[Byte] =
+  if iters < 1 then mvfail(s"unusable round count: $iters")
+
   try
     SecretKeyFactory
       .getInstance("PBKDF2WithHmacSHA256")

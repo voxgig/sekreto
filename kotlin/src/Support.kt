@@ -165,6 +165,20 @@ fun optionsof(spec: ProviderSpec): Map<String, Any?> {
 }
 
 /** Plugin instance options as a ProviderSpec. */
+/**
+ * The round count a document asks for: null where it gives none, as the
+ * canonical's `||` reads none, and -1, which the vault refuses, for
+ * whatever is not a whole number a stretch runs.
+ */
+private fun roundsof(asked: Any?): Int? {
+    if (null == asked || false == asked || "" == asked) return null
+
+    val held = (asked as? Number)?.toDouble() ?: return -1
+    if (0.0 == held || held.isNaN()) return null
+
+    return if (1.0 <= held && held <= Int.MAX_VALUE && Math.floor(held) == held) held.toInt() else -1
+}
+
 fun specof(options: Map<String, Any?>): ProviderSpec {
     val values = (options["values"] as? Map<*, *>)?.let { given ->
         LinkedHashMap<String, String>().also { out ->
@@ -223,7 +237,7 @@ fun specof(options: Map<String, Any?>): ProviderSpec {
         path = str(options, "path"),
         passphrase = str(options, "passphrase"),
         vaultkey = str(options, "vaultkey"),
-        iterations = (options["iterations"] as? Number)?.toInt(),
+        iterations = roundsof(options["iterations"]),
         create = options["create"] as? Boolean,
         refuse = options["refuse"] as? Refuse,
     )

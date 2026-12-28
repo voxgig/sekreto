@@ -363,6 +363,26 @@ object PluginsTest:
         ),
       )
 
+    // A document's `iterations` is none given, a count a stretch runs, or
+    // -1, which the vault refuses.
+    testcase("a document's round count is a count or none"):
+      val cases = List[(String, Option[Int])](
+        "null" -> None, "0" -> None, "\"\"" -> None, "false" -> None,
+        "1" -> Some(1), "1000" -> Some(1000), "1000.0" -> Some(1000),
+        "2147483647" -> Some(2147483647), "1.5" -> Some(-1), "\"5\"" -> Some(-1),
+        "\"five\"" -> Some(-1), "true" -> Some(-1), "[1000]" -> Some(-1),
+        "{\"a\":1}" -> Some(-1), "-1" -> Some(-1), "2147483648" -> Some(-1),
+        "4294967297" -> Some(-1), "1e21" -> Some(-1),
+      )
+
+      eq(None, specof(voxgig.plugin.Json.parse("""{"kind":"minivault"}""")).iterations, "absent")
+
+      for (written, want) <- cases do
+        val read = specof(
+          voxgig.plugin.Json.parse(s"""{"kind":"minivault","iterations":$written}"""),
+        )
+        eq(want, read.iterations, written)
+
     // A document's kv reaches the store's check as it was written, by
     // `specof` and by `kvjson` alike. Read as an Int on the way, "two"
     // passed for none given and 1.5 for version 1.

@@ -810,6 +810,60 @@ internal static class MiniVaultSeam
             Eq(opened.Open().Key, "master", "key");
         });
 
+        Case("a round count is a whole number or none given", () =>
+        {
+            string Lookup(string path, object iterations)
+            {
+                var secrets = Chain(Spec("kind", "minivault", "file", path, "passphrase", MASTER,
+                    "create", true, "iterations", iterations));
+                try
+                {
+                    secrets.Get("api.token");
+                }
+                catch (SekretoError err)
+                {
+                    return err.Message;
+                }
+
+                return "";
+            }
+
+            var kept = new (object asked, string rounds)[]
+            {
+                (null, "210000"), (0.0, "210000"), ("", "210000"), (false, "210000"),
+                (1.0, "1"), (1000.0, "1000"),
+            };
+            foreach (var (asked, rounds) in kept)
+            {
+                var path = VaultPath();
+                Lookup(path, asked);
+                Eq(KeyRecords(path)[0][2], rounds, "a count of " + asked);
+            }
+
+            var refused = new object[]
+            {
+                1.5, "5", "five", true, new List<object> { 1000.0 },
+                new Dictionary<string, object> { { "a", 1.0 } }, -1.0, 2147483648.0, 4294967297.0,
+                1e21,
+            };
+            foreach (var asked in refused)
+            {
+                var path = VaultPath();
+                Eq(Lookup(path, asked), "sekreto: minivault: unusable round count: -1",
+                    "refused: " + asked);
+                True(!File.Exists(path), "no file of " + asked);
+            }
+
+            var vault = Fresh();
+            Eq(
+                Threw(() => vault.Grant(new MiniVault.Grant
+                {
+                    Key = "ci", Passphrase = "ci-phrase",
+                    Names = new List<string> { "api.token" }, Iterations = -1,
+                })),
+                "sekreto: minivault: unusable round count: -1", "grant");
+        });
+
         Case("create makes the file only when asked", () =>
         {
             string path = VaultPath();

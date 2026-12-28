@@ -179,12 +179,16 @@ private fun mvhmac(key: ByteArray, text: String): ByteArray = try {
 }
 
 /** The key-encryption key a passphrase unwraps a ring with. */
-private fun kek(passphrase: String, salt: ByteArray, iters: Int): ByteArray = try {
-    SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        .generateSecret(PBEKeySpec(passphrase.toCharArray(), salt, iters, KEYLEN * 8))
-        .encoded
-} catch (err: GeneralSecurityException) {
-    mvfail("pbkdf2: ${err.message}")
+private fun kek(passphrase: String, salt: ByteArray, iters: Int): ByteArray {
+    if (iters < 1) mvfail("unusable round count: $iters")
+
+    return try {
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(PBEKeySpec(passphrase.toCharArray(), salt, iters, KEYLEN * 8))
+            .encoded
+    } catch (err: GeneralSecurityException) {
+        mvfail("pbkdf2: ${err.message}")
+    }
 }
 
 /**
