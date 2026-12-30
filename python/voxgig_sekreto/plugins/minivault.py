@@ -1001,6 +1001,8 @@ class MiniVault:
             _fail('a rekey needs a passphrase')
 
         asked = None if options is None else options.get('iterations')
+        if isinstance(asked, float) and asked.is_integer():
+            asked = int(asked)
         if None is not asked and not (
                 isinstance(asked, int) and not isinstance(asked, bool) and
                 0 <= asked <= ITERMAX):

@@ -798,7 +798,8 @@ defmodule Sekreto.Plugins.Minivault do
   def rekey(vault, newphrase, options \\ nil) do
     if not is_binary(newphrase) or newphrase == "", do: fail("a rekey needs a passphrase")
 
-    asked = if is_map(options), do: options["iterations"], else: nil
+    given = if is_map(options), do: options["iterations"], else: nil
+    asked = if is_float(given) and Float.floor(given) == given, do: trunc(given), else: given
 
     if not (nil == asked or (is_integer(asked) and 0 <= asked and asked <= @itermax)) do
       fail("rekey iterations must be a whole number from 1 to #{@itermax}")

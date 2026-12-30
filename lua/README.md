@@ -223,7 +223,8 @@ The handle keeps working; the old passphrase raises from then on. This
 port writes `test/fixture/minivault-lua-rekey.skmv`, its own
 `minivault-lua.skmv` after a `rekey` of each of its three keys, and its
 suite calls `rekey` on a copy of every committed vault. A round count
-must be a Lua integer: `1000.0` and the string `"1000"` are refused.
+is a whole number however it is written: `1000.0` is 1000, and the
+string `"1000"` is refused.
 
 Ports carrying this kind read each other's files, which
 `test/test_minivault.lua` checks against every committed vault in

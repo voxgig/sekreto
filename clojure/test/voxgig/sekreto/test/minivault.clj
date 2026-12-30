@@ -576,6 +576,15 @@
     (mv/vaultrekey vault "fifth" {})
     (same 1500 (iters) "empty options")))
 
+(defn rekeytakesawholecount []
+  (let [vault (fresh)]
+    (doseq [[iterations rounds] [[1000.0 1000] [1e3 1000] [0.0 1200] [-0.0 1200]]]
+      (mv/vaultrekey vault "before" {:iterations 1200})
+      (mv/vaultrekey vault "after" {:iterations iterations})
+      (same rounds (:iters (recordof (mv/vaultfile vault) "master")) (pr-str iterations))
+      (same [] (mv/vaultlist (openas (mv/vaultfile vault) nil "after"))
+            (str "opens, " (pr-str iterations))))))
+
 (defn rekeyrefusesbadarguments []
   (let [vault (fresh)]
     (mv/vaultset vault "api.token" "tok01")
@@ -586,7 +595,8 @@
       (same nopass (refused #(mv/vaultrekey vault "")) "empty")
       (same nopass (refused #(mv/vaultrekey vault nil)) "nil")
       (same nopass (refused #(mv/vaultrekey vault 42)) "not text")
-      (doseq [iterations [-1 1.5 4294967296 Double/NaN "1000"]]
+      (doseq [iterations [-1 1.5 4294967296 Double/NaN "1000"
+                          -1.0 4294967296.0 Double/POSITIVE_INFINITY]]
         (same badrounds (refused #(mv/vaultrekey vault "new-master" {:iterations iterations}))
               (pr-str iterations)))
       (same before (bytesof (mv/vaultfile vault)) "bytes")
@@ -804,6 +814,7 @@
   (testcase "rekeyothers" rekeyleaveseveryotherkey)
   (testcase "rekeysalt" rekeydrawsafreshsalt)
   (testcase "rekeyrounds" rekeykeepstheiterationcount)
+  (testcase "rekeywhole" rekeytakesawholecount)
   (testcase "rekeyrefuses" rekeyrefusesbadarguments)
   (testcase "rekeywrong" rekeythroughawrongpassphrase)
   (testcase "rekeyhandle" ahandlekeepsworkingafteritsownrekey)

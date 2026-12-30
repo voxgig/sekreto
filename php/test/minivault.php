@@ -504,6 +504,17 @@ testcase('rekeykeepstheiterationcountunlessgivenone', function (): void {
     same(1500, recordof($vault->file(), 'master')['iters']);
 });
 
+testcase('rekeytakesawholecounthoweveritwaswritten', function (): void {
+    $vault = fresh();
+
+    foreach ([[1000.0, 1000], [1e3, 1000], [0.0, 1200], [-0.0, 1200]] as [$iterations, $rounds]) {
+        $vault->rekey('before', ['iterations' => 1200]);
+        $vault->rekey('after', ['iterations' => $iterations]);
+        same($rounds, recordof($vault->file(), 'master')['iters'], var_export($iterations, true));
+        same([], openas($vault->file(), null, 'after')->list(), var_export($iterations, true));
+    }
+});
+
 testcase('rekeyrefusesabadpassphraseoriterationcount', function (): void {
     $vault = fresh();
     $vault->set('api.token', 'tok01');
@@ -515,7 +526,7 @@ testcase('rekeyrefusesabadpassphraseoriterationcount', function (): void {
     same($nopass, refusal(fn() => $vault->rekey(42)));
 
     $badrounds = 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295';
-    foreach ([-1, 1.5, 2 ** 32, NAN, '1000', true, 1000.0] as $iterations) {
+    foreach ([-1, 1.5, 2 ** 32, NAN, '1000', true, -1.0, 4294967296.0, INF] as $iterations) {
         same($badrounds, refusal(fn() => $vault->rekey('new-master', ['iterations' => $iterations])),
              var_export($iterations, true));
     }

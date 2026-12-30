@@ -450,6 +450,15 @@ class TestMiniVault(MiniVaultCase):
         vault.rekey('fifth', {})
         self.assertEqual(1500, recordof(vault.file, MASTERKEY)['iters'])
 
+    def test_rekey_takes_a_whole_count_however_it_was_written(self):
+        vault = self.fresh()
+
+        for iterations, rounds in [(1000.0, 1000), (1e3, 1000), (0.0, 1200), (-0.0, 1200)]:
+            vault.rekey('before', {'iterations': 1200})
+            vault.rekey('after', {'iterations': iterations})
+            self.assertEqual(rounds, recordof(vault.file, MASTERKEY)['iters'], repr(iterations))
+            self.assertEqual([], self.openas(vault.file, None, 'after').list(), repr(iterations))
+
     def test_rekey_refuses_a_bad_passphrase_or_iteration_count_and_changes_nothing(self):
         vault = self.fresh()
         vault.set('api.token', 'tok01')
@@ -462,7 +471,8 @@ class TestMiniVault(MiniVaultCase):
 
         badrounds = ('sekreto: minivault: rekey iterations must be a whole number '
                      'from 1 to 4294967295')
-        for iterations in [-1, 1.5, 2 ** 32, float('nan'), '1000', True]:
+        for iterations in [-1, 1.5, 2 ** 32, float('nan'), '1000', True,
+                           -1.0, 4294967296.0, float('inf')]:
             self.assertEqual(badrounds,
                              self.refusal(vault.rekey, 'new-master', {'iterations': iterations}),
                              repr(iterations))

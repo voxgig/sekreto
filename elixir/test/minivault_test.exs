@@ -544,6 +544,27 @@ rekeyrounds = fn ->
   MiniVaultTest.same(1500, rounds.(), "empty options")
 end
 
+rekeywhole = fn ->
+  vault = fresh.()
+
+  Enum.each([{1000.0, 1000}, {1.0e3, 1000}, {0.0, 1200}, {-0.0, 1200}], fn {iterations, rounds} ->
+    MV.rekey(vault, "before", %{"iterations" => 1200})
+    MV.rekey(vault, "after", %{"iterations" => iterations})
+
+    MiniVaultTest.same(
+      rounds,
+      recordof.(MV.file(vault), "master")["iters"],
+      "iterations #{inspect(iterations)}"
+    )
+
+    MiniVaultTest.same(
+      [],
+      MV.list(openas.(MV.file(vault), nil, "after")),
+      "opens, #{inspect(iterations)}"
+    )
+  end)
+end
+
 rekeyrefuses = fn ->
   vault = fresh.()
   MV.set(vault, "api.token", "tok01")
@@ -558,7 +579,7 @@ rekeyrefuses = fn ->
     "sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295"
 
   # No NaN: the BEAM has none to pass.
-  Enum.each([-1, 1.5, 4_294_967_296, "1000"], fn iterations ->
+  Enum.each([-1, 1.5, 4_294_967_296, "1000", -1.0, 4_294_967_296.0], fn iterations ->
     MiniVaultTest.same(
       badrounds,
       MiniVaultTest.refused(fn -> MV.rekey(vault, "new-master", %{"iterations" => iterations}) end),
@@ -1279,6 +1300,7 @@ state = MiniVaultTest.testcase("rekeykeeps", rekeykeeps, state)
 state = MiniVaultTest.testcase("rekeyothers", rekeyothers, state)
 state = MiniVaultTest.testcase("rekeysalt", rekeysalt, state)
 state = MiniVaultTest.testcase("rekeyrounds", rekeyrounds, state)
+state = MiniVaultTest.testcase("rekeywhole", rekeywhole, state)
 state = MiniVaultTest.testcase("rekeyrefuses", rekeyrefuses, state)
 state = MiniVaultTest.testcase("rekeywrong", rekeywrong, state)
 state = MiniVaultTest.testcase("rekeyhandle", rekeyhandle, state)

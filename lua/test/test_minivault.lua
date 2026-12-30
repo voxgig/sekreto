@@ -789,6 +789,18 @@ local function rekeykeepstheiterationcount()
   same(recordof(v:file(), 'master').iters, 1500, 'empty options')
 end
 
+local function rekeytakesawholecount()
+  local v = fresh()
+
+  for _, row in ipairs({ { 1000.0, 1000 }, { 1e3, 1000 }, { 0.0, 1200 }, { -0.0, 1200 } }) do
+    local iterations, rounds = row[1], row[2]
+    v:rekey('before', { iterations = 1200 })
+    v:rekey('after', { iterations = iterations })
+    same(recordof(v:file(), 'master').iters, rounds, 'iterations ' .. tostring(iterations))
+    same(#openas(v:file(), nil, 'after'):list(), 0, 'opens, ' .. tostring(iterations))
+  end
+end
+
 local function rekeyrefusesbadarguments()
   local v = fresh()
   v:set('api.token', 'tok01')
@@ -800,7 +812,7 @@ local function rekeyrefusesbadarguments()
   same(refusal('number', function() v:rekey(42) end), nopass, 'not text')
 
   local badrounds = 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295'
-  for _, iterations in ipairs({ -1, 1.5, 2 ^ 32, 1 << 32, 0 / 0, '1000', true, 1000.0 }) do
+  for _, iterations in ipairs({ -1, 1.5, 2 ^ 32, 1 << 32, 0 / 0, '1000', true, -1.0, math.huge }) do
     same(refusal(tostring(iterations), function()
       v:rekey('new-master', { iterations = iterations })
     end), badrounds, 'iterations ' .. tostring(iterations))
@@ -1097,6 +1109,7 @@ testcase('rekeykeeps', rekeykeepstheroleandeverysecret)
 testcase('rekeyothers', rekeyleaveseveryotherkey)
 testcase('rekeysalt', rekeydrawsafreshsalt)
 testcase('rekeyrounds', rekeykeepstheiterationcount)
+testcase('rekeywhole', rekeytakesawholecount)
 testcase('rekeyrefuses', rekeyrefusesbadarguments)
 testcase('rekeywrong', rekeythroughawrongpassphrase)
 testcase('rekeyhandle', ahandlekeepsworkingafteritsownrekey)
