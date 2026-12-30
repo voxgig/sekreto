@@ -385,6 +385,36 @@
       (same "tok01" (mv/vaultget opened "api.token") "api.token")
       (same "master" (get (mv/vaultopen opened) "key") "key"))))
 
+(defn aroundcountisawholenumberornonegiven []
+  (let [asked (fn [path iterations] {:file path :passphrase MASTER :iterations iterations})]
+    (doseq [iterations [nil 0 "" false Double/NaN]]
+      (let [path (vaultpath)]
+        (mv/createvault (asked path iterations))
+        (same 210000 (:iters (first (keyrecords path))) (str "none given: " (pr-str iterations)))))
+
+    (doseq [[iterations rounds] [[1 1] [2 2] [1000 1000] [1000.0 1000]]]
+      (let [path (vaultpath)]
+        (mv/createvault (asked path iterations))
+        (same rounds (:iters (first (keyrecords path))) (str "a count of " (pr-str iterations)))))
+
+    (doseq [[iterations shown] [[1.5 "1.5"] ["5" "\"5\""] ["five" "\"five\""] [true "true"]
+                                [[1000] "[1000]"] [-1 "-1"] [2147483648 "2147483648"]
+                                [4294967295 "4294967295"] [4294967297 "4294967297"]
+                                [1e21 "1.0E21"]]]
+      (let [path (vaultpath)
+            want (str "sekreto: minivault: unusable round count: " shown)]
+        (same want (refused #(mv/createvault (asked path iterations))) (str "create " shown))
+        (same want
+              (refused #(mv/vaultlist (mv/openvault (assoc (asked path iterations) :create true))))
+              (str "a store that creates " shown))
+        (same false (.exists (File. ^String path)) (str "no file of " shown))))
+
+    (let [vault (fresh)]
+      (same "sekreto: minivault: unusable round count: 1.5"
+            (refused #(mv/vaultgrant vault {:key "ci" :passphrase "ci-phrase"
+                                            :names ["api.token"] :iterations 1.5}))
+            "grant"))))
+
 (defn createmakesthefileonlywhenasked []
   (let [path (vaultpath)
         refuses (mv/openvault {:file path :passphrase MASTER :iterations ROUNDS})]
@@ -759,6 +789,7 @@
   (testcase "concurrent" twohandleswritingatoncelosenothing)
   (testcase "emptykey" anemptykeymeansthemasterkey)
   (testcase "createflag" createmakesthefileonlywhenasked)
+  (testcase "roundcount" aroundcountisawholenumberornonegiven)
   (testcase "longkeyid" akeyidlongerthantheformatallowsisrefused)
   (testcase "infocopy" theinfoacallergetscannotchangewhatthekeymaydo)
   (testcase "revokedcached" arevokedkeystopsreading)

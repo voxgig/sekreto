@@ -266,6 +266,39 @@ fn hexunit(chars: &[char], at: usize) -> Option<u32> {
     u32::from_str_radix(&digits, 16).ok()
 }
 
+/// JSON's own grammar for a number. `str::parse` reads more: "+1", "01",
+/// "1." and ".5".
+fn isnumber(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| bytes[from..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let mut at = usize::from(Some(&b'-') == bytes.first());
+
+    let whole = digits(at);
+    if 0 == whole || (1 < whole && b'0' == bytes[at]) {
+        return false;
+    }
+    at += whole;
+
+    if Some(&b'.') == bytes.get(at) {
+        let part = digits(at + 1);
+        if 0 == part {
+            return false;
+        }
+        at += 1 + part;
+    }
+
+    if matches!(bytes.get(at), Some(b'e' | b'E')) {
+        at += 1 + usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
+        let power = digits(at);
+        if 0 == power {
+            return false;
+        }
+        at += power;
+    }
+
+    bytes.len() == at
+}
+
 fn number(chars: &[char], at: &mut usize) -> Option<Json> {
     let start = *at;
 
@@ -274,6 +307,10 @@ fn number(chars: &[char], at: &mut usize) -> Option<Json> {
     }
 
     let text: String = chars[start..*at].iter().collect();
+
+    if !isnumber(&text) {
+        return None;
+    }
 
     // Reject non-finite results: `1e999` parses to f64::INFINITY, which
     // later panics Duration::from_secs_f64 when it lands in a token-expiry
@@ -321,5 +358,28 @@ mod tests {
         }
 
         assert!(parse(r#""\ud83d\u00""#).is_none());
+    }
+
+    #[test]
+    fn a_number_that_is_not_jsons_is_refused() {
+        let refused = [
+            "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-",
+            "+", ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+            "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+        ];
+        let read = [
+            ("0", 0.0), ("-0", 0.0), ("10", 10.0), ("-1", -1.0), ("0.5", 0.5), ("-0.5", -0.5),
+            ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0),
+        ];
+
+        for text in refused {
+            assert!(parse(text).is_none(), "{} was read", text);
+        }
+
+        for (text, want) in read {
+            assert_eq!(parse(text), Some(Json::Num(want)), "{}", text);
+        }
+
+        assert!(parse("[0,10,0.5]").is_some());
     }
 }

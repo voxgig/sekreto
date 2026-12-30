@@ -164,6 +164,10 @@ public final class Minivault {
 
   /** The key-encryption key a passphrase unwraps a ring with. */
   static byte[] kek(String passphrase, byte[] salt, int iters) {
+    if (iters < 1) {
+      throw fail("unusable round count: " + iters);
+    }
+
     try {
       SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
       return factory
@@ -1429,6 +1433,26 @@ public final class Minivault {
     return providerof(openvault(options));
   }
 
+  /**
+   * The round count a spec asks for: the default where it gives none, as the canonical's {@code ||}
+   * reads none, and -1, which the vault refuses, for whatever is not a whole number a stretch runs.
+   */
+  static int roundsof(Object asked) {
+    if (null == asked || Boolean.FALSE.equals(asked) || "".equals(asked)) {
+      return ITERATIONS;
+    }
+    if (!(asked instanceof Number)) {
+      return -1;
+    }
+
+    double held = ((Number) asked).doubleValue();
+    if (0 == held || Double.isNaN(held)) {
+      return ITERATIONS;
+    }
+
+    return 1 <= held && held <= Integer.MAX_VALUE && Math.floor(held) == held ? (int) held : -1;
+  }
+
   /** The vault options a provider spec describes. */
   static Options vaultoptions(Map<String, Object> spec) {
     Options out = new Options();
@@ -1437,10 +1461,7 @@ public final class Minivault {
     out.passphrase(Support.textor(spec.get("passphrase"), ""));
     out.create(Boolean.TRUE.equals(spec.get("create")));
 
-    Object iterations = spec.get("iterations");
-    if (iterations instanceof Number) {
-      out.iterations(((Number) iterations).intValue());
-    }
+    out.iterations(roundsof(spec.get("iterations")));
     return out;
   }
 

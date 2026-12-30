@@ -150,7 +150,7 @@ class HashicorpProvider implements Provider
             throw new SekretoError('sekreto: hashicorp login failed: ' . $status . ': ' . $url);
         }
 
-        $lease = (float) ($answer['auth']['lease_duration'] ?? 0);
+        $lease = lifetime($answer['auth']['lease_duration'] ?? 0);
         $this->renewat = 0 < $lease ? microtime(true) + max($lease - 60, 1) : INF;
 
         return (string) $got;

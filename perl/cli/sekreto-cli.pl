@@ -77,7 +77,8 @@ sub chainfor {
         addr           => $ENV{VAULT_ADDR} || '',
         token          => $ENV{VAULT_TOKEN} || '',
         mount          => $ENV{VAULT_MOUNT},
-        kv             => $ENV{VAULT_KV} ? 0 + $ENV{VAULT_KV} : undef,
+        # As the canonical's parseInt(text, 10) reads it: undef when it holds no number.
+        kv => ( ( $ENV{VAULT_KV} // '' ) =~ /\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/ ? 0 + $1 : undef ),
         vaultnamespace => $ENV{VAULT_NAMESPACE},
         auth           => $ENV{VAULT_AUTH}
         ? {

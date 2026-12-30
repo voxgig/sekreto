@@ -29,6 +29,7 @@
             [voxgig.plugin.host :as host]
             [voxgig.plugin.types :as plugintypes]
             [voxgig.sekreto :as sekreto]
+            [voxgig.sekreto.json :as json]
             [voxgig.sekreto.provider :as provider]
             [voxgig.sekreto.plugins :as plugins]
             [voxgig.sekreto.plugins.hashicorp :refer [hashicorp]]
@@ -384,6 +385,21 @@
       (sekreto/tryget secrets "api.token")
       (finally (sekreto/close secrets)))))
 
+;; No spec case reaches the JSON reader, so it is asked here. What
+;; JSON.parse refuses is refused, alone and inside a store's answer.
+(defn anumberthatisnotjsonsisrefused []
+  (doseq [text ["+1" "01" "-01" "00" "1." "-1." ".5" "-.5" "+.5" "1.e2" "1e" "1e+" "-" "+" "."
+                "0x10" "[01]" "[1.]" "[.5]" "[+1]" "[1,]" "[-]" "{\"a\":01}"
+                "{\"data\":{\"data\":{\"token\":01}}}" "NaN" "Infinity" "-Infinity"]]
+    (same true (json/none? (json/parse text)) text))
+
+  (doseq [[text want] [["0" 0.0] ["-0" 0.0] ["10" 10.0] ["-1" -1.0] ["0.5" 0.5] ["-0.5" -0.5]
+                       ["1e2" 100.0] ["1E+2" 100.0] ["1.5e-3" 0.0015] ["0e0" 0.0]]]
+    (let [got (json/parse text)]
+      (same true (and (number? got) (== want got)) (str text ", read as " (pr-str got)))))
+
+  (same [0.0 10.0 0.5] (json/parse "[0,10,0.5]") "[0,10,0.5]"))
+
 ;; A store the system would not let the port reach could not answer, and
 ;; that is a failure however far above the file the refusal was. A store
 ;; under a plain file is absent, and so is one in a folder that is not there.
@@ -456,6 +472,7 @@
   (testcase "fullsetondemand" thefullsetisloadedondemand)
   (testcase "namespaceasplugin" anamespacepassedasapluginisrefused)
   (testcase "unreachedstore" astorethatcannotbereachedfails)
+  (testcase "jsonnumber" anumberthatisnotjsonsisrefused)
 
   (println (str "\n" @PASSCOUNT " passed, " @FAILCOUNT " failed"))
 

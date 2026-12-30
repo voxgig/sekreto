@@ -630,6 +630,45 @@ class TestMiniVault < Minitest::Test
     assert_equal 'master', opened.open['key']
   end
 
+  def test_a_round_count_is_a_whole_number_or_none_given_and_any_other_makes_no_vault
+    asked = lambda do |path, iterations|
+      { 'file' => path, 'passphrase' => MASTER, 'iterations' => iterations }
+    end
+
+    [nil, 0, '', false, Float::NAN].each do |iterations|
+      path = vaultpath
+      VoxgigSekreto.createvault(asked.call(path, iterations))
+      assert_equal 210_000, keyrecords(path)[0]['iters'], iterations.inspect
+    end
+
+    [[1, 1], [2, 2], [1000, 1000], [1000.0, 1000]].each do |iterations, rounds|
+      path = vaultpath
+      VoxgigSekreto.createvault(asked.call(path, iterations))
+      assert_equal rounds, keyrecords(path)[0]['iters'], iterations.inspect
+    end
+
+    refused = [[1.5, '1.5'], ['5', '"5"'], ['five', '"five"'], [true, 'true'],
+               [[1000], '[1000]'], [{ 'a' => 1 }, '{"a":1}'], [-1, '-1'],
+               [2_147_483_648, '2147483648'], [4_294_967_295, '4294967295'],
+               [4_294_967_297, '4294967297'], [1e21, '1000000000000000000000']]
+    refused.each do |iterations, shown|
+      want = 'sekreto: minivault: unusable round count: ' + shown
+      path = vaultpath
+
+      assert_equal want, refusal { VoxgigSekreto.createvault(asked.call(path, iterations)) }, shown
+      lazy = VoxgigSekreto.openvault(asked.call(path, iterations).merge('create' => true))
+      assert_equal want, refusal { lazy.list }, shown
+      refute File.exist?(path), shown
+    end
+
+    vault = fresh
+    before = File.binread(vault.file)
+    assert_equal 'sekreto: minivault: unusable round count: 1.5',
+                 refusal { vault.grant('key' => 'ci', 'passphrase' => 'reader-pass',
+                                       'names' => ['api.token'], 'iterations' => 1.5) }
+    assert_equal before, File.binread(vault.file)
+  end
+
   def test_create_makes_the_file_and_only_when_asked
     path = vaultpath
 

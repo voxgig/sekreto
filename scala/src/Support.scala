@@ -164,6 +164,17 @@ def optionsof(spec: ProviderSpec): Value =
     ),
   )
 
+/** The round count a document asks for: none where it gives none, as the canonical's `||`
+  * reads none, and -1, which the vault refuses, for whatever is not a whole number a stretch
+  * runs.
+  */
+private def roundsof(asked: Option[Any]): Option[Int] = asked match
+  case None | Some(voxgig.plugin.VNull) | Some(VBool(false)) | Some(VStr("")) => None
+  case Some(VNum(held)) if 0.0 == held || held.isNaN => None
+  case Some(VNum(held)) if 1.0 <= held && held <= Int.MaxValue && held.floor == held =>
+    Some(held.toInt)
+  case _ => Some(-1)
+
 /** Plugin instance options as a ProviderSpec. */
 def specof(options: Value): ProviderSpec =
   val values = options.get("values").collect:
@@ -228,7 +239,7 @@ def specof(options: Value): ProviderSpec =
     path = optstr(options, "path"),
     passphrase = optstr(options, "passphrase"),
     vaultkey = optstr(options, "vaultkey"),
-    iterations = options.get("iterations").flatMap(_.asDouble).map(_.toInt),
+    iterations = roundsof(options.get("iterations")),
     create = options.get("create").collect { case VBool(value) => value },
     refuse = options.get("refuse").collect { case VOpaque(found: Refuse) => found },
   )

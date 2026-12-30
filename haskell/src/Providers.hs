@@ -627,6 +627,19 @@ providerplugin kind make =
       _ <- takeprovider (vget exported providerexport)
       pure ()
 
+-- | The round count a document asks for: none where it gives none, as the
+-- canonical's @||@ reads none, and -1, which the vault refuses, for
+-- whatever is not a whole number a stretch runs.
+roundsof :: Value -> Maybe Int
+roundsof VNull = Nothing
+roundsof (VBool False) = Nothing
+roundsof (VStr "") = Nothing
+roundsof (VNum held)
+  | held == 0 || isNaN held = Nothing
+  | 1 <= held && held <= 2147483647 && held == fromIntegral (truncate held :: Int) =
+      Just (truncate held)
+roundsof _ = Just (-1)
+
 -- | A 'ProviderSpec' read back off a plugin instance's options map - the
 -- shape 'optionsof' produced, and the shape a config document would.
 specof :: Value -> ProviderSpec
@@ -668,7 +681,7 @@ specof options =
       specpath = text "path",
       specpassphrase = text "passphrase",
       specvaultkey = text "vaultkey",
-      speciterations = num "iterations",
+      speciterations = roundsof (vget options "iterations"),
       speccreate = flag "create",
       speckvjson = kvwritten
     }
@@ -685,7 +698,6 @@ specof options =
       VNull -> text "kvjson"
       got -> maybe (renderJson got) (const (text "kvjson")) kvwhole
 
-    num key = let got = vget options key in if isNum got then Just (round (asNum got)) else Nothing
     flag key = let got = vget options key in isBool got && asBool got
 
     held = vget options "values"

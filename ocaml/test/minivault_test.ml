@@ -630,6 +630,29 @@ let anemptykeymeansthemasterkey () =
   same "api.token" "tok01" (valueof opened "api.token");
   same "key" "master" (Minivault.opened opened).Minivault.key
 
+(* A count below one, or past what a stretch runs, is refused where a key
+   would be made, and makes no vault. *)
+let anunusableroundcountmakesnovault () =
+  List.iter
+    (fun iterations ->
+      let where = vaultpath () in
+      let want = Printf.sprintf "sekreto: minivault: unusable round count: %d" iterations in
+      let asked = { (vaultopts where "" master) with oiterations = iterations; ocreate = true } in
+
+      same "create" want (refusal "create" (fun () -> ignore (Minivault.createvault asked)));
+      same "a store that creates" want
+        (refusal "a store that creates" (fun () ->
+             ignore (Minivault.get (Minivault.openvault asked) "api.token")));
+      truth "no file" (not (Sys.file_exists where)))
+    [ -1; -1000; 2147483648 ];
+
+  let v = fresh () in
+  same "grant" "sekreto: minivault: unusable round count: -1"
+    (refusal "grant" (fun () ->
+         ignore
+           (Minivault.grant v
+              { (grantof "ci" "ci-passphrase" [ "api.token" ] false) with giterations = -1 })))
+
 let createmakesthefileonlywhenasked () =
   let where = vaultpath () in
 
@@ -934,6 +957,7 @@ let () =
   testcase "needsfile" avaultneedsafileandapassphrase;
   testcase "emptykey" anemptykeymeansthemasterkey;
   testcase "createflag" createmakesthefileonlywhenasked;
+  testcase "roundcount" anunusableroundcountmakesnovault;
   testcase "longkeyid" akeyidlongerthantheformatallows;
   testcase "infocopy" theinfoacallergetscannotchangewhatthekeymaydo;
   testcase "revokedcached" arevokedkeystopsreading;

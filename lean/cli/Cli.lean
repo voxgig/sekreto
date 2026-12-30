@@ -39,6 +39,17 @@ private def envor (name fallback : String) : IO String := do
   let value ← getenv name
   return (if value.isEmpty then fallback else value)
 
+/-- VAULT_KV as the canonical's parseInt(text, 10) reads it: whether a minus
+stands before the number, and its size. None when it holds no number. -/
+def kvof (text : String) : Option (Bool × Nat) :=
+  let rest := text.toList.dropWhile (fun ch => ' ' == ch || ('\t' ≤ ch && ch ≤ '\r'))
+  let (negative, rest) := match rest with
+    | '-' :: more => (true, more)
+    | '+' :: more => (false, more)
+    | more => (false, more)
+  let digits := rest.takeWhile (fun ch => '0' ≤ ch && ch ≤ '9')
+  (String.mk digits).toNat?.map (fun size => (negative, size))
+
 /-- The chain a `--source` names. An empty environment value is absent. -/
 def chainfor (source : String) : IO (List ProviderSpec) := do
   let envspec : ProviderSpec := { kind := "env", «prefix» := ← getenv "SEKRETO_PREFIX" }
@@ -53,12 +64,19 @@ def chainfor (source : String) : IO (List ProviderSpec) := do
     roleid := ← getenv "VAULT_ROLE_ID",
     secretid := ← getenv "VAULT_SECRET_ID" }
 
+  let vaultkv := kvof (← getenv "VAULT_KV")
+
   let hashicorpspec : ProviderSpec := {
     kind := "hashicorp",
     addr := ← getenv "VAULT_ADDR",
     token := ← getenv "VAULT_TOKEN",
     mount := ← getenv "VAULT_MOUNT",
-    kv := (← getenv "VAULT_KV").toNat?,
+    kv := match vaultkv with
+      | some (false, size) => some size
+      | _ => none,
+    kvjson := match vaultkv with
+      | some (true, size) => if 0 == size then "" else s!"-{size}"
+      | _ => "",
     vaultnamespace := ← getenv "VAULT_NAMESPACE",
     auth := if method.isEmpty then none else some authspec }
 

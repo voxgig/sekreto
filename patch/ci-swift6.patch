@@ -1,0 +1,80 @@
+From 1a2b4b2e7b8e36286ea3de04e3e58d7142a24e1d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 19:17:25 +0000
+Subject: [PATCH] ci: the swift lane builds the port in Swift 6's language mode
+ (#76)
+
+The conformance lane installs Swift 5.10.1, which has no Swift 6
+language mode, so the six target that make test-swift runs built
+nothing there and said so. The lane now installs a second Swift, 6.4.3
+for the runner's own release, off PATH, and a step after Test builds
+the six target with it. The step fails if the target says it was
+skipped.
+
+The suite goes on running with 5.10.1, and the integration and
+real-stores jobs are as they were.
+
+Fixes #76
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MCLq6Q1yMNy7PTvQ4zwDJs
+---
+ .github/workflows/ci.yml | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 7e83a9f..2e49106 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -33,6 +33,9 @@ env:
+   SCALA_VERSION: '3.4.2'
+   CLOJURE_VERSION: '1.12.0.1530'
+   SWIFT_VERSION: '5.10.1'
++  # A second Swift, for the conformance lane's Swift 6 build alone: 5.10
++  # has no Swift 6 language mode.
++  SWIFT6_VERSION: '6.4.3'
+ 
+ jobs:
+   omni-isolation:
+@@ -281,6 +284,20 @@ jobs:
+           sudo mkdir -p /opt/swift
+           sudo tar xzf /tmp/swift.tar.gz -C /opt/swift --strip-components=1
+           echo /opt/swift/usr/bin >> "$GITHUB_PATH"
++      # `make test-swift` runs the suite with the Swift above, and its `six`
++      # target builds nothing there. This one is kept off PATH and named
++      # to that target alone, in the step after Test. swift.org builds 6.x
++      # for the runner's own release, so the URL is made from
++      # /etc/os-release, as voxgig/plugin's CI makes it.
++      - name: Setup Swift 6
++        if: matrix.lang == 'swift'
++        run: |
++          release=$(. /etc/os-release && echo "$VERSION_ID")
++          curl -sSLf --retry 3 -o /tmp/swift6.tar.gz \
++            "https://download.swift.org/swift-${SWIFT6_VERSION}-release/ubuntu${release//./}/swift-${SWIFT6_VERSION}-RELEASE/swift-${SWIFT6_VERSION}-RELEASE-ubuntu${release}.tar.gz"
++          sudo mkdir -p /opt/swift6
++          sudo tar xzf /tmp/swift6.tar.gz -C /opt/swift6 --strip-components=1
++          /opt/swift6/usr/bin/swiftc --version
+       # Dart from Google's APT repository, not the dart-archive bucket -- see
+       # the fuller note on the integration job's copy of this step. The
+       # bucket URL the SDK docs give answered 404 for every version tried
+@@ -420,6 +437,17 @@ jobs:
+           PLUGIN_HOME: ${{ github.workspace }}/.plugin
+         run: make test-${{ matrix.lang }}
+ 
++      # The target passes where the compiler has no Swift 6 mode, and says
++      # that it built nothing, so the step reads what it said.
++      - name: Swift 6 language mode
++        if: matrix.lang == 'swift'
++        env:
++          PLUGIN_HOME: ${{ github.workspace }}/.plugin
++        run: |
++          set -o pipefail
++          make -C swift six SWIFTC=/opt/swift6/usr/bin/swiftc | tee /tmp/six.log
++          grep -q "build in Swift 6's language mode" /tmp/six.log
++
+   integration:
+     name: integration
+     runs-on: ubuntu-latest
+-- 
+2.43.0
+

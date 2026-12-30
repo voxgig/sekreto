@@ -45,7 +45,7 @@ module VoxgigSekreto
         raise SekretoError, 'sekreto: infisical login failed: ' + status.to_s
       end
 
-      expires = body['expiresIn'].to_f
+      expires = VoxgigSekreto.lifetime(body['expiresIn'])
       @renewat = 0 < expires ? Time.now.to_f + [expires - 60, 1].max : Float::INFINITY
 
       got.to_s

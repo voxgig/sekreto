@@ -147,6 +147,7 @@ internal static class Program
         TestCase("awsparam", () => R.RunSet(R.Set("awsparam"), AWSPARAM));
         TestCase("parsedotenv", () => R.RunSet(R.Set("parsedotenv"), PARSEDOTENV));
         TestCase("resolve", () => R.RunSet(R.Set("resolve"), RESOLVE));
+        TestCase("nulloption", () => R.RunSetFlags(R.Set("nulloption"), Flags.NoNull(), RESOLVE));
         TestCase("trysecret", () => R.RunSet(R.Set("trysecret"), TRYSECRET));
         TestCase("sources", () => R.RunSet(R.Set("sources"), SOURCES));
         TestCase("stores", () => R.RunSet(R.Set("stores"), STORES));

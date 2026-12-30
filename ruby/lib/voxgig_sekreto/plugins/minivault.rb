@@ -63,6 +63,9 @@ module VoxgigSekreto
     # The format holds a key's round count as a u32.
     ITERMAX = 0xffffffff
 
+    # The most rounds a stretch runs: the canonical's limit, which is node's.
+    STRETCHMAX = 0x7fffffff
+
     # The key id a vault gets when a caller names none.
     MASTERKEY = 'master'
 
@@ -116,8 +119,32 @@ module VoxgigSekreto
 
   # The key-encryption key a passphrase unwraps a ring with.
   def minivaultkek(passphrase, salt, iters)
-    OpenSSL::PKCS5.pbkdf2_hmac(passphrase, salt, iters, MiniVaultFormat::KEYLEN,
+    OpenSSL::PKCS5.pbkdf2_hmac(passphrase, salt, minivaultrounds(iters), MiniVaultFormat::KEYLEN,
                                OpenSSL::Digest.new('SHA256'))
+  end
+
+  # `asked || fallback` as JavaScript reads it: the fallback for nil,
+  # false, 0, NaN and empty text.
+  def minivaultroundsor(asked, fallback)
+    none = asked.nil? || asked == false || asked == '' ||
+           (asked.is_a?(Numeric) && (asked.zero? || (asked.is_a?(Float) && asked.nan?)))
+    none ? fallback : asked
+  end
+
+  # The count a stretch runs: a whole number from 1 to STRETCHMAX, which
+  # is what JSON's 1000.0 is too.
+  def minivaultrounds(iters)
+    whole = iters.is_a?(Float) && iters.finite? && iters == iters.floor ? iters.to_i : iters
+    unless whole.is_a?(Integer) && whole >= 1 && whole <= MiniVaultFormat::STRETCHMAX
+      minivaultfail('unusable round count: ' + minivaultshown(whole))
+    end
+    whole
+  end
+
+  def minivaultshown(value)
+    JSON.generate(value)
+  rescue StandardError
+    value.inspect
   end
 
   # The key one named secret's value is encrypted with.
@@ -327,6 +354,7 @@ module VoxgigSekreto
 
   # A new vault: one master key, no secrets.
   def minivaultnew(keyid, passphrase, iterations)
+    iterations = minivaultrounds(iterations)
     root = minivaultrandom(MiniVaultFormat::KEYLEN)
     salt = minivaultrandom(MiniVaultFormat::SALTLEN)
 
@@ -429,7 +457,7 @@ module VoxgigSekreto
       want = opts['key']
       @keyid = want.nil? || want.to_s.empty? ? MiniVaultFormat::MASTERKEY : want
       @passphrase = opts['passphrase']
-      @iterations = opts['iterations'] || MiniVaultFormat::ITERATIONS
+      @iterations = VoxgigSekreto.minivaultroundsor(opts['iterations'], MiniVaultFormat::ITERATIONS)
       @create = opts['create'] == true
 
       VoxgigSekreto.minivaultfail('a vault needs a file') unless @file.is_a?(String) && !@file.empty?
@@ -615,7 +643,7 @@ module VoxgigSekreto
 
         write = spec['write'] == true
         vault['keys'].push(sealkey(root, spec['key'], spec['passphrase'],
-                                   spec['iterations'] || @iterations,
+                                   VoxgigSekreto.minivaultroundsor(spec['iterations'], @iterations),
                                    { 'v' => MiniVaultFormat::FORMAT, 'write' => write,
                                      'grants' => grants },
                                    { 'v' => MiniVaultFormat::FORMAT, 'master' => false,
@@ -853,6 +881,7 @@ module VoxgigSekreto
     end
 
     def sealkey(root, id, phrase, iters, ring, meta)
+      iters = VoxgigSekreto.minivaultrounds(iters)
       salt = VoxgigSekreto.minivaultrandom(MiniVaultFormat::SALTLEN)
       {
         'id' => id,
@@ -925,7 +954,7 @@ module VoxgigSekreto
     # steps, and `minivaultputnew` refuses an existing file in ONE.
     minivaultputnew(opts['file'],
                     minivaultnew(keyid, opts['passphrase'],
-                                 opts['iterations'] || MiniVaultFormat::ITERATIONS))
+                                 minivaultroundsor(opts['iterations'], MiniVaultFormat::ITERATIONS)))
 
     openvault(opts)
   end

@@ -43,6 +43,13 @@
   (let [value (env name)]
     (if (or (nil? value) (= "" value)) fallback value)))
 
+(defn- kvof
+  "VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it
+  holds no number."
+  [text]
+  (when-let [[_ digits] (re-find #"^[ \t\n\x0B\f\r]*([+-]?[0-9]+)" (or text ""))]
+    (long (max Long/MIN_VALUE (min Long/MAX_VALUE (bigint digits))))))
+
 (defn- chainfor [source]
   (let [envspec {:kind "env" :prefix (env "SEKRETO_PREFIX")}
         dotenvspec {:kind "dotenv" :file (envor "SEKRETO_DOTENV" ".env")}
@@ -52,7 +59,7 @@
                        :addr (envor "VAULT_ADDR" "")
                        :token (envor "VAULT_TOKEN" "")
                        :mount (env "VAULT_MOUNT")
-                       :kv (some-> (env "VAULT_KV") parse-long)
+                       :kv (kvof (env "VAULT_KV"))
                        :vaultnamespace (env "VAULT_NAMESPACE")
                        :auth (when-let [method (env "VAULT_AUTH")]
                                (when (not= "" method)

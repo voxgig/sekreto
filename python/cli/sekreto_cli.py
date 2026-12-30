@@ -18,6 +18,7 @@
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -40,6 +41,12 @@ from voxgig_sekreto.plugins import ALL  # noqa: E402
 LANG = 'python'
 
 
+def kvof(text):
+    """VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it
+    holds no number."""
+    found = re.match(r'[ \t\n\x0b\f\r]*([+-]?[0-9]+)', text or '')
+    return int(found.group(1)) if found else None
+
 def chainfor(source):
     env = os.environ
 
@@ -52,7 +59,7 @@ def chainfor(source):
         'addr': env.get('VAULT_ADDR') or '',
         'token': env.get('VAULT_TOKEN') or '',
         'mount': env.get('VAULT_MOUNT'),
-        'kv': int(env['VAULT_KV']) if env.get('VAULT_KV') else None,
+        'kv': kvof(env.get('VAULT_KV')),
         'vaultnamespace': env.get('VAULT_NAMESPACE'),
         'auth': {
             'method': env.get('VAULT_AUTH'),

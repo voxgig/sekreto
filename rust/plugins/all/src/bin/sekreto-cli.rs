@@ -9,6 +9,27 @@ use voxgig_sekreto_plugins::all;
 
 const LANG: &str = "rust";
 
+/// VAULT_KV as the canonical's parseInt(text, 10) reads it: the version,
+/// or as JSON the number that a u32 cannot hold.
+fn kvof(text: &str) -> (u32, String) {
+    let rest = text.trim_start_matches(|ch: char| ' ' == ch || ('\t'..='\r').contains(&ch));
+    let (negative, rest) = match rest.strip_prefix('-') {
+        Some(left) => (true, left),
+        None => (false, rest.strip_prefix('+').unwrap_or(rest)),
+    };
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let size = digits.trim_start_matches('0');
+
+    if size.is_empty() {
+        return (0, String::new());
+    }
+
+    match size.parse::<u32>() {
+        Ok(kv) if !negative => (kv, String::new()),
+        _ => (0, format!("{}{}", if negative { "-" } else { "" }, size)),
+    }
+}
+
 fn envor(name: &str, fallback: &str) -> String {
     match env::var(name) {
         Ok(value) if !value.is_empty() => value,
@@ -64,11 +85,14 @@ fn chainfor(source: &str) -> Vec<ProviderSpec> {
         }),
     };
 
+    let (vaultkv, vaultkvjson) = kvof(&envor("VAULT_KV", ""));
+
     let hashicorpspec = ProviderSpec {
         addr: envor("VAULT_ADDR", ""),
         token: envor("VAULT_TOKEN", ""),
         mount: envor("VAULT_MOUNT", ""),
-        kv: envor("VAULT_KV", "").parse().unwrap_or(0),
+        kv: vaultkv,
+        kvjson: vaultkvjson,
         vaultnamespace: envor("VAULT_NAMESPACE", ""),
         auth: vaultauth,
         ..ProviderSpec::of("hashicorp")

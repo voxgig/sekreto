@@ -67,7 +67,7 @@ class InfisicalProvider implements Provider
             throw new SekretoError('sekreto: infisical login failed: ' . $status);
         }
 
-        $expires = (float) ($body['expiresIn'] ?? 0);
+        $expires = lifetime($body['expiresIn'] ?? 0);
         $this->renewat = 0 < $expires ? microtime(true) + max($expires - 60, 1) : INF;
 
         return (string) $got;

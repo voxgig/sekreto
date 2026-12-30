@@ -547,8 +547,8 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  /* `validname` is the only group with real JSON nulls among its inputs,
-   * so it is the only one run with nonull. */
+  /* `validname` and `nulloption` run with nonull: default flags rewrite a
+   * JSON null among the inputs to a marker. */
   rungroup(pack, "validname", subject_validname, omni_flags_nonull());
   rungroup(pack, "envkey", subject_envkey, omni_flags_default());
   rungroup(pack, "vaultref", subject_vaultref, omni_flags_default());
@@ -556,6 +556,7 @@ int main(int argc, char **argv) {
   rungroup(pack, "awsparam", subject_awsparam, omni_flags_default());
   rungroup(pack, "parsedotenv", subject_parsedotenv, omni_flags_default());
   rungroup(pack, "resolve", subject_resolve, omni_flags_default());
+  rungroup(pack, "nulloption", subject_resolve, omni_flags_nonull());
   rungroup(pack, "trysecret", subject_trysecret, omni_flags_default());
   rungroup(pack, "sources", subject_sources, omni_flags_default());
   rungroup(pack, "stores", subject_stores, omni_flags_default());

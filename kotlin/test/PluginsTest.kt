@@ -24,6 +24,7 @@
 
 import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.BUILTINS
+import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.KINDS
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.ProviderSpec
@@ -299,6 +300,29 @@ fun main(args: Array<String>) {
                 )
             },
         )
+    }
+
+    // A document's `iterations` is none given, a count a stretch runs, or
+    // -1, which the vault refuses.
+    testcase("a document's round count is a count or none") {
+        val cases = listOf(
+            "null" to null, "0" to null, "\"\"" to null, "false" to null,
+            "1" to 1, "1000" to 1000, "1000.0" to 1000, "2147483647" to 2147483647,
+            "1.5" to -1, "\"5\"" to -1, "\"five\"" to -1, "true" to -1, "[1000]" to -1,
+            "{\"a\":1}" to -1, "-1" to -1, "2147483648" to -1, "4294967297" to -1, "1e21" to -1,
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val bare = voxgig.plugin.Json.parse("{\"kind\":\"minivault\"}") as Map<String, Any?>
+        eq(null, specof(bare).iterations, "absent")
+
+        for ((written, want) in cases) {
+            @Suppress("UNCHECKED_CAST")
+            val document = voxgig.plugin.Json.parse(
+                "{\"kind\":\"minivault\",\"iterations\":$written}",
+            ) as Map<String, Any?>
+            eq(want, specof(document).iterations, written)
+        }
     }
 
     // A document's kv reaches the store's check as it was written, by
@@ -647,6 +671,31 @@ fun main(args: Array<String>) {
             Files.setPosixFilePermissions(shut, PosixFilePermissions.fromString("rwx------"))
             dir.toFile().deleteRecursively()
         }
+    }
+
+    // No spec case reaches the JSON reader, so it is asked here. What
+    // JSON.parse refuses is refused, alone and inside a store's answer.
+    testcase("a number that is not JSON's is refused") {
+        val refused = listOf(
+            "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-",
+            "+", ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+            "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+        )
+        val read = listOf(
+            "0" to 0.0, "-0" to 0.0, "10" to 10.0, "-1" to -1.0, "0.5" to 0.5, "-0.5" to -0.5,
+            "1e2" to 100.0, "1E+2" to 100.0, "1.5e-3" to 0.0015, "0e0" to 0.0,
+        )
+
+        for (text in refused) {
+            eq(null, Json.parse(text), text)
+        }
+
+        for ((text, want) in read) {
+            val got = Json.parse(text)
+            ok("$text, read as $got", got is Json.Num && want == got.value)
+        }
+
+        ok("[0,10,0.5]", Json.parse("[0,10,0.5]") is Json.Arr)
     }
 
     println("\n$passcount passed, $failcount failed")

@@ -154,6 +154,32 @@ plugin::V optionsof(const ProviderSpec& spec) {
   return out;
 }
 
+namespace {
+
+// The round count a document asks for: none where it gives none, as the
+// canonical's `||` reads none, and -1, which the vault refuses, for
+// whatever is not a whole number a stretch runs.
+std::optional<int> roundsof(const plugin::V& iterations) {
+  if (plugin::isnull(iterations)) return std::nullopt;
+  if (plugin::isbool(iterations)) {
+    return plugin::asbool(iterations) ? std::optional<int>(-1) : std::nullopt;
+  }
+  if (plugin::isstr(iterations)) {
+    return plugin::asstr(iterations).empty() ? std::nullopt : std::optional<int>(-1);
+  }
+  if (!plugin::isnum(iterations)) return -1;
+
+  const double held = plugin::asnum(iterations);
+  if (0.0 == held || held != held) return std::nullopt;
+
+  if (1.0 <= held && 2147483647.0 >= held && held == static_cast<double>(static_cast<int>(held))) {
+    return static_cast<int>(held);
+  }
+  return -1;
+}
+
+}  // namespace
+
 ProviderSpec specof(const plugin::V& options) {
   ProviderSpec spec;
 
@@ -191,8 +217,7 @@ ProviderSpec specof(const plugin::V& options) {
   spec.passphrase = strof(options, "passphrase");
   spec.vaultkey = strof(options, "vaultkey");
 
-  plugin::V iterations = plugin::get(options, "iterations");
-  if (plugin::isnum(iterations)) spec.iterations = static_cast<int>(plugin::asnum(iterations));
+  spec.iterations = roundsof(plugin::get(options, "iterations"));
 
   plugin::V create = plugin::get(options, "create");
   spec.create = plugin::isbool(create) && plugin::asbool(create);

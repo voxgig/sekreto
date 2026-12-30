@@ -23,6 +23,7 @@ import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.plugins.Plugins;
 import java.io.PrintStream;
+import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -33,6 +34,9 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class Cli {
 
@@ -82,9 +86,14 @@ public final class Cli {
         "token", envor("VAULT_TOKEN", ""),
         "mount", System.getenv("VAULT_MOUNT"),
         "vaultnamespace", System.getenv("VAULT_NAMESPACE"));
-    String vaultkv = System.getenv("VAULT_KV");
-    if (null != vaultkv && !vaultkv.isEmpty()) {
-      hashicorpspec.put("kv", Integer.parseInt(vaultkv));
+    // As the canonical's parseInt(text, 10) reads it: none when it holds no number.
+    Matcher vaultkv = Pattern.compile("^[ \\t\\n\\x0B\\f\\r]*([+-]?[0-9]+)")
+        .matcher(Objects.toString(System.getenv("VAULT_KV"), ""));
+    if (vaultkv.find()) {
+      hashicorpspec.put("kv", new BigInteger(vaultkv.group(1))
+          .max(BigInteger.valueOf(Integer.MIN_VALUE))
+          .min(BigInteger.valueOf(Integer.MAX_VALUE))
+          .intValue());
     }
     String vaultauth = System.getenv("VAULT_AUTH");
     if (null != vaultauth && !vaultauth.isEmpty()) {

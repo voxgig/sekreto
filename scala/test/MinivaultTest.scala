@@ -386,6 +386,27 @@ object MinivaultTest:
       eq(Some("tok01"), opened.get("api.token"), "api.token")
       eq("master", opened.open.key, "key")
 
+    // A count below one is refused where a key would be made, and makes
+    // no vault.
+    testcase("an unusable round count makes no vault"):
+      val path = vaultpath()
+      val want = "sekreto: minivault: unusable round count: -1"
+      val options = VaultOptions(file = path, passphrase = MASTER, iterations = -1, create = true)
+
+      def refused(body: => Unit): String =
+        try
+          body
+          "nothing refused"
+        catch case err: com.voxgig.sekreto.SekretoError => err.getMessage
+
+      eq(want, refused(openvault(options).list), "a store that creates")
+      eq(want, refused(createvault(options)), "create")
+      eq(false, File(path).exists, "no file")
+
+      val vault = fresh()
+      val grant = GrantSpec("ci", "ci-phrase", List("api.token"), iterations = Some(-1))
+      eq(want, refused(vault.grant(grant)), "grant")
+
     testcase("create makes the file only when asked"):
       val path = vaultpath()
 

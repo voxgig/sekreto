@@ -11,6 +11,10 @@
 // That is HashiCorp's published wire protocol, so this mock is a genuine
 // stand-in: the provider talks to it exactly as it would to a real Vault.
 //
+// The one answer no Vault gives: a read under the mount `leadingzero` or
+// `nan` is a 200 whose body holds a number that JSON has not, which every
+// port must refuse as JSON.parse does.
+//
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
 // proven end to end, the way Vault Enterprise would demand it.
@@ -49,6 +53,11 @@ for (const pair of rest.slice(2)) {
   if (0 < eq) {
     secrets[pair.slice(0, eq)] = pair.slice(eq + 1)
   }
+}
+
+const NOTJSON = {
+  leadingzero: '{"data":{"data":{"token":01}}}',
+  nan: '{"data":{"data":{"token":NaN}}}',
 }
 
 // The same name split sekreto's `vaultref` performs, so that the mock and
@@ -123,6 +132,12 @@ const server = http.createServer(async (req, res) => {
 
   if (token !== req.headers['x-vault-token']) {
     return send(res, 403, { errors: ['permission denied'] })
+  }
+
+  const mount = (req.url.match(/^\/v1\/([^/]+)\//) || [])[1]
+  if (Object.hasOwn(NOTJSON, mount)) {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return res.end(NOTJSON[mount])
   }
 
   const kv2 = req.url.match(/^\/v1\/([^/]+)\/data\/([^?]+)/)

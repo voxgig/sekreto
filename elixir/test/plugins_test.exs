@@ -757,6 +757,73 @@ state = PluginsTest.testcase("moduleasplugin", moduleasplugin, state)
 state = PluginsTest.testcase("hexcase", hexcase, state)
 state = PluginsTest.testcase("surrogates", surrogates, state)
 
+# A text expiry is a lifetime only when the whole of it is a number, as
+# the canonical's Number() reads it.
+textexpiry = fn ->
+  cases = [
+    {"3600", 3540},
+    {" 3600 ", 3540},
+    {"3600\n", 3540},
+    {"+3600", 3540},
+    {"1e3", 940},
+    {"3600.", 3540},
+    {".5e4", 4940},
+    {"5.e3", 4940},
+    {"3600abc", 0},
+    {"3600 seconds", 0},
+    {"36 00", 0},
+    {"1_000", 0},
+    {"12e", 0},
+    {"", 0},
+    {" ", 0},
+    {"abc", 0},
+    {"-5", 0}
+  ]
+
+  for {text, wanted} <- cases do
+    at = Sekreto.Plugins.Httpjson.renewtime({:str, text})
+
+    got =
+      if Sekreto.Plugins.Httpjson.never() == at,
+        do: 0,
+        else: round((at - System.system_time(:millisecond)) / 1000)
+
+    PluginsTest.same(wanted, got, "an expiry of #{inspect(text)}, in seconds, where 0 is never")
+  end
+end
+
+state = PluginsTest.testcase("textexpiry", textexpiry, state)
+
+# No spec case reaches the JSON reader, so it is asked here. What
+# JSON.parse refuses is refused, alone and inside a store's answer.
+jsonnumber = fn ->
+  refused = [
+    "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+    ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+    "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity"
+  ]
+
+  read = [
+    {"0", 0.0}, {"-0", 0.0}, {"10", 10.0}, {"-1", -1.0}, {"0.5", 0.5}, {"-0.5", -0.5},
+    {"1e2", 100.0}, {"1E+2", 100.0}, {"1.5e-3", 0.0015}, {"0e0", 0.0}
+  ]
+
+  for text <- refused do
+    PluginsTest.same(:error, Sekreto.Json.parse(text), text)
+  end
+
+  for {text, want} <- read do
+    case Sekreto.Json.parse(text) do
+      {:ok, {:num, got}} when got == want -> :ok
+      other -> raise RuntimeError, message: "#{text}, read as #{inspect(other)}"
+    end
+  end
+
+  PluginsTest.same(:ok, elem(Sekreto.Json.parse("[0,10,0.5]"), 0), "[0,10,0.5]")
+end
+
+state = PluginsTest.testcase("jsonnumber", jsonnumber, state)
+
 {_only, passcount, failcount} = state
 
 IO.puts("\n#{passcount} passed, #{failcount} failed")

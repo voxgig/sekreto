@@ -285,6 +285,41 @@ asekretoerrorcomesbackoutasitself = do
 
   same "the refusal" "sekreto: hashicorp: unsupported kv version: 3" message
 
+-- A document's @iterations@ is none given, a count a stretch runs, or -1,
+-- which the vault refuses.
+adocumentsroundcountisacountornone :: IO ()
+adocumentsroundcountisacountornone = do
+  absent <- either (throwIO . Failed) pure (parseJson "{\"kind\":\"minivault\"}")
+  same "no iterations" (show (Nothing :: Maybe Int)) (show (speciterations (specof absent)))
+
+  forM_ cases $ \(written, wanted) -> do
+    document <-
+      either (throwIO . Failed) pure $
+        parseJson ("{\"kind\":\"minivault\",\"iterations\":" ++ written ++ "}")
+    same ("iterations: " ++ written) (show wanted) (show (speciterations (specof document)))
+  where
+    cases :: [(String, Maybe Int)]
+    cases =
+      [ ("null", Nothing),
+        ("0", Nothing),
+        ("\"\"", Nothing),
+        ("false", Nothing),
+        ("1", Just 1),
+        ("1000", Just 1000),
+        ("1000.0", Just 1000),
+        ("2147483647", Just 2147483647),
+        ("1.5", Just (-1)),
+        ("\"5\"", Just (-1)),
+        ("\"five\"", Just (-1)),
+        ("true", Just (-1)),
+        ("[1000]", Just (-1)),
+        ("{\"a\":1}", Just (-1)),
+        ("-1", Just (-1)),
+        ("2147483648", Just (-1)),
+        ("4294967297", Just (-1)),
+        ("1e21", Just (-1))
+      ]
+
 -- A document's kv reaches the store's check as it was written, by 'specof'
 -- and by 'speckvjson' alike. Read as an Int on the way, "two" passed for
 -- none given and 1.5 for version 2.
@@ -537,6 +572,23 @@ asurrogatepairisonecharacter = do
 
   same "a cut-off escape after a high half" Nothing (parse "\"\\ud83d\\u00\"")
 
+-- What JSON.parse refuses is refused, alone and inside a store's answer.
+anumberthatisnotjsonsisrefused :: IO ()
+anumberthatisnotjsonsisrefused = do
+  mapM_
+    (\text -> same text Nothing (parse text))
+    [ "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+      ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+      "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+      "{\"a\":1,}"
+    ]
+
+  mapM_
+    (\(text, want) -> same text (Just (JNum want)) (parse text))
+    [ ("0", 0.0), ("-0", 0.0), ("10", 10.0), ("-1", -1.0), ("0.5", 0.5), ("-0.5", -0.5),
+      ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0)
+    ]
+
 -- --------------------------------------------------- the built artifact
 
 -- | One claim of test/checkcore.py, which reads `nm` rather than the
@@ -660,6 +712,7 @@ main = do
   check "a store name must be a valid tag" astorenamemustbeavalidtag
   check "a SekretoError raised in define comes back out as itself" asekretoerrorcomesbackoutasitself
   check "a document's kv is judged as written" adocumentskvisjudgedaswritten
+  check "a document's round count is a count or none" adocumentsroundcountisacountornone
   check "any other error raised in define is the host's report of it" anyothererroristhehostsreport
   check "a custom kind is one providerplugin call" acustomkindisoneproviderplugincall
   check "a plugin may replace a built-in kind" apluginmayreplaceabuiltinkind
@@ -668,6 +721,7 @@ main = do
   check "a definition that is not a provider plugin is refused" adefinitionthatisnotaproviderpluginisrefused
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
+  check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
   check "a store that cannot be reached fails" astorethatcannotbereachedfails
   check "the core imports no plugin" (artifact "core")
   check "one plugin imports only itself" (artifact "one")

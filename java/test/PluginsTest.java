@@ -20,6 +20,7 @@
 //
 // A translation of python/tests/test_plugins.py, which is the model.
 
+import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Provider;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
@@ -376,6 +377,31 @@ public final class PluginsTest {
     }
   }
 
+  // No spec case reaches the JSON reader, so it is asked here. What
+  // JSON.parse refuses is refused, alone and inside a store's answer.
+  static void anumberthatisnotjsonsisrefused() {
+    String[] refused = {
+      "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+      ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+      "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity", "{\"a\":-}", "1d",
+      "1_0",
+    };
+    Object[][] read = {
+      {"0", 0.0}, {"-0", -0.0}, {"10", 10.0}, {"-1", -1.0}, {"0.5", 0.5}, {"-0.5", -0.5},
+      {"1e2", 100.0}, {"1E+2", 100.0}, {"1.5e-3", 0.0015}, {"0e0", 0.0},
+    };
+
+    for (String text : refused) {
+      same(null, Json.parse(text), text);
+    }
+
+    for (Object[] pair : read) {
+      same(pair[1], Json.parse((String) pair[0]), (String) pair[0]);
+    }
+
+    same(List.of(0.0, 10.0, 0.5), Json.parse("[0,10,0.5]"), "[0,10,0.5]");
+  }
+
   // A store the system would not let the port reach could not answer, and
   // that is a failure however far above the file the refusal was. A store
   // under a plain file is absent, and so is one in a folder that is not there.
@@ -578,6 +604,7 @@ public final class PluginsTest {
     testcase("fullsetreacheseveryplugin", PluginsTest::thefullsetreacheseveryplugin);
     testcase("unreachedstore", PluginsTest::astorethatcannotbereachedfails);
     testcase("notaproviderplugin", PluginsTest::adefinitionthatisnotaproviderpluginisrefused);
+    testcase("jsonnumber", PluginsTest::anumberthatisnotjsonsisrefused);
 
     System.out.println("\n" + passcount + " passed, " + failcount + " failed");
     System.exit(0 == failcount ? 0 : 1);

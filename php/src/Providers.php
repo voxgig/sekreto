@@ -108,15 +108,25 @@ function slurp(string $kind, string $file): ?string
  * an error handler changes a number. PHP's message is in the application's
  * language, and words a loop of links as "No such file or directory". Its
  * words decide only where PHP cannot ask for the number: without the posix
- * extension, as on Windows, and for a path a stream wrapper takes.
+ * extension, as on Windows, and for a path a stream wrapper takes. There a
+ * file path worded as absent is walked for links that never end.
  */
 function unreadable(string $file, string $why): ?string
 {
-    if (!function_exists('posix_access') || str_contains($file, '://')) {
-        $gone = str_contains($why, 'No such file or directory')
-            || str_contains($why, 'Not a directory');
+    if (str_contains($file, '://')) {
+        return str_contains($why, 'No such file or directory')
+            || str_contains($why, 'Not a directory') ? null : $why;
+    }
 
-        return $gone ? null : $why;
+    if (!function_exists('posix_access')) {
+        if (str_contains($why, 'Not a directory')) {
+            return null;
+        }
+        if (!str_contains($why, 'No such file or directory')) {
+            return $why;
+        }
+
+        return endless($file) ? 'the path cannot be followed' : null;
     }
 
     if (posix_access($file)) {
@@ -133,6 +143,43 @@ function unreadable(string $file, string $why): ?string
     // EIO is also PHP's own answer for a path it gives up on before it
     // asks the system, which is how a loop of links arrives here.
     return 5 === $errno ? 'the path cannot be followed' : $why;
+}
+
+/**
+ * Whether a path runs through links that never end. The system gives up
+ * past forty links, and so does this. Only a path written with `/` is
+ * walked.
+ */
+function endless(string $file): bool
+{
+    $at = str_starts_with($file, '/') ? '' : '.';
+    $todo = explode('/', $file);
+
+    for ($links = 0; [] !== $todo;) {
+        $part = array_shift($todo);
+        if ('' === $part || '.' === $part) {
+            continue;
+        }
+
+        $next = $at . '/' . $part;
+        if (!@is_link($next)) {
+            $at = $next;
+            continue;
+        }
+
+        $target = @readlink($next);
+        if (!is_string($target)) {
+            return false;
+        }
+        if (40 < ++$links) {
+            return true;
+        }
+
+        $at = str_starts_with($target, '/') ? '' : $at;
+        array_unshift($todo, ...explode('/', $target));
+    }
+
+    return false;
 }
 
 /**

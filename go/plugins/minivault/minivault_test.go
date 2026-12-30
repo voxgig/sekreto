@@ -974,6 +974,43 @@ func TestAnEmptyKeyMeansTheMasterKey(t *testing.T) {
 	}
 }
 
+// A count below one, or past what a stretch runs, is refused where a key
+// would be made, and makes no vault.
+func TestAnUnusableRoundCountMakesNoVault(t *testing.T) {
+	var past int64 = 2147483648
+
+	for _, iterations := range []int{-1, -1000, int(past)} {
+		want := "sekreto: minivault: unusable round count: " + strconv.Itoa(iterations)
+		file := vaultpath(t)
+
+		_, err := minivault.Create(&minivault.Options{
+			File: file, Passphrase: master, Iterations: iterations})
+		if nil == err || want != err.Error() {
+			t.Fatalf("create %d: %v", iterations, err)
+		}
+
+		creates, err := minivault.Open(&minivault.Options{
+			File: file, Passphrase: master, Iterations: iterations, Create: true})
+		if nil != err {
+			t.Fatal(err)
+		}
+		if _, err := creates.List(); nil == err || want != err.Error() {
+			t.Fatalf("a store that creates %d: %v", iterations, err)
+		}
+
+		if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a file of %d: %v", iterations, err)
+		}
+	}
+
+	vault := fresh(t)
+	err := vault.Grant(&minivault.GrantSpec{
+		Key: "ci", Passphrase: "ci-pass", Names: []string{"api.token"}, Iterations: -1})
+	if nil == err || "sekreto: minivault: unusable round count: -1" != err.Error() {
+		t.Fatalf("grant: %v", err)
+	}
+}
+
 func TestCreateMakesTheFileWhenAsked(t *testing.T) {
 	file := vaultpath(t)
 

@@ -718,6 +718,50 @@ fn makeshouty(alloc: Allocator, config: sekreto.Config, spec: ProviderSpec) Allo
 const SHOUTY = sekreto.providerplugin("shouty", makeshouty);
 const LOUDMEMORY = sekreto.providerplugin("memory", makeshouty);
 
+/// A document's `iterations` is none given, a count a stretch runs, or -1,
+/// which the vault refuses.
+fn seamRoundCount() !?[]const u8 {
+    const Asked = struct { written: []const u8, want: i64 };
+    const cases = [_]Asked{
+        .{ .written = "null", .want = 0 },
+        .{ .written = "0", .want = 0 },
+        .{ .written = "\"\"", .want = 0 },
+        .{ .written = "false", .want = 0 },
+        .{ .written = "1", .want = 1 },
+        .{ .written = "1000", .want = 1000 },
+        .{ .written = "1000.0", .want = 1000 },
+        .{ .written = "2147483647", .want = 2147483647 },
+        .{ .written = "1.5", .want = -1 },
+        .{ .written = "\"5\"", .want = -1 },
+        .{ .written = "\"five\"", .want = -1 },
+        .{ .written = "true", .want = -1 },
+        .{ .written = "[1000]", .want = -1 },
+        .{ .written = "{\"a\":1}", .want = -1 },
+        .{ .written = "-1", .want = -1 },
+        .{ .written = "2147483648", .want = -1 },
+        .{ .written = "4294967297", .want = -1 },
+        .{ .written = "1e21", .want = -1 },
+    };
+
+    const base = sekreto.ProviderSpec{ .kind = "minivault" };
+    if (0 != sekreto.provider.specof(sekreto.provider.optionsof(base)).iterations) {
+        return "a document with no iterations asks for a count";
+    }
+
+    for (cases) |entry| {
+        var fault: []const u8 = "";
+        const options = sekreto.provider.optionsof(base);
+        pv.set(options, "iterations", pv.parse(entry.written, &fault));
+
+        const got = sekreto.provider.specof(options).iterations;
+        if (entry.want != got) {
+            return try std.fmt.allocPrint(ALLOC, "iterations {s}: want {d} got {d}", .{ entry.written, entry.want, got });
+        }
+    }
+
+    return null;
+}
+
 /// A document's kv reaches the store's check as it was written, by
 /// `specof` and by `kvjson` alike. Read as an i64 on the way, "two" passed
 /// for none given and 1.5 for version 1.
@@ -880,6 +924,7 @@ const SEAMS = [_]Seam{
     .{ .name = "plugins/oneplugin", .check = seamOnePlugin },
     .{ .name = "plugins/refusal", .check = seamRefusal },
     .{ .name = "plugins/kvjson", .check = seamKvWritten },
+    .{ .name = "plugins/rounds", .check = seamRoundCount },
     .{ .name = "plugins/close", .check = seamClose },
     .{ .name = "plugins/replace", .check = seamReplace },
 };
@@ -953,6 +998,7 @@ pub fn main(init: std.process.Init) !void {
     try rungroup(&pack, "awsparam", &AWSPARAM, .{});
     try rungroup(&pack, "parsedotenv", &PARSEDOTENV, .{});
     try rungroup(&pack, "resolve", &RESOLVE, .{});
+    try rungroup(&pack, "nulloption", &RESOLVE, omni.Flags.nonull());
     try rungroup(&pack, "trysecret", &TRYSECRET, .{});
     try rungroup(&pack, "sources", &SOURCES, .{});
     try rungroup(&pack, "stores", &STORES, .{});

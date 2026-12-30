@@ -32,7 +32,7 @@ module VoxgigSekreto
     end
 
     def expiry(expires)
-      seconds = expires.to_f
+      seconds = VoxgigSekreto.lifetime(expires)
       0 < seconds ? Time.now.to_f + [seconds - 60, 1].max : Float::INFINITY
     end
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,21 @@ import (
 )
 
 const lang = "go"
+
+var kvshape = regexp.MustCompile(`^[ \t\n\v\f\r]*([+-]?[0-9]+)`)
+
+// kvof reads VAULT_KV as the canonical's parseInt(text, 10) does. No
+// number is 0, which is none given.
+func kvof(text string) int {
+	found := kvshape.FindStringSubmatch(text)
+	if nil == found {
+		return 0
+	}
+
+	// Past its range Atoi gives the limit, which the store refuses.
+	kv, _ := strconv.Atoi(found[1])
+	return kv
+}
 
 func envor(name string, fallback string) string {
 	if value, has := os.LookupEnv(name); has && "" != value {
@@ -34,7 +50,7 @@ func chainfor(source string) []*sekreto.ProviderSpec {
 		Dir:  envor("SEKRETO_FILEDIR", "/run/secrets"),
 	}
 
-	kv, _ := strconv.Atoi(os.Getenv("VAULT_KV"))
+	kv := kvof(os.Getenv("VAULT_KV"))
 
 	var auth *sekreto.AuthSpec
 	if "" != os.Getenv("VAULT_AUTH") {

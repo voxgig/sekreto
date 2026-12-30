@@ -346,8 +346,9 @@ pub fn specof(options: ?*const pv.Value) ProviderSpec {
         if ([]const u8 == f.type) {
             @field(spec, f.name) = pv.asStr(given);
         } else if (i64 == f.type) {
-            // `kv` is read after the loop.
-            if (pv.isNum(given) and comptime !std.mem.eql(u8, "kv", f.name)) {
+            // `kv` and `iterations` are read after the loop.
+            const whole = comptime !(std.mem.eql(u8, "kv", f.name) or std.mem.eql(u8, "iterations", f.name));
+            if (pv.isNum(given) and whole) {
                 @field(spec, f.name) = @intFromFloat(pv.asNum(given));
             }
         } else if (?Auth == f.type) {
@@ -388,7 +389,24 @@ pub fn specof(options: ?*const pv.Value) ProviderSpec {
         spec.kvjson = pv.json(kv);
     }
 
+    spec.iterations = roundsof(pv.get(options, "iterations"));
+
     return spec;
+}
+
+/// The round count a document asks for: 0, which is none given, where the
+/// canonical's `||` reads none, and -1, which the vault refuses, for
+/// whatever is not a whole number a stretch runs.
+fn roundsof(asked: *const pv.Value) i64 {
+    if (pv.isNull(asked) or (pv.isBool(asked) and !pv.asBool(asked))) return 0;
+    if (pv.isStr(asked)) return if (0 == pv.asStr(asked).len) 0 else -1;
+    if (!pv.isNum(asked)) return -1;
+
+    const held = pv.asNum(asked);
+    if (0 == held or std.math.isNan(held)) return 0;
+    if (1 <= held and held <= 2147483647 and @trunc(held) == held) return @intFromFloat(held);
+
+    return -1;
 }
 
 // ---- providers as voxgig/plugin definitions --------------------------

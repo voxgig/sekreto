@@ -20,6 +20,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -193,6 +194,11 @@ namespace Voxgig.Sekreto.Plugins
         /// <summary>The key-encryption key a passphrase unwraps a ring with.</summary>
         internal static byte[] Kek(string passphrase, byte[] salt, int iters)
         {
+            if (iters < 1)
+            {
+                throw Fail("unusable round count: " + iters.ToString(CultureInfo.InvariantCulture));
+            }
+
             return Rfc2898DeriveBytes.Pbkdf2(
                 Utf8(passphrase), salt, iters, HashAlgorithmName.SHA256, KeyLen);
         }
@@ -1518,6 +1524,33 @@ namespace Voxgig.Sekreto.Plugins
             return ProviderOf(OpenVault(options));
         }
 
+        // The round count a spec asks for: the default where it gives none,
+        // as the canonical's `||` reads none, and -1, which the vault
+        // refuses, for whatever is not a whole number a stretch runs.
+        internal static int RoundsOf(object asked)
+        {
+            if (asked is null || asked is false || asked is "")
+            {
+                return Iterations;
+            }
+
+            double held;
+            switch (asked)
+            {
+                case double number: held = number; break;
+                case int number: held = number; break;
+                case long number: held = number; break;
+                default: return -1;
+            }
+
+            if (0 == held || double.IsNaN(held))
+            {
+                return Iterations;
+            }
+
+            return 1 <= held && held <= int.MaxValue && Math.Floor(held) == held ? (int)held : -1;
+        }
+
         /// <summary>The vault options a provider spec describes.</summary>
         internal static Options VaultOptions(Dictionary<string, object> spec)
         {
@@ -1529,10 +1562,7 @@ namespace Voxgig.Sekreto.Plugins
                 Create = Get(spec, "create") is bool flag && flag,
             };
 
-            if (Get(spec, "iterations") is double iterations)
-            {
-                out_.Iterations = (int)iterations;
-            }
+            out_.Iterations = RoundsOf(Get(spec, "iterations"));
 
             return out_;
         }

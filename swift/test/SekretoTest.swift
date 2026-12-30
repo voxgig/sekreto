@@ -299,6 +299,7 @@ func main() -> Int32 {
   testcase("awsparam") { try R.runset(R.set("awsparam"), AWSPARAM) }
   testcase("parsedotenv") { try R.runset(R.set("parsedotenv"), PARSEDOTENV) }
   testcase("resolve") { try R.runset(R.set("resolve"), RESOLVE) }
+  testcase("nulloption") { try R.runsetflags(R.set("nulloption"), Flags.nonull(), RESOLVE) }
   testcase("trysecret") { try R.runset(R.set("trysecret"), TRYSECRET) }
   testcase("sources") { try R.runset(R.set("sources"), SOURCES) }
   testcase("stores") { try R.runset(R.set("stores"), STORES) }

@@ -530,6 +530,50 @@ public final class MinivaultTest {
     same("master", opened.open().key, "key");
   }
 
+  /** What a chain whose vault store creates says of a lookup, or "" where it answers. */
+  static String lookup(String path, Object iterations) {
+    Map<String, Object> mv = new LinkedHashMap<>();
+    mv.put("kind", "minivault");
+    mv.put("file", path);
+    mv.put("passphrase", MASTER);
+    mv.put("create", true);
+    mv.put("iterations", iterations);
+
+    Sekreto secrets =
+        new Sekreto(
+            new Sekreto.Options().plugins(List.of(Minivault.PLUGIN)).providers(List.of(mv)));
+    try {
+      secrets.get("api.token");
+    } catch (SekretoError err) {
+      return err.getMessage();
+    }
+    return "";
+  }
+
+  static void aroundcountisawholenumberornonegiven() throws IOException {
+    Object[][] kept = {
+      {null, "210000"}, {0, "210000"}, {0.0, "210000"}, {"", "210000"}, {false, "210000"},
+      {1, "1"}, {1000, "1000"}, {1000.0, "1000"},
+    };
+    for (Object[] row : kept) {
+      String path = vaultpath();
+      lookup(path, row[0]);
+
+      String record = keyrecords(path).get(0);
+      same(row[1], record.substring(record.lastIndexOf('/') + 1), "a count of " + row[0]);
+    }
+
+    Object[] refused = {
+      1.5, "5", "five", true, List.of(1000), Map.of("a", 1), -1, 2147483648L, 4294967297L, 1e21,
+    };
+    for (Object asked : refused) {
+      String path = vaultpath();
+      same(
+          "sekreto: minivault: unusable round count: -1", lookup(path, asked), "refused: " + asked);
+      same(false, Files.exists(Path.of(path)), "no file of " + asked);
+    }
+  }
+
   static void createmakesthefileonlywhenasked() {
     String path = vaultpath();
 
@@ -1131,6 +1175,7 @@ public final class MinivaultTest {
     testcase("concurrent", MinivaultTest::twohandleswritingatoncelosenothing);
     testcase("emptykey", MinivaultTest::anemptykeymeansthemasterkey);
     testcase("createflag", MinivaultTest::createmakesthefileonlywhenasked);
+    testcase("roundcount", MinivaultTest::aroundcountisawholenumberornonegiven);
     testcase("longkeyid", MinivaultTest::akeyidlongerthantheformatallowsisrefused);
     testcase("infoimmutable", MinivaultTest::theinfoacallergetscannotchangewhatthekeymaydo);
     testcase("revokedcached", MinivaultTest::arevokedkeystopsreadingfromacachedhandle);

@@ -151,6 +151,10 @@ testcase(
 testcase('parsedotenv', fn() => $runset($spec['parsedotenv'], fn($text) => parsedotenv($text)));
 testcase('resolve', fn() => $runset($spec['resolve'], fn($vin) => chainof($vin)->get($vin['name'])));
 testcase(
+    'nulloption',
+    fn() => $runsetflags($spec['nulloption'], ['null' => false], fn($vin) => chainof($vin)->get($vin['name']))
+);
+testcase(
     'trysecret',
     fn() => $runset($spec['trysecret'], fn($vin) => chainof($vin)->try($vin['name']))
 );

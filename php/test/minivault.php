@@ -697,6 +697,44 @@ testcase('anemptykeymeansthemasterkey', function (): void {
     same('master', $opened->open()['key']);
 });
 
+testcase('aroundcountisawholenumberornonegiven', function (): void {
+    $asked = fn(string $path, mixed $iterations): array
+        => ['file' => $path, 'passphrase' => MASTER, 'iterations' => $iterations];
+
+    foreach ([null, 0, '', false, NAN] as $iterations) {
+        $path = vaultpath();
+        createvault($asked($path, $iterations));
+        same(210000, keyrecords($path)[0]['iters'], var_export($iterations, true));
+    }
+
+    foreach ([[1, 1], [2, 2], [1000, 1000], [1000.0, 1000]] as [$iterations, $rounds]) {
+        $path = vaultpath();
+        createvault($asked($path, $iterations));
+        same($rounds, keyrecords($path)[0]['iters'], var_export($iterations, true));
+    }
+
+    $refused = [[1.5, '1.5'], ['5', '"5"'], ['five', '"five"'], [true, 'true'],
+                [[1000], '[1000]'], [['a' => 1], '{"a":1}'], [-1, '-1'],
+                [2147483648, '2147483648'], [4294967295, '4294967295'],
+                [4294967297, '4294967297'], [1e21, '1.0e+21']];
+    foreach ($refused as [$iterations, $shown]) {
+        $want = 'sekreto: minivault: unusable round count: ' . $shown;
+        $path = vaultpath();
+
+        same($want, refusal(fn() => createvault($asked($path, $iterations))), $shown);
+        $lazy = openvault($asked($path, $iterations) + ['create' => true]);
+        same($want, refusal(fn() => $lazy->list()), $shown);
+        same(false, file_exists($path), $shown);
+    }
+
+    $vault = fresh();
+    $before = file_get_contents($vault->file());
+    same('sekreto: minivault: unusable round count: 1.5',
+         refusal(fn() => $vault->grant(['key' => 'ci', 'passphrase' => 'reader-pass',
+                                        'names' => ['api.token'], 'iterations' => 1.5])));
+    same($before, file_get_contents($vault->file()));
+});
+
 testcase('createmakesthefileonlywhenasked', function (): void {
     $path = vaultpath();
 

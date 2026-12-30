@@ -18,6 +18,10 @@ import (
 
 const iterMax int64 = 0xffffffff
 
+// stretchMax is the most rounds a stretch runs: the canonical's limit,
+// which is node's.
+const stretchMax = 0x7fffffff
+
 var (
 	locksmu sync.Mutex
 	locks   = map[string]*sync.Mutex{}
@@ -159,7 +163,7 @@ func Open(options *Options) (*Vault, error) {
 	}
 
 	iterations := options.Iterations
-	if 0 >= iterations {
+	if 0 == iterations {
 		iterations = Iterations
 	}
 
@@ -641,7 +645,7 @@ func (vault *Vault) Grant(spec *GrantSpec) error {
 	}
 
 	iterations := spec.Iterations
-	if 0 >= iterations {
+	if 0 == iterations {
 		iterations = vault.iterations
 	}
 
@@ -851,9 +855,22 @@ func (vault *Vault) Rekey(passphrase string, options *RekeyOptions) error {
 
 // --- making one ------------------------------------------------------
 
+// rounds refuses a count no stretch runs.
+func rounds(iters int) error {
+	if 1 > iters || stretchMax < iters {
+		return fail("unusable round count: " + strconv.Itoa(iters))
+	}
+
+	return nil
+}
+
 func sealkey(
 	root []byte, id string, passphrase string, iters int, held *ring, noted *meta,
 ) (*keyRecord, error) {
+	if err := rounds(iters); nil != err {
+		return nil, err
+	}
+
 	salt, err := random(saltLen)
 	if nil != err {
 		return nil, err
@@ -873,6 +890,10 @@ func sealkey(
 }
 
 func newvault(keyid string, passphrase string, iterations int) (*vaultFile, error) {
+	if err := rounds(iterations); nil != err {
+		return nil, err
+	}
+
 	root, err := random(keyLen)
 	if nil != err {
 		return nil, err

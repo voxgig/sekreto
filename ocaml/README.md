@@ -274,7 +274,7 @@ corpus pins — reaches omni as a subject failure.
 
 `make test` runs three more suites beside it, because **a port that passes
 the corpus is not a port**. No case in `spec/sekreto.json` opens a socket,
-so a port with no transport at all could pass all fourteen groups.
+so a port with no transport at all could pass all fifteen groups.
 `test/behaviour.ml` covers what the corpus never reaches — the whole
 `checkaddr` decision table, strict base64, a miss that is not a failure on
 a real file, the cache, and redaction lifecycle.
@@ -282,7 +282,7 @@ a real file, the cache, and redaction lifecycle.
 `test/plugins.ml` covers the plugin seam. The conformance suite hands the
 full set to every chain it builds, so it can never see a chain that is
 missing a kind, a kind that was not passed in, or a consumer whose list is
-wrong; a CLI passing one plugin instead of ten leaves all fourteen groups
+wrong; a CLI passing one plugin instead of ten leaves all fifteen groups
 green and fails nine integration checks. That suite therefore pins the
 call site in `cli/cli.ml` by exact text, closing bracket included, and
 reads `build/coreonly` and `build/sekreto-cli` back with `nm`, `ldd` and

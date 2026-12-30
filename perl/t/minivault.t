@@ -17,7 +17,7 @@ use warnings;
 use File::Basename qw(dirname);
 use File::Path     qw(mkpath rmtree);
 use File::Spec;
-use Test::More tests => 50;
+use Test::More tests => 51;
 
 use PluginHome ();
 
@@ -898,6 +898,75 @@ subtest 'an empty key means the master key' => sub {
         'tok01', 'an empty key opens it' );
     is( openas( $vault->file, undef, $MASTER )->get('api.token'),
         'tok01', 'and so does no key at all' );
+};
+
+subtest 'a round count is a whole number or none given, and any other makes no vault' => sub {
+    my @none    = ( undef, 0, q{}, JSON::PP::false(), 9**9**9 / 9**9**9 );
+    my @counts  = ( [ 1, 1 ], [ 2, 2 ], [ 1000, 1000 ], [ 1000.0, 1000 ] );
+    my @refused = (
+        [ 1.5,              '1.5' ],
+        [ '5',              '"5"' ],
+        [ 'five',           '"five"' ],
+        [ JSON::PP::true(), 'true' ],
+        [ [1000],           '[1000]' ],
+        [ { a => 1 },       '{"a":1}' ],
+        [ -1,               '-1' ],
+        [ 2147483648,       '2147483648' ],
+        [ 4294967295,       '4294967295' ],
+        [ 4294967297,       '4294967297' ],
+        [ 1e21,             '1e+21' ],
+    );
+
+    plan tests => scalar(@none) + scalar(@counts) + 3 * scalar(@refused) + 2;
+
+    my $asked = sub {
+        my ( $path, $iterations, %more ) = @_;
+        return { file => $path, passphrase => $MASTER, iterations => $iterations, %more };
+    };
+
+    for my $index ( 0 .. $#none ) {
+        my $path = vaultpath();
+        createvault( $asked->( $path, $none[$index] ) );
+        is( keyrecords($path)->[0]{iters}, 210_000, 'none given, case ' . $index );
+    }
+
+    for my $case (@counts) {
+        my $path = vaultpath();
+        createvault( $asked->( $path, $case->[0] ) );
+        is( keyrecords($path)->[0]{iters}, $case->[1], 'a count of ' . $case->[1] );
+    }
+
+    for my $case (@refused) {
+        my ( $iterations, $shown ) = @{$case};
+        my $want = 'sekreto: minivault: unusable round count: ' . $shown;
+        my $path = vaultpath();
+
+        is( refusal( sub { createvault( $asked->( $path, $iterations ) ) } ),
+            $want, 'createvault refuses ' . $shown );
+        my $lazy = openvault( $asked->( $path, $iterations, create => 1 ) );
+        is( refusal( sub { $lazy->list } ), $want, 'a store that creates refuses ' . $shown );
+        ok( !-e $path, 'and no file is made of ' . $shown );
+    }
+
+    my $vault  = fresh();
+    my $before = slurp( $vault->file );
+    is(
+        refusal(
+            sub {
+                $vault->grant(
+                    {
+                        key        => 'ci',
+                        passphrase => 'reader-pass',
+                        names      => ['api.token'],
+                        iterations => 1.5,
+                    }
+                );
+            }
+        ),
+        'sekreto: minivault: unusable round count: 1.5',
+        'grant refuses 1.5'
+    );
+    is( slurp( $vault->file ), $before, 'and the file is unchanged' );
 };
 
 subtest 'create makes the file and only when asked' => sub {

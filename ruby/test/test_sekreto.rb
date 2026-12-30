@@ -77,7 +77,7 @@ R = VoxgigOmni.make_runner(specfile('sekreto.json')).call('sekreto')
 
 class TestSekreto < Minitest::Test
   def test_validname
-    R[:runsetflags].call(R[:spec]['validname'], { 'null' => false },
+    R[:runsetflags].call(R[:spec]['validname'], { null: false },
                          ->(name) { VoxgigSekreto.validname(name) })
   end
 
@@ -106,6 +106,11 @@ class TestSekreto < Minitest::Test
 
   def test_resolve
     R[:runset].call(R[:spec]['resolve'], ->(vin) { chainof(vin).get(vin['name']) })
+  end
+
+  def test_nulloption
+    R[:runsetflags].call(R[:spec]['nulloption'], { null: false },
+                         ->(vin) { chainof(vin).get(vin['name']) })
   end
 
   def test_trysecret

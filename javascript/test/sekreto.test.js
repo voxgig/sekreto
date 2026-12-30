@@ -100,6 +100,10 @@ describe('sekreto', () => {
     await R.runset(R.spec.resolve, (vin) => chainof(vin).get(vin.name))
   })
 
+  test('nulloption', async () => {
+    await R.runsetflags(R.spec.nulloption, { null: false }, (vin) => chainof(vin).get(vin.name))
+  })
+
   test('trysecret', async () => {
     await R.runset(R.spec.trysecret, (vin) => chainof(vin).try(vin.name))
   })

@@ -62,6 +62,19 @@ local function envopt(name)
   return value
 end
 
+-- VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it
+-- holds no number.
+local function kvof(text)
+  local sign, digits = text:match('^[ \t\n\v\f\r]*([+-]?)([0-9]+)')
+  if nil == digits then
+    return nil
+  end
+
+  local size = math.tointeger(tonumber(digits)) or math.maxinteger
+
+  return '-' == sign and -size or size
+end
+
 local function chainfor(source)
   local envspec = sekreto.spec({ kind = 'env', prefix = envopt('SEKRETO_PREFIX') })
   local dotenvspec = sekreto.spec({
@@ -77,8 +90,7 @@ local function chainfor(source)
     addr = envor('VAULT_ADDR', ''),
     token = envor('VAULT_TOKEN', ''),
     mount = envopt('VAULT_MOUNT'),
-    kv = tonumber(envor('VAULT_KV', '')) and
-      math.tointeger(tonumber(envor('VAULT_KV', ''))) or nil,
+    kv = kvof(envor('VAULT_KV', '')),
     vaultnamespace = envopt('VAULT_NAMESPACE'),
     auth = vaultauth and sekreto.authspec({
       method = vaultauth,

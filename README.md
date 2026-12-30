@@ -449,11 +449,11 @@ make all          # both
 make spec         # recompile spec/sekreto.json from the aontu sources
 ```
 
-**`make test`** runs [`spec/sekreto.json`](spec/sekreto.json) — fourteen
+**`make test`** runs [`spec/sekreto.json`](spec/sekreto.json) — fifteen
 groups covering name validation, the environment, vault, flat and
 parameter-path mappings, `.env` parsing, SigV4 signing (with AWS's own
-published test vector), chain resolution, directed access, store naming,
-provider description and redaction — through each port's own voxgig/omni
+published test vector), chain resolution, a store option of null, directed
+access, store naming, provider description and redaction — through each port's own voxgig/omni
 runner. Every port runs the same file. A port that disagrees with the spec
 is the thing that is wrong.
 

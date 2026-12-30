@@ -28,6 +28,27 @@ let envor (name : string) (fallback : string) : string =
   let value = env name in
   if "" = value then fallback else value
 
+(* VAULT_KV as the canonical's parseInt(text, 10) reads it. No number is
+   2, which is what none given is. *)
+let kvof (text : string) : int =
+  let size = String.length text in
+  let at = ref 0 in
+  while !at < size && (' ' = text.[!at] || ('\t' <= text.[!at] && text.[!at] <= '\r')) do
+    incr at
+  done;
+
+  let negative = !at < size && '-' = text.[!at] in
+  if !at < size && ('-' = text.[!at] || '+' = text.[!at]) then incr at;
+
+  let from = !at in
+  let held = ref 0 in
+  while !at < size && '0' <= text.[!at] && text.[!at] <= '9' do
+    held := min ((!held * 10) + Char.code text.[!at] - 48) 2147483647;
+    incr at
+  done;
+
+  if from = !at then 2 else if negative then - !held else !held
+
 let chainfor (source : string) : Provider.spec list =
   let open Provider in
   let envspec = { nospec with kind = "env"; prefix = env "SEKRETO_PREFIX" } in
@@ -41,7 +62,7 @@ let chainfor (source : string) : Provider.spec list =
       addr = env "VAULT_ADDR";
       token = env "VAULT_TOKEN";
       mount = env "VAULT_MOUNT";
-      kv = (match int_of_string_opt (env "VAULT_KV") with Some value -> value | None -> 2);
+      kv = kvof (env "VAULT_KV");
       vaultnamespace = env "VAULT_NAMESPACE";
       auth =
         (if "" = env "VAULT_AUTH" then None

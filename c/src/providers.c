@@ -552,6 +552,33 @@ Value *sek_optionsof(const sek_spec *spec) {
   return options;
 }
 
+/* The round count a document asks for: 0 where it gives none, as the
+ * canonical's `||` reads none, and -1, which the vault refuses, for
+ * whatever is not a whole number a stretch runs. */
+static int roundsof(const Value *iterations) {
+  double held;
+
+  if (NULL == iterations || visnull(iterations)) {
+    return 0;
+  }
+  if (visbool(iterations)) {
+    return vasbool(iterations) ? -1 : 0;
+  }
+  if (visstr(iterations)) {
+    return '\0' == vasstr(iterations)[0] ? 0 : -1;
+  }
+  if (!visnum(iterations)) {
+    return -1;
+  }
+
+  held = vasnum(iterations);
+  if (0.0 == held || held != held) {
+    return 0;
+  }
+
+  return 1.0 <= held && 2147483647.0 >= held && held == (double)(int)held ? (int)held : -1;
+}
+
 /* ...and back, as the kind's `define` reads it.
  *
  * Every string is copied into the pool. The options map lives in
@@ -596,9 +623,7 @@ sek_spec sek_specof(sek_pool *pool, Value *options) {
     spec.kvjson = sek_strdup(pool, vjson(kv));
   }
 
-  if (visnum(iterations)) {
-    spec.iterations = (int)vasnum(iterations);
-  }
+  spec.iterations = roundsof(iterations);
 
   spec.create = visbool(create) && vasbool(create);
 

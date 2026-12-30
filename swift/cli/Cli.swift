@@ -43,6 +43,26 @@ func envor(_ name: String, _ fallback: String) -> String {
   return envvar(name) ?? fallback
 }
 
+/// VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it
+/// holds no number.
+func kvof(_ text: String?) -> Int? {
+  let bytes = Array((text ?? "").utf8)
+  var at = 0
+  while at < bytes.count && (0x20 == bytes[at] || (0x09...0x0D).contains(bytes[at])) { at += 1 }
+
+  let negative = at < bytes.count && 0x2D == bytes[at]
+  if at < bytes.count && (0x2D == bytes[at] || 0x2B == bytes[at]) { at += 1 }
+
+  let from = at
+  var size = 0
+  while at < bytes.count && (0x30...0x39).contains(bytes[at]) {
+    size = min(size * 10 + Int(bytes[at] - 0x30), Int(Int32.max))
+    at += 1
+  }
+
+  return from == at ? nil : (negative ? -size : size)
+}
+
 func chainfor(_ source: String) -> [ProviderSpec] {
   let envspec = ProviderSpec(kind: "env", prefix: envvar("SEKRETO_PREFIX"))
 
@@ -66,7 +86,7 @@ func chainfor(_ source: String) -> [ProviderSpec] {
     addr: envor("VAULT_ADDR", ""),
     token: envor("VAULT_TOKEN", ""),
     mount: envvar("VAULT_MOUNT"),
-    kv: envvar("VAULT_KV").flatMap { Int($0) },
+    kv: kvof(envvar("VAULT_KV")),
     vaultnamespace: envvar("VAULT_NAMESPACE"),
     auth: auth
   )

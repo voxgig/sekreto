@@ -747,6 +747,45 @@ fn anemptykeymeansthemasterkey() !void {
     try same("master", info.key, "key");
 }
 
+/// A count past what a stretch runs is refused where a key would be made,
+/// and makes no vault.
+fn anunusableroundcountmakesnovault() !void {
+    const counts = [_]u32{ 2147483648, 4294967295 };
+
+    for (counts) |iterations| {
+        const where = vaultpath();
+        const want = try std.fmt.allocPrint(ALLOC, "sekreto: minivault: unusable round count: {d}", .{iterations});
+
+        try same(want, try refused(*mv.Vault, try mv.createvault(ALLOC, CONFIG.io, .{
+            .file = where,
+            .passphrase = MASTER,
+            .iterations = iterations,
+        })), "create");
+
+        const creates = try ok(*mv.Vault, try mv.openvault(ALLOC, CONFIG.io, .{
+            .file = where,
+            .passphrase = MASTER,
+            .iterations = iterations,
+            .create = true,
+        }));
+        defer creates.deinit();
+        try same(want, try refused(?[]const u8, try creates.get(ALLOC, "api.token")), "a store that creates");
+
+        const off = try openas(where, "", MASTER);
+        defer off.deinit();
+        try holds(try refused(?[]const u8, try off.get(ALLOC, "api.token")), "no vault file", "no file");
+    }
+
+    const vault = try fresh();
+    defer vault.deinit();
+    try same("sekreto: minivault: unusable round count: 4294967295", try refused(void, try vault.grant(ALLOC, .{
+        .key = "ci",
+        .passphrase = "ci-passphrase",
+        .names = &.{"api.token"},
+        .iterations = 4294967295,
+    })), "grant");
+}
+
 fn createmakesthefileonlywhenasked() !void {
     const where = vaultpath();
 
@@ -1515,6 +1554,7 @@ const CASES = [_]Case{
     .{ .name = "concurrent", .check = twohandleswritingatoncelosenothing },
     .{ .name = "emptykey", .check = anemptykeymeansthemasterkey },
     .{ .name = "createflag", .check = createmakesthefileonlywhenasked },
+    .{ .name = "roundcount", .check = anunusableroundcountmakesnovault },
     .{ .name = "longkeyid", .check = akeyidlongerthantheformatallows },
     .{ .name = "infocopy", .check = theinfoacallergetscannotchangewhatthekeymaydo },
     .{ .name = "revokedcached", .check = arevokedkeystopsreading },

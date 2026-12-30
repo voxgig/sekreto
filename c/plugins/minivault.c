@@ -906,7 +906,7 @@ sek_err sek_vault_open(sek_pool *pool, const sek_vaultoptions *options, sek_mini
   vault->file = sek_strdup(pool, options->file);
   vault->key = sek_strdup(pool, key);
   vault->passphrase = sek_strdup(pool, options->passphrase);
-  vault->iterations = 0 < options->iterations ? options->iterations : SEK_VAULT_ITERATIONS;
+  vault->iterations = 0 != options->iterations ? options->iterations : SEK_VAULT_ITERATIONS;
   vault->create = options->create;
 
   if (!mvkeep(vault, &vault->slot)) {
@@ -1697,7 +1697,7 @@ static sek_err mvmakegrant(sek_minivault *vault, const sek_vaultgrant *spec) {
 
   if (NULL == err) {
     err = mvsealkey(work, root, spec->key, spec->passphrase,
-                    0 < spec->iterations ? spec->iterations : vault->iterations, ring.data,
+                    0 != spec->iterations ? spec->iterations : vault->iterations, ring.data,
                     meta.data, &record);
     if (NULL != err) {
       err = sek_strdup(vault->pool, err);

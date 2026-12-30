@@ -1223,6 +1223,48 @@ static const char *anemptykeymeansthemasterkey(void) {
   return same("master", info->key, "key");
 }
 
+/* A count below zero is refused where a key would be made, and makes no
+ * vault. */
+static const char *anunusableroundcountmakesnovault(void) {
+  const char *why;
+  const char *where = vaultpath();
+  sek_vaultoptions *options = vaultopts(where, NULL, MASTER);
+  sek_vaultgrant *grant = grantof("ci", "ci-passphrase", "api.token", 0);
+  sek_minivault *lazy = NULL;
+  sek_minivault *made = NULL;
+  sek_minivault *vault;
+  char *found = NULL;
+  struct stat st;
+
+  options->create = 1;
+  options->iterations = -1;
+
+  if (NULL != (why = sek_vault_open(POOL, options, &lazy))) {
+    return why;
+  }
+  if (NULL != (why = holds(refused(sek_vault_get(lazy, "api.token", &found)),
+                           "sekreto: minivault: unusable round count: -1",
+                           "a store that creates"))) {
+    return why;
+  }
+  if (NULL != (why = holds(refused(sek_vault_create(POOL, options, &made)),
+                           "sekreto: minivault: unusable round count: -1", "create"))) {
+    return why;
+  }
+  if (NULL != (why = truth(0 != stat(where, &st), "a file was made"))) {
+    return why;
+  }
+
+  vault = fresh(&why);
+  if (NULL != why) {
+    return why;
+  }
+  grant->iterations = -1;
+
+  return holds(refused(sek_vault_grant(vault, grant)),
+               "sekreto: minivault: unusable round count: -1", "grant");
+}
+
 static const char *createmakesthefileonlywhenasked(void) {
   const char *why;
   const char *where = vaultpath();
@@ -2546,6 +2588,7 @@ int main(int argc, char **argv) {
   runcase("concurrent", twohandleswritingatoncelosenothing);
   runcase("emptykey", anemptykeymeansthemasterkey);
   runcase("createflag", createmakesthefileonlywhenasked);
+  runcase("roundcount", anunusableroundcountmakesnovault);
   runcase("longkeyid", akeyidlongerthantheformatallows);
   runcase("infocopy", theinfoacallergetscannotchangewhatthekeymaydo);
   runcase("revokedcached", arevokedkeystopsreading);

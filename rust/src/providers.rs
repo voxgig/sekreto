@@ -329,6 +329,19 @@ where
     definition
 }
 
+/// A document's round count: 0 is none given, and `u32::MAX`, which the vault refuses, is no count.
+fn roundsof(asked: &Value) -> u32 {
+    match asked {
+        Value::Null | Value::Bool(false) => 0,
+        Value::Str(text) if text.is_empty() => 0,
+        Value::Num(held) if 0.0 == *held || held.is_nan() => 0,
+        Value::Num(held) if 1.0 <= *held && *held <= 2147483647.0 && 0.0 == held.fract() => {
+            *held as u32
+        }
+        _ => u32::MAX,
+    }
+}
+
 /// A `ProviderSpec` read back off a plugin instance's options map - the
 /// shape `optionsof` produced, and the shape a config document would.
 pub fn specof(options: &Value) -> ProviderSpec {
@@ -404,7 +417,7 @@ pub fn specof(options: &Value) -> ProviderSpec {
         path: gettext(options, "path"),
         passphrase: gettext(options, "passphrase"),
         vaultkey: gettext(options, "vaultkey"),
-        iterations: options.get("iterations").as_num().unwrap_or(0.0) as u32,
+        iterations: roundsof(&options.get("iterations")),
         create: matches!(options.get("create"), Value::Bool(true)),
         provider: None,
         refuse: match options.get("refuse") {

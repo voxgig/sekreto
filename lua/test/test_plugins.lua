@@ -596,6 +596,28 @@ testcase('an escaped surrogate pair is one character', function()
   same(json.parse('"\\ud83d\\u00"'), nil, 'a cut-off escape after a high half')
 end)
 
+-- What JSON.parse refuses is refused, alone and inside a store's answer.
+testcase("a number that is not JSON's is refused", function()
+  local json = require('sekreto.plugins.json')
+
+  for _, text in ipairs({
+    '+1', '01', '-01', '00', '1.', '-1.', '.5', '-.5', '+.5', '1.e2', '1e', '1e+', '-', '+',
+    '.', '0x10', '[01]', '[1.]', '[.5]', '[+1]', '[1,]', '[-]', '{"a":01}',
+    '{"data":{"data":{"token":01}}}', 'NaN', 'Infinity', '-Infinity',
+  }) do
+    same(json.parse(text), nil, text)
+  end
+
+  for _, case in ipairs({
+    { '0', 0.0 }, { '-0', 0.0 }, { '10', 10.0 }, { '-1', -1.0 }, { '0.5', 0.5 },
+    { '-0.5', -0.5 }, { '1e2', 100.0 }, { '1E+2', 100.0 }, { '1.5e-3', 0.0015 }, { '0e0', 0.0 },
+  }) do
+    same(json.parse(case[1]), case[2], case[1])
+  end
+
+  same(type(json.parse('[0,10,0.5]')), 'table', '[0,10,0.5]')
+end)
+
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')
 
 os.exit(0 == FAILCOUNT and 0 or 1)

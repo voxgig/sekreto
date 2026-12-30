@@ -344,6 +344,9 @@ defmodule Sekreto.Json do
 
     <<span::binary-size(taken), rest::binary>> = text
 
+    # JSON's own grammar for a number. Float.parse reads more: "+1" and "01".
+    if not Regex.match?(~r/\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/, span), do: throw(:badjson)
+
     # Float.parse refuses a non-finite result outright, which is what JSON
     # wants: `1e999` is not a number this library can carry, and letting it
     # through as an infinity blows up a token-expiry computation later.

@@ -116,6 +116,9 @@ let idmax = 255
    bits, so a larger one is representable and has to be refused. *)
 let itermax = 0xffffffff
 
+(* The most rounds a stretch runs: the canonical's limit, which is node's. *)
+let stretchmax = 0x7fffffff
+
 let mvfail (why : string) = fail ("sekreto: minivault: " ^ why)
 
 let checkid (id : string) (what : string) : string =
@@ -138,6 +141,7 @@ let guarded (what : string) (body : unit -> 'a) : 'a =
    A round count below one is refused in the stub, which is what a damaged
    or hostile file records to make the derivation free. *)
 let kek (passphrase : string) (salt : string) (iters : int) : string =
+  if stretchmax < iters then mvfail (Printf.sprintf "unusable round count: %d" iters);
   guarded (Printf.sprintf "unusable round count: %d" iters) (fun () ->
       pbkdf2 passphrase salt iters keylen)
 
@@ -855,7 +859,7 @@ let grant (v : vault) (spec : grantspec) : unit =
 
   let record =
     sealkey root spec.gkey spec.gpassphrase
-      (if 0 < spec.giterations then spec.giterations else v.viterations)
+      (if 0 <> spec.giterations then spec.giterations else v.viterations)
       (grantring spec.gwrite (List.map (fun name -> (name, secretkey root name)) names))
       (metaof false spec.gwrite names)
   in
@@ -984,7 +988,7 @@ let openvault (options : options) : vault =
     vfile = options.ofile;
     vkey = id;
     vpassphrase = options.opassphrase;
-    viterations = (if 0 < options.oiterations then options.oiterations else iterations);
+    viterations = (if 0 <> options.oiterations then options.oiterations else iterations);
     vcreate = options.ocreate;
     vopened = false;
     vroot = None;

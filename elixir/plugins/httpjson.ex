@@ -73,6 +73,23 @@ defmodule Sekreto.Plugins.Httpjson do
     %{status: answer.status, body: parsed}
   end
 
+  # The whole of a text expiry is a number or it is none, as the
+  # canonical's Number() reads it. Float.parse takes a prefix, and wants a
+  # digit on each side of the point.
+  defp textseconds(text) do
+    shape = ~r/\A\s*([+-]?)([0-9]*)\.?([0-9]*)((?:[eE][+-]?[0-9]+)?)\s*\z/
+
+    with [_all, sign, whole, part, power] when "" != whole or "" != part <- Regex.run(shape, text),
+         {value, ""} <- Float.parse(sign <> digits(whole) <> "." <> digits(part) <> power) do
+      value
+    else
+      _other -> 0.0
+    end
+  end
+
+  defp digits(""), do: "0"
+  defp digits(given), do: given
+
   @doc """
   When a logged-in token must be renewed, from its expiry in seconds (a
   JSON number, or a string as Azure IMDS sends it): now + max(seconds - 60,
@@ -85,10 +102,7 @@ defmodule Sekreto.Plugins.Httpjson do
           value
 
         {:str, value} ->
-          case Float.parse(value) do
-            {value, _rest} -> value
-            :error -> 0.0
-          end
+          textseconds(value)
 
         _other ->
           0.0

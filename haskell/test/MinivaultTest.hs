@@ -712,6 +712,29 @@ anemptykeymeansthemasterkey = do
   info <- vaultopen opened
   same "key" "master" (vaultinfokey info)
 
+-- A count below one, or past what a stretch runs, is refused where a key
+-- would be made, and makes no vault.
+anunusableroundcountmakesnovault :: IO ()
+anunusableroundcountmakesnovault = do
+  forM_ [-1, -1000, 2147483648, 4294967297] $ \iterations -> do
+    where' <- vaultpath
+    let wanted = "sekreto: minivault: unusable round count: " ++ show iterations
+        asked = (vaultopts where' "" master) {optiterations = iterations, optcreate = True}
+
+    same "create" wanted =<< refusal "create" (createvault asked)
+    creates <- openvault asked
+    same "a store that creates" wanted
+      =<< refusal "a store that creates" (vaultget creates "api.token")
+
+    off <- openas where' "" master
+    holds "no file" "no vault file" =<< refusal "no file" (vaultget off "api.token")
+
+  v <- fresh
+  same "grant" "sekreto: minivault: unusable round count: -1"
+    =<< refusal
+      "grant"
+      (vaultgrant v (grantof "ci" "ci-passphrase" ["api.token"] False) {grantiterations = -1})
+
 createmakesthefileonlywhenasked :: IO ()
 createmakesthefileonlywhenasked = do
   where' <- vaultpath
@@ -1035,6 +1058,7 @@ main = do
   check "concurrent" twohandleswritingatoncelosenothing
   check "emptykey" anemptykeymeansthemasterkey
   check "createflag" createmakesthefileonlywhenasked
+  check "roundcount" anunusableroundcountmakesnovault
   check "longkeyid" akeyidlongerthantheformatallows
   check "infocopy" theinfoacallergetscannotchangewhatthekeymaydo
   check "revokedcached" arevokedkeystopsreading

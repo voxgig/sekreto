@@ -171,6 +171,13 @@ std::vector<uint8_t> mac(const std::vector<uint8_t>& key, const std::string& tex
   return out;
 }
 
+// A count an option gives, which is signed: one below one is refused
+// here, where it can still be said as it was given.
+uint32_t rounds(int iterations) {
+  if (1 > iterations) fail("unusable round count: " + std::to_string(iterations));
+  return static_cast<uint32_t>(iterations);
+}
+
 // The key-encryption key a passphrase unwraps a ring with.
 //
 // PBKDF2 refuses a round count below one, which is what a damaged or
@@ -180,7 +187,7 @@ std::vector<uint8_t> kek(const std::string& passphrase, const std::vector<uint8_
                          uint32_t iters) {
   std::vector<uint8_t> out(KEYLEN);
 
-  if (1 > iters) fail("unusable round count: " + std::to_string(iters));
+  if (1 > iters || 0x7fffffffu < iters) fail("unusable round count: " + std::to_string(iters));
 
   if (1 != PKCS5_PBKDF2_HMAC(passphrase.data(), static_cast<int>(passphrase.size()), salt.data(),
                              static_cast<int>(salt.size()), static_cast<int>(iters), EVP_sha256(),
@@ -737,7 +744,7 @@ minivaultfile::Vault MiniVault::fresh(const std::string& keyid, const std::strin
   minivaultfile::Vault out;
   const std::vector<uint8_t> root = randombytes(KEYLEN);
 
-  out.keys.push_back(masterkey(root, keyid, passphrase, static_cast<uint32_t>(iterations)));
+  out.keys.push_back(masterkey(root, keyid, passphrase, rounds(iterations)));
 
   return out;
 }
@@ -1131,8 +1138,7 @@ void MiniVault::grant(const GrantSpec& spec) {
     meta += "]}";
 
     file.keys.push_back(sealkey(root, spec.key, spec.passphrase,
-                                static_cast<uint32_t>(0 < spec.iterations ? spec.iterations
-                                                                          : iterations_),
+                                rounds(0 != spec.iterations ? spec.iterations : iterations_),
                                 ring, meta));
 
     save(file);
@@ -1268,8 +1274,8 @@ std::shared_ptr<MiniVault> openvault(const VaultOptions& options) {
   checkid(key, "a vault needs a key id");
 
   return std::make_shared<MiniVault>(options.file, key, options.passphrase,
-                                     0 < options.iterations ? options.iterations
-                                                            : VAULT_ITERATIONS,
+                                     0 != options.iterations ? options.iterations
+                                                             : VAULT_ITERATIONS,
                                      options.create);
 }
 
@@ -1285,8 +1291,8 @@ std::shared_ptr<MiniVault> createvault(const VaultOptions& options) {
   const std::vector<uint8_t> root = randombytes(KEYLEN);
   minivaultfile::Vault file;
   file.keys.push_back(masterkey(root, vault->key(), options.passphrase,
-                                static_cast<uint32_t>(0 < options.iterations ? options.iterations
-                                                                             : VAULT_ITERATIONS)));
+                                rounds(0 != options.iterations ? options.iterations
+                                                               : VAULT_ITERATIONS)));
 
   const int why = spill(options.file, writefile(file), true);
   if (EEXIST == why) fail("vault file already exists: " + options.file);

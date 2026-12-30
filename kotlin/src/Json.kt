@@ -19,6 +19,10 @@ import kotlin.math.truncate
 /** Thrown while reading malformed JSON; never escapes `Json.parse`. */
 private class JsonError(message: String) : RuntimeException(message)
 
+// JSON's own grammar for a number. toDoubleOrNull reads more: "+1", "01",
+// "1." and ".5".
+private val NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
 sealed class Json {
 
     object Null : Json()
@@ -330,6 +334,10 @@ sealed class Json {
             }
 
             val span = text.substring(start, at)
+
+            if (!NUMBER.matches(span)) {
+                throw JsonError("sekreto: json: bad number [$span] at $start")
+            }
 
             return Num(
                 span.toDoubleOrNull()

@@ -326,7 +326,8 @@ typedef struct {
    * access key id. */
   const char *vaultkey;
   /* minivault: PBKDF2 rounds, used only when a key is created. Zero
-   * means unset, so the library's own default still applies. */
+   * means unset, so the library's own default still applies, and the
+   * vault refuses a count below zero. */
   int iterations;
   /* minivault: make the vault file if it is not there. */
   int create;

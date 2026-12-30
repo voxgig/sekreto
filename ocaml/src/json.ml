@@ -224,6 +224,40 @@ let readstring (r : reader) : string =
 
   Buffer.contents out
 
+(* JSON's own grammar for a number. float_of_string_opt reads more: "+1",
+   "01", "1." and ".5". *)
+let isnumber (span : string) : bool =
+  let size = String.length span in
+  let digits (from : int) : int =
+    let at = ref from in
+    while !at < size && '0' <= span.[!at] && span.[!at] <= '9' do
+      incr at
+    done;
+    !at - from
+  in
+  let at = ref (if 0 < size && '-' = span.[0] then 1 else 0) in
+  let whole = digits !at in
+
+  if 0 = whole || (1 < whole && '0' = span.[!at]) then false
+  else begin
+    let fine = ref true in
+    at := !at + whole;
+
+    if !at < size && '.' = span.[!at] then begin
+      let part = digits (!at + 1) in
+      if 0 = part then fine := false else at := !at + 1 + part
+    end;
+
+    if !fine && !at < size && ('e' = span.[!at] || 'E' = span.[!at]) then begin
+      let signed = !at + 1 < size && ('+' = span.[!at + 1] || '-' = span.[!at + 1]) in
+      let from = !at + if signed then 2 else 1 in
+      let power = digits from in
+      if 0 = power then fine := false else at := from + power
+    end;
+
+    !fine && size = !at
+  end
+
 let readnumber (r : reader) : t =
   let start = r.at in
 
@@ -240,6 +274,8 @@ let readnumber (r : reader) : t =
   done;
 
   let span = String.sub r.text start (r.at - start) in
+
+  if not (isnumber span) then raise (Json_error (Printf.sprintf "sekreto: json: bad number [%s]" span));
 
   match float_of_string_opt span with
   (* JSON has no infinity, and a token expiry computed from one blows up

@@ -51,7 +51,7 @@ module VoxgigSekreto
         raise SekretoError, 'sekreto: gcp: no token and metadata server did not answer'
       end
 
-      expires = body['expires_in'].to_f
+      expires = VoxgigSekreto.lifetime(body['expires_in'])
       @renewat = 0 < expires ? Time.now.to_f + [expires - 60, 1].max : Float::INFINITY
 
       got.to_s

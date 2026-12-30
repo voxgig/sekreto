@@ -380,6 +380,28 @@ end
 
 local NUMCHARS = '0123456789+-.eE'
 
+-- JSON's own grammar for a number. tonumber reads more: "+1", "01", "1."
+-- and ".5".
+local function isnumber(span)
+  local whole, rest = span:match('^%-?([0-9]+)(.*)$')
+
+  if nil == whole or (1 < #whole and '0' == whole:sub(1, 1)) then
+    return false
+  end
+
+  local part = rest:match('^%.[0-9]+')
+  if nil ~= part then
+    rest = rest:sub(#part + 1)
+  end
+
+  local power = rest:match('^[eE][+-]?[0-9]+')
+  if nil ~= power then
+    rest = rest:sub(#power + 1)
+  end
+
+  return '' == rest
+end
+
 local function parsenumber(text, pos)
   local at = pos
 
@@ -387,7 +409,8 @@ local function parsenumber(text, pos)
     at = at + 1
   end
 
-  local value = tonumber(text:sub(pos, at - 1))
+  local span = text:sub(pos, at - 1)
+  local value = isnumber(span) and tonumber(span) or nil
 
   -- 1e999 parses to infinity, which JSON has no literal for and which
   -- would later blow up a token-expiry computation.

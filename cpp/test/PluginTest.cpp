@@ -935,6 +935,31 @@ void anumberisjsonsinanylocale() {
         "an expiry of 61.5 seconds was not read");
 }
 
+// A document's `iterations` is none given, a count a stretch runs, or
+// -1, which the vault refuses.
+void adocumentsroundcountisacountornone() {
+  const std::vector<std::pair<std::string, int>> cases = {
+      {"null", 0},        {"0", 0},          {"\"\"", 0},       {"false", 0},
+      {"1", 1},           {"1000", 1000},    {"1000.0", 1000},  {"2147483647", 2147483647},
+      {"1.5", -1},        {"\"5\"", -1},     {"\"five\"", -1},  {"true", -1},
+      {"[1000]", -1},     {"{\"a\":1}", -1}, {"-1", -1},        {"2147483648", -1},
+      {"4294967297", -1}, {"1e21", -1},
+  };
+
+  std::string fault;
+  same(std::to_string(sekreto::specof(plugin::parsejson("{\"kind\":\"minivault\"}", fault))
+                          .iterations.value_or(0)),
+       "0", "absent");
+
+  for (const auto& entry : cases) {
+    ProviderSpec read = sekreto::specof(plugin::parsejson(
+        "{\"kind\":\"minivault\",\"iterations\":" + entry.first + "}", fault));
+    same(fault, "", entry.first + " as a document");
+    same(std::to_string(read.iterations.value_or(0)), std::to_string(entry.second),
+         "iterations " + entry.first);
+  }
+}
+
 // The reader takes JSON's numbers and no others: what JSON.parse refuses
 // is refused here, alone and inside a store's answer.
 void anumberthatisnotjsonsisrefused() {
@@ -1003,6 +1028,7 @@ int main(int argc, char** argv) {
   testcase("locale", thelocaleistheoneasked);
   testcase("numbers", anumberisjsonsinanylocale);
   testcase("grammar", anumberthatisnotjsonsisrefused);
+  testcase("roundsread", adocumentsroundcountisacountornone);
 
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
 

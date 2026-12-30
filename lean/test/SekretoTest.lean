@@ -361,6 +361,28 @@ def seamStoreNames : IO Fault := do
     wants "getfrom pair" "pair2" (← secrets.getfrom "pair" "api.token"),
     wants "an unusable store name" "sekreto: invalid store name: my store" bad]
 
+-- A document's `iterations` is none given, a count a stretch runs, or
+-- 4294967295, which the vault refuses.
+def seamRoundCount : IO Fault := do
+  let cases : List (Plugin.Value × String × Option Nat) := [
+    (.null, "null", none), (.num 0, "0", none), (.str "", "\"\"", none),
+    (.bool false, "false", none), (.num 1, "1", some 1), (.num 1000, "1000", some 1000),
+    (.num 2147483647, "2147483647", some 2147483647), (.num 1.5, "1.5", some 4294967295),
+    (.str "5", "\"5\"", some 4294967295), (.str "five", "\"five\"", some 4294967295),
+    (.bool true, "true", some 4294967295), (.list [.num 1000], "[1000]", some 4294967295),
+    (.map [("a", .num 1)], "{\"a\":1}", some 4294967295), (.num (-1), "-1", some 4294967295),
+    (.num 2147483648, "2147483648", some 4294967295),
+    (.num 4294967297, "4294967297", some 4294967295), (.num 1e21, "1e21", some 4294967295)]
+  let base : ProviderSpec := { kind := "minivault" }
+  let absent := (Sekreto.specof (optionsof base)).iterations
+  let mut faults : List Fault := [
+    wants "no iterations" (toString (none : Option Nat)) (toString absent)]
+  for (held, written, wanted) in cases do
+    let read := Sekreto.specof ((optionsof base).set "iterations" held)
+    faults := faults ++
+      [wants ("iterations: " ++ written) (toString wanted) (toString read.iterations)]
+  return firstfault faults
+
 -- A document's kv reaches the store's check as it was written, by
 -- `specof` and by `kvjson` alike. Read as a Nat on the way, "two" passed
 -- for none given and 1.5 for version 1.
@@ -596,6 +618,27 @@ def seamSurrogates : IO Fault := do
     reads "\\ud83d\\ud83d\\ude00" "\uFFFD😀",
     reads "\\ud83d\\u00" "<refused>"]
 
+/-- What JSON.parse refuses is refused, alone and inside a store's answer. -/
+def seamJsonNumbers : IO Fault := do
+  let refused := fun (text : String) =>
+    match Sekreto.Json.parse text with
+    | none => none
+    | some _ => some s!"{text} was read"
+
+  let reads := fun (text : String) (wanted : Float) =>
+    match Sekreto.Json.parse text with
+    | some (.num value) => if value == wanted then none else some s!"{text} was read as {value}"
+    | _ => some s!"{text} was not read as a number"
+
+  return firstfault ([
+    "+1", "01", "-01", "00", "1.", "-1.", ".5", "-.5", "+.5", "1.e2", "1e", "1e+", "-", "+",
+    ".", "0x10", "[01]", "[1.]", "[.5]", "[+1]", "[1,]", "[-]", "{\"a\":01}",
+    "{\"data\":{\"data\":{\"token\":01}}}", "NaN", "Infinity", "-Infinity",
+    "{\"a\":1,}"].map refused ++ [
+    reads "0" 0.0, reads "-0" 0.0, reads "10" 10.0, reads "-1" (-1.0), reads "0.5" 0.5,
+    reads "-0.5" (-0.5), reads "1e2" 100.0, reads "1E+2" 100.0, reads "1.5e-3" 0.0015,
+    reads "0e0" 0.0])
+
 structure Seam where
   name : String
   check : IO Fault
@@ -608,12 +651,14 @@ def SEAMS : List Seam := [
   { name := "plugins/storenames", check := seamStoreNames },
   { name := "plugins/refusal", check := seamRefusal },
   { name := "plugins/kvjson", check := seamKvWritten },
+  { name := "plugins/rounds", check := seamRoundCount },
   { name := "plugins/custom", check := seamCustom },
   { name := "plugins/replace", check := seamReplace },
   { name := "plugins/close", check := seamClose },
   { name := "plugins/coreimports", check := seamCoreImports },
   { name := "plugins/pluginimports", check := seamPluginImports },
   { name := "json/surrogates", check := seamSurrogates },
+  { name := "json/numbers", check := seamJsonNumbers },
   { name := "stores/unreached", check := seamUnreached }]
 
 end Seam
@@ -672,6 +717,7 @@ def main (argv : List String) : IO UInt32 := do
   run "awsparam" (R.runset (R.set "awsparam") (some AWSPARAM))
   run "parsedotenv" (R.runset (R.set "parsedotenv") (some PARSEDOTENV))
   run "resolve" (R.runset (R.set "resolve") (some RESOLVE))
+  run "nulloption" (R.runsetflags (R.set "nulloption") Flags.nonull (some RESOLVE))
   run "trysecret" (R.runset (R.set "trysecret") (some TRYSECRET))
   run "sources" (R.runset (R.set "sources") (some SOURCES))
   run "stores" (R.runset (R.set "stores") (some STORES))

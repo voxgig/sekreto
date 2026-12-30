@@ -856,6 +856,14 @@ records for the key being opened. `create` makes the file if it is not
 there, and is off by default — a missing vault is far more often a broken
 deployment than a new one.
 
+A round count is a whole number from 1 to 2147483647, the most a stretch
+runs. An `iterations` of null, false, 0 or empty text is none given. Any
+other value is refused where a key would be made, and makes no vault. The
+two JavaScript ports refuse it in Node's own words, and every other port
+with `sekreto: minivault: unusable round count: <count>`. A port whose
+option is a typed number names the count it holds there, -1 or
+4294967295, and the others name the value as it was written.
+
 A missing vault file is an **error**, not a miss. A vault is configured
 deliberately, with a key, so its absence is a broken deployment rather
 than "no secrets here", and answering a miss would send the chain on to a
@@ -1113,6 +1121,7 @@ The groups:
 | `awsparam` | `awsparam` |
 | `parsedotenv` | `parsedotenv` |
 | `resolve` | `Sekreto.get` over a chain of `memory` providers |
+| `nulloption` | `Sekreto.get` where a store option is null, run with the runner's `null` flag off |
 | `trysecret` | `Sekreto.try` |
 | `sources` | `Sekreto.sources` |
 | `stores` | `Sekreto.stores` |

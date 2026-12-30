@@ -111,7 +111,7 @@ typedef struct {
   const char *passphrase;
   /* The PBKDF2 round count used when this handle CREATES a key. Reading
    * uses what the file records for the key being opened. Zero means the
-   * library default. */
+   * library default, and a count below zero is refused. */
   int iterations;
   /* Make the file, with this key as its master, if it is not there.
    *

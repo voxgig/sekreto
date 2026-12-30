@@ -4,12 +4,11 @@
 # why this is a plugin and why the core never imports hashlib or hmac. A
 # port of typescript/plugins/aws.ts.
 import base64
-import json
 import os
 import time
 
 from ..addr import checkaddr
-from ..sekreto import SekretoError, awsparam, vaultref, writejson
+from ..sekreto import SekretoError, awsparam, readjson, vaultref, writejson
 from ..providers import Provider, providerplugin
 from .httpjson import fetchjson
 from .sigv4 import sigv4
@@ -134,7 +133,7 @@ class AwssecretsProvider(Provider):
             return None
 
         try:
-            parsed = json.loads(text)
+            parsed = readjson(text)
         except ValueError:
             parsed = None
 

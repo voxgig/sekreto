@@ -159,15 +159,41 @@
     (catch GeneralSecurityException err
       (fail (str "hmac: " (.getMessage err))))))
 
+;; The most rounds a stretch runs: the canonical's limit, which is node's.
+(def ^:private STRETCHMAX 0x7fffffff)
+
+(defn- roundsor
+  "`(or asked fallback)` as JavaScript's `||` reads it: the fallback for
+  nil, false, 0, NaN and empty text."
+  [asked fallback]
+  (if (or (nil? asked) (false? asked) (= "" asked)
+          (and (number? asked)
+               (or (zero? asked) (and (float? asked) (Double/isNaN (double asked))))))
+    fallback
+    asked))
+
+(defn- rounds
+  "The count a stretch runs: a whole number from 1 to STRETCHMAX, which is
+  what JSON's 1000.0 is too."
+  [iters]
+  (let [whole (if (and (float? iters) (== iters (Math/floor (double iters)))
+                       (<= 1 iters STRETCHMAX))
+                (long iters)
+                iters)]
+    (when-not (and (integer? whole) (<= 1 whole STRETCHMAX))
+      (fail (str "unusable round count: " (pr-str iters))))
+    whole))
+
 (defn- kek
   "The key-encryption key a passphrase unwraps a ring with."
-  ^bytes [^String passphrase ^bytes salt ^long iters]
-  (try
-    (-> (SecretKeyFactory/getInstance "PBKDF2WithHmacSHA256")
-        (.generateSecret (PBEKeySpec. (.toCharArray passphrase) salt (int iters) (* KEYLEN 8)))
-        (.getEncoded))
-    (catch GeneralSecurityException err
-      (fail (str "pbkdf2: " (.getMessage err))))))
+  ^bytes [^String passphrase ^bytes salt iters]
+  (let [iters (int (rounds iters))]
+    (try
+      (-> (SecretKeyFactory/getInstance "PBKDF2WithHmacSHA256")
+          (.generateSecret (PBEKeySpec. (.toCharArray passphrase) salt iters (* KEYLEN 8)))
+          (.getEncoded))
+      (catch GeneralSecurityException err
+        (fail (str "pbkdf2: " (.getMessage err)))))))
 
 (defn- secretkey
   "The key one named secret's value is encrypted with.
@@ -352,7 +378,7 @@
         meta {"v" FORMAT "master" true "write" true "grants" []}]
     {:keys [{:id keyid
              :salt salt
-             :iters iterations
+             :iters (rounds iterations)
              :ring (seal (kek passphrase salt iterations)
                          (utf8 (json/stringify ring)) (str AAD-RING keyid))
              :meta (seal (hmac root LABEL-META)
@@ -411,7 +437,7 @@
      :key (checkid (wantkey (:key opts)) "a vault needs a key id")
      ;; An atom because `vaultrekey` replaces it, after its save.
      :passphrase (atom passphrase)
-     :iterations (or (:iterations opts) ITERATIONS)
+     :iterations (roundsor (:iterations opts) ITERATIONS)
      :create (true? (:create opts))
      ;; THE DERIVED KEYS LIVE IN AN ATOM. A handle that caches what it
      ;; derived and a handle that notices a revoked key are the same
@@ -434,7 +460,7 @@
     (let [keyid (checkid (wantkey (:key opts)) "a vault needs a key id")]
       ;; No existence check first: the check and the write would be two
       ;; steps, and `putnew` refuses an existing file in ONE.
-      (putnew file (newvault keyid passphrase (or (:iterations opts) ITERATIONS)))
+      (putnew file (newvault keyid passphrase (roundsor (:iterations opts) ITERATIONS)))
       (openvault opts))))
 
 (defn- vaultbytes ^bytes [vault]
@@ -524,7 +550,7 @@
   (let [salt (randombytes SALTLEN)]
     {:id id
      :salt salt
-     :iters iters
+     :iters (rounds iters)
      :ring (seal (kek phrase salt iters) (utf8 (json/stringify ring)) (str AAD-RING id))
      :meta (seal (hmac root LABEL-META) (utf8 (json/stringify meta)) (str AAD-META id))}))
 
@@ -697,7 +723,7 @@
                              (assoc out name (b64 (secretkey root name))))
                            {} names)
             write (true? (:write want))
-            record (sealkey root id phrase (or (:iterations want) (:iterations vault))
+            record (sealkey root id phrase (roundsor (:iterations want) (:iterations vault))
                             {"v" FORMAT "write" write "grants" grants}
                             {"v" FORMAT "master" false "write" write "grants" names})]
         (writevault vault (assoc file :keys (conj (:keys file) record)))))))

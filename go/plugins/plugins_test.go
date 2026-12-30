@@ -198,6 +198,40 @@ func TestASecondDocumentsKVReplacesTheFirsts(t *testing.T) {
 	}
 }
 
+// A document's `iterations` is none given, a count a stretch runs, or -1,
+// which the vault refuses. A document without one leaves the spec's own.
+func TestADocumentsRoundCountIsACountOrNone(t *testing.T) {
+	cases := []struct {
+		written string
+		want    int
+	}{
+		{"null", 0}, {"0", 0}, {`""`, 0}, {"false", 0},
+		{"1", 1}, {"1000", 1000}, {"1000.0", 1000}, {"2147483647", 2147483647},
+		{"1.5", -1}, {`"5"`, -1}, {`"five"`, -1}, {"true", -1}, {"[1000]", -1},
+		{`{"a":1}`, -1}, {"-1", -1}, {"2147483648", -1}, {"4294967297", -1},
+		{"1e21", -1}, {"1e999", -1},
+	}
+
+	for _, entry := range cases {
+		spec := &sekreto.ProviderSpec{}
+		document := `{"kind":"minivault","iterations":` + entry.written + `}`
+		if err := json.Unmarshal([]byte(document), spec); nil != err {
+			t.Fatalf("%s: %v", entry.written, err)
+		}
+		if entry.want != spec.Iterations {
+			t.Fatalf("%s: wanted %d, got %d", entry.written, entry.want, spec.Iterations)
+		}
+	}
+
+	kept := &sekreto.ProviderSpec{Iterations: 7}
+	if err := json.Unmarshal([]byte(`{"kind":"minivault"}`), kept); nil != err {
+		t.Fatal(err)
+	}
+	if 7 != kept.Iterations {
+		t.Fatalf("no iterations: wanted 7, got %d", kept.Iterations)
+	}
+}
+
 // A document's kv reaches the store's check as it was written, by SpecOf
 // and by KVJSON alike. Read as an int on the way, "two" and 1.5 were
 // refused in the decoder's words, which name a Go type.

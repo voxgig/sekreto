@@ -4,12 +4,11 @@
 # redirects and ignoring proxies; and the small helpers every store client
 # needs. A port of typescript/plugins/httpjson.ts.
 
-import json
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from ..sekreto import SekretoError
+from ..sekreto import SekretoError, readjson
 
 
 # How long any single vault round-trip may take before it is treated as
@@ -91,7 +90,7 @@ def fetchjson(method, url, headers, body=None, refuse=None):
     text = raw.decode('utf8', 'replace')
 
     try:
-        return status, json.loads(text)
+        return status, readjson(text)
     except ValueError:
         # A success status promised JSON; a body that does not parse means
         # the store could not answer coherently, and treating it as a miss

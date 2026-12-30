@@ -1335,6 +1335,74 @@ static const char *anumberisjsonsinanylocale(void) {
   return truth(500 <= half - whole, "an expiry of 61.5 seconds was read as 61");
 }
 
+/* A document's `iterations` is none given, a count a stretch runs, or
+ * -1, which the vault refuses. */
+static const char *adocumentsroundcountisacountornone(void) {
+  static const struct {
+    const char *value;
+    int want;
+  } CASES[] = {
+      {"null", 0},        {"0", 0},          {"\"\"", 0},       {"false", 0},
+      {"1", 1},           {"1000", 1000},    {"1000.0", 1000},  {"2147483647", 2147483647},
+      {"1.5", -1},        {"\"5\"", -1},     {"\"five\"", -1},  {"true", -1},
+      {"[1000]", -1},     {"{\"a\":1}", -1}, {"-1", -1},        {"2147483648", -1},
+      {"4294967297", -1}, {"1e21", -1},
+  };
+  const char *parsefault = NULL;
+  Value *bare = vparse("{\"kind\":\"minivault\"}", &parsefault);
+  size_t index;
+
+  if (NULL == bare || 0 != sek_specof(POOL, bare).iterations) {
+    return "iterations absent: want 0";
+  }
+
+  for (index = 0; index < sizeof(CASES) / sizeof(CASES[0]); index++) {
+    Value *document = vparse(
+        sek_fmt(POOL, "{\"kind\":\"minivault\",\"iterations\":%s}", CASES[index].value),
+        &parsefault);
+    int got;
+
+    if (NULL == document) {
+      return sek_fmt(POOL, "%s: %s", CASES[index].value, parsefault);
+    }
+
+    got = sek_specof(POOL, document).iterations;
+    if (CASES[index].want != got) {
+      return sek_fmt(POOL, "iterations %s: want %d got %d", CASES[index].value, CASES[index].want,
+                     got);
+    }
+  }
+
+  return NULL;
+}
+
+/* A text expiry is a lifetime only when the whole of it is a number, as
+ * the canonical's Number() reads it: "3600abc" is none. */
+static const char *atextexpiryisawholenumberornone(void) {
+  static const struct {
+    const char *text;
+    long long seconds;
+  } CASES[] = {
+      {"3600", 3540},    {" 3600 ", 3540},    {"3600\n", 3540}, {"+3600", 3540}, {"1e3", 940},
+      {"3600.", 3540},   {".5e4", 4940},      {"5.e3", 4940},
+      {"3600abc", 0},    {"3600 seconds", 0}, {"36 00", 0},     {"1_000", 0},    {"12e", 0},
+      {"", 0},           {" ", 0},            {"abc", 0},       {"-5", 0},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(CASES) / sizeof(CASES[0]); index++) {
+    long long at = sek_renewtime(sek_json_str(POOL, CASES[index].text));
+    long long got = SEK_NEVER == at ? 0 : (at - sek_nowms() + 500) / 1000;
+
+    if (CASES[index].seconds != got) {
+      return sek_fmt(POOL, "an expiry of \"%s\": wanted %lld s (0 is never), got %lld s", CASES[index].text,
+                     CASES[index].seconds, got);
+    }
+  }
+
+  return NULL;
+}
+
 /* The reader takes JSON's numbers and no others: what JSON.parse refuses
  * is refused here, alone and inside a store's answer. */
 static const char *anumberthatisnotjsonsisrefused(void) {
@@ -1434,6 +1502,8 @@ int main(int argc, char **argv) {
   runcase("locale", thelocaleistheoneasked);
   runcase("numbers", anumberisjsonsinanylocale);
   runcase("grammar", anumberthatisnotjsonsisrefused);
+  runcase("textexpiry", atextexpiryisawholenumberornone);
+  runcase("roundsread", adocumentsroundcountisacountornone);
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
 
