@@ -755,6 +755,30 @@ func TestRekeyRefusesABadPassphraseOrIterationCountAndChangesNothing(t *testing.
 	}
 }
 
+func TestRekeyRefusesACountNoStretchRunsAndChangesNothing(t *testing.T) {
+	var past, most int64 = 2147483648, 4294967295
+
+	for _, iterations := range []int{int(past), int(most)} {
+		t.Run(strconv.Itoa(iterations), func(t *testing.T) {
+			vault := fresh(t)
+			set(t, vault, "api.token", "tok01")
+			before, _ := os.ReadFile(vault.File())
+
+			err := vault.Rekey("new-master", &minivault.RekeyOptions{Iterations: iterations})
+			refuses(t, err,
+				"sekreto: minivault: unusable round count: "+strconv.Itoa(iterations))
+
+			after, _ := os.ReadFile(vault.File())
+			if !bytes.Equal(before, after) {
+				t.Fatal("a refused rekey wrote the file")
+			}
+			if value, _ := get(t, vault, "api.token"); "tok01" != value {
+				t.Fatalf("api.token: %q", value)
+			}
+		})
+	}
+}
+
 func TestRekeyThroughAWrongPassphraseRaisesAndWritesNothing(t *testing.T) {
 	vault := fresh(t)
 	before, _ := os.ReadFile(vault.File())
@@ -1008,6 +1032,56 @@ func TestAnUnusableRoundCountMakesNoVault(t *testing.T) {
 		Key: "ci", Passphrase: "ci-pass", Names: []string{"api.token"}, Iterations: -1})
 	if nil == err || "sekreto: minivault: unusable round count: -1" != err.Error() {
 		t.Fatalf("grant: %v", err)
+	}
+}
+
+// setiters overwrites the round count of the first key record on disk.
+func setiters(t *testing.T, file string, iters uint32) {
+	t.Helper()
+
+	raw, err := os.ReadFile(file)
+	if nil != err {
+		t.Fatal(err)
+	}
+
+	at := 12
+	at += 1 + int(raw[at])
+	at += 1 + int(raw[at])
+	binary.BigEndian.PutUint32(raw[at:at+4], iters)
+
+	if err := os.WriteFile(file, raw, 0o600); nil != err {
+		t.Fatal(err)
+	}
+}
+
+func TestAKeyRecordWhoseCountNoStretchRunsIsRefused(t *testing.T) {
+	for _, iters := range []uint32{0, 2147483648, 4294967295} {
+		t.Run(strconv.FormatUint(uint64(iters), 10), func(t *testing.T) {
+			file := vaultpath(t)
+			made, err := minivault.Create(&minivault.Options{
+				File: file, Passphrase: master, Iterations: 1})
+			if nil != err {
+				t.Fatal(err)
+			}
+			set(t, made, "api.token", "tok01")
+
+			setiters(t, file, iters)
+			changed, _ := os.ReadFile(file)
+			want := "sekreto: minivault: unusable round count: " +
+				strconv.FormatUint(uint64(iters), 10)
+
+			_, _, err = opened(t, file, "", master).Get("api.token")
+			refuses(t, err, want)
+
+			// `made` holds the ring it unwrapped before the count changed,
+			// so its Rekey is the first to stretch over the record's count.
+			refuses(t, made.Rekey("new-master", nil), want)
+
+			after, _ := os.ReadFile(file)
+			if !bytes.Equal(changed, after) {
+				t.Fatal("a refused rekey wrote the file")
+			}
+		})
 	}
 }
 

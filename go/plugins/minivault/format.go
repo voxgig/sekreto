@@ -116,8 +116,12 @@ func pbkdf2sha256(passphrase string, salt []byte, iters int, length int) []byte 
 }
 
 // kek is the key-encryption key a passphrase unwraps a ring with.
-func kek(passphrase string, salt []byte, iters int) []byte {
-	return pbkdf2sha256(passphrase, salt, iters, keyLen)
+func kek(passphrase string, salt []byte, iters int) ([]byte, error) {
+	if err := rounds(iters); nil != err {
+		return nil, err
+	}
+
+	return pbkdf2sha256(passphrase, salt, iters, keyLen), nil
 }
 
 func secretkey(root []byte, name string) []byte {
