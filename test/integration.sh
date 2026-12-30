@@ -292,9 +292,26 @@ fi
 
 # --------------------------------------------------------------- the runs
 
-# kvcheck <lang> <VAULT_KV> <1|2|refused number>: what the tool makes of
-# VAULT_KV. Nothing listens on the port: the refused GET names the path,
-# which has `data` in it for version 2 and not for version 1.
+# The UTF-8 locale this machine has, for a VAULT_KV with a character past
+# ASCII: six of the tools are handed the environment as the locale decodes
+# it, and every other check runs with none.
+kvlocale() {
+  local have cand
+  have=$(locale -a 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '-')
+  for cand in C.UTF-8 en_US.UTF-8; do
+    if printf '%s\n' "$have" | grep -qxF "$(printf '%s' "$cand" | tr '[:upper:]' '[:lower:]' | tr -d '-')"; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+}
+KVLOCALE=$(kvlocale)
+
+# kvcheck <lang> <VAULT_KV> <1|2|refused number> [<name of the text>]: what
+# the tool makes of VAULT_KV. Nothing listens on the port: the refused GET
+# names the path, which has `data` in it for version 2 and not for version 1.
+# A text given a name holds a character past ASCII and is checked under
+# $KVLOCALE. With no such locale the check fails: it is not skipped.
 kvcheck() {
   local why="unsupported kv version: $3"
   case "$3" in
@@ -302,12 +319,25 @@ kvcheck() {
   2) why='refused GET http://127.0.0.1:1/v1/secret/data/api' ;;
   esac
 
-  WHY="$why" LABEL="$1/hashicorp VAULT_KV '$2'" STORE= check "$1" hashicorp deny \
+  local label="$1/hashicorp VAULT_KV '$2'"
+  if [ -n "${4:-}" ]; then
+    label="$1/hashicorp VAULT_KV $4 LC_ALL=${KVLOCALE:-none}"
+    if [ -z "$KVLOCALE" ]; then
+      fail=$((fail + 1))
+      FAILED+=("$label")
+      printf '   %s %-34s this machine has neither C.UTF-8 nor en_US.UTF-8\n' \
+        "$(red FAIL)" "$label"
+      return 1
+    fi
+  fi
+
+  WHY="$why" LABEL="$label" STORE= check "$1" hashicorp deny \
     SEKRETO_REFUSE=GET \
     VAULT_ADDR=http://127.0.0.1:1 \
     VAULT_TOKEN=t \
     VAULT_MOUNT=secret \
-    VAULT_KV="$2"
+    VAULT_KV="$2" \
+    ${4:+"LC_ALL=$KVLOCALE"}
 }
 
 LANGS=${*:-$ALL_LANGS}
@@ -460,6 +490,15 @@ for lang in $LANGS; do
   kvcheck "$lang" '3x' 3
   kvcheck "$lang" '-1' -1
   kvcheck "$lang" '007' 7
+
+  #     The spaces are JavaScript's white space: wider than ASCII's, and
+  #     not Unicode's, in which U+0085 is a space too.
+  kvcheck "$lang" $'\xc2\xa01' 1 'U+00A0 1'
+  kvcheck "$lang" $'\xe3\x80\x801' 1 'U+3000 1'
+  kvcheck "$lang" $'\xef\xbb\xbf1' 1 'U+FEFF 1'
+  kvcheck "$lang" $'\xe2\x80\xa81' 1 'U+2028 1'
+  kvcheck "$lang" $'\xc2\xa03' 3 'U+00A0 3'
+  kvcheck "$lang" $'\xc2\x851' 2 'U+0085 1'
 
   # 10. AWS, both stores. The mock re-derives the SigV4 signature of
   #     every request, so a port whose signing is off by a byte fails

@@ -56,6 +56,31 @@ static const char *envor(const char *name, const char *fallback) {
   return NULL == value ? fallback : value;
 }
 
+/* What follows the white space `text` starts with. The set is
+ * JavaScript's, which is not Unicode's, and is matched as the bytes of its
+ * UTF-8 form. */
+static const char *pastspace(const char *text) {
+  const unsigned char *at = (const unsigned char *)text;
+
+  for (;;) {
+    if (' ' == at[0] || ('\t' <= at[0] && at[0] <= '\r')) {
+      at += 1;
+    } else if (0xC2 == at[0] && 0xA0 == at[1]) {
+      at += 2;
+    } else if ((0xE1 == at[0] && 0x9A == at[1] && 0x80 == at[2]) ||
+               (0xE2 == at[0] && 0x80 == at[1] &&
+                ((0x80 <= at[2] && at[2] <= 0x8A) || 0xA8 == at[2] || 0xA9 == at[2] ||
+                 0xAF == at[2])) ||
+               (0xE2 == at[0] && 0x81 == at[1] && 0x9F == at[2]) ||
+               (0xE3 == at[0] && 0x80 == at[1] && 0x80 == at[2]) ||
+               (0xEF == at[0] && 0xBB == at[1] && 0xBF == at[2])) {
+      at += 3;
+    } else {
+      return (const char *)at;
+    }
+  }
+}
+
 /* The value of a `--flag value` pair, or "" when the flag is absent.
  * Found by index, with no argument-parsing library: the contract is four
  * fixed shapes and nothing more. */
@@ -99,10 +124,10 @@ static size_t chainfor(sek_pool *pool, const char *source, sek_spec *specs) {
   hashicorpspec.addr = envor("VAULT_ADDR", "");
   hashicorpspec.token = envor("VAULT_TOKEN", "");
   hashicorpspec.mount = env("VAULT_MOUNT");
-  /* strtol reads it as the canonical's parseInt(text, 10) does, and gives
-   * the limit of a long past it. */
+  /* Past the white space, strtol reads it as the canonical's
+   * parseInt(text, 10) does, and gives the limit of a long past it. */
   if (NULL != env("VAULT_KV")) {
-    long kv = strtol(env("VAULT_KV"), NULL, 10);
+    long kv = strtol(pastspace(env("VAULT_KV")), NULL, 10);
 
     hashicorpspec.kv = kv < INT_MIN ? INT_MIN : INT_MAX < kv ? INT_MAX : (int)kv;
     hashicorpspec.haskv = 1;

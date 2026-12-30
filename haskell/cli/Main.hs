@@ -383,6 +383,13 @@ call secrets url source store token = do
 
           pure ExitSuccess
 
+-- | JavaScript's white space, which is not Unicode's.
+jsspace :: Char -> Bool
+jsspace ch =
+  ('\t' <= ch && ch <= '\r')
+    || ('\x2000' <= ch && ch <= '\x200A')
+    || ch `elem` [' ', '\xA0', '\x1680', '\x2028', '\x2029', '\x202F', '\x205F', '\x3000', '\xFEFF']
+
 -- | VAULT_KV as the canonical's parseInt(text, 10) reads it: Nothing when
 -- it holds no number.
 kvof :: String -> Maybe Int
@@ -390,7 +397,7 @@ kvof text = case span isDigit unsigned of
   ("", _) -> Nothing
   (digits, _) -> Just (sign * fromInteger (min 2147483647 (read digits)))
   where
-    (sign, unsigned) = case dropWhile (`elem` " \t\n\v\f\r") text of
+    (sign, unsigned) = case dropWhile jsspace text of
       ('-' : rest) -> (-1, rest)
       ('+' : rest) -> (1, rest)
       rest -> (1, rest)

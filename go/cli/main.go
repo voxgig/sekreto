@@ -17,7 +17,9 @@ import (
 
 const lang = "go"
 
-var kvshape = regexp.MustCompile(`^[ \t\n\v\f\r]*([+-]?[0-9]+)`)
+// The class is JavaScript's white space, which is not Unicode's.
+var kvshape = regexp.MustCompile(`^[\t\n\v\f\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}` +
+	`\x{202F}\x{205F}\x{3000}\x{FEFF}]*([+-]?[0-9]+)`)
 
 // kvof reads VAULT_KV as the canonical's parseInt(text, 10) does. No
 // number is 0, which is none given.

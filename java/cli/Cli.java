@@ -87,7 +87,9 @@ public final class Cli {
         "mount", System.getenv("VAULT_MOUNT"),
         "vaultnamespace", System.getenv("VAULT_NAMESPACE"));
     // As the canonical's parseInt(text, 10) reads it: none when it holds no number.
-    Matcher vaultkv = Pattern.compile("^[ \\t\\n\\x0B\\f\\r]*([+-]?[0-9]+)")
+    // The class is JavaScript's white space, which is not Unicode's.
+    Matcher vaultkv = Pattern.compile("^[ \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A"
+            + "\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*([+-]?[0-9]+)")
         .matcher(Objects.toString(System.getenv("VAULT_KV"), ""));
     if (vaultkv.find()) {
       hashicorpspec.put("kv", new BigInteger(vaultkv.group(1))

@@ -36,10 +36,13 @@ internal static class Program
     }
 
     // VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it
-    // holds no number.
+    // holds no number. The class is JavaScript's white space, which is not
+    // Unicode's.
     private static object KvOf(string text)
     {
-        Match found = Regex.Match(text ?? "", @"^[ \t\n\v\f\r]*([+-]?[0-9]+)");
+        Match found = Regex.Match(
+            text ?? "",
+            @"^[ \t\n\v\f\r\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*([+-]?[0-9]+)");
         if (!found.Success)
         {
             return null;

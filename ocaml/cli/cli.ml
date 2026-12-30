@@ -28,13 +28,28 @@ let envor (name : string) (fallback : string) : string =
   let value = env name in
   if "" = value then fallback else value
 
+(* The length of the JavaScript white space character at `at` in `text`, in
+   UTF-8, or 0. JavaScript's set is not Unicode's. *)
+let jsspace (text : string) (at : int) : int =
+  let byte (offset : int) : int =
+    if at + offset < String.length text then Char.code text.[at + offset] else -1
+  in
+  match (byte 0, byte 1, byte 2) with
+  | (0x20 | 0x09 | 0x0A | 0x0B | 0x0C | 0x0D), _, _ -> 1
+  | 0xC2, 0xA0, _ -> 2
+  | 0xE1, 0x9A, 0x80 | 0xE2, 0x81, 0x9F | 0xE3, 0x80, 0x80 | 0xEF, 0xBB, 0xBF -> 3
+  | 0xE2, 0x80, third
+    when (0x80 <= third && third <= 0x8A) || 0xA8 = third || 0xA9 = third || 0xAF = third ->
+      3
+  | _ -> 0
+
 (* VAULT_KV as the canonical's parseInt(text, 10) reads it. No number is
    2, which is what none given is. *)
 let kvof (text : string) : int =
   let size = String.length text in
   let at = ref 0 in
-  while !at < size && (' ' = text.[!at] || ('\t' <= text.[!at] && text.[!at] <= '\r')) do
-    incr at
+  while 0 < jsspace text !at do
+    at := !at + jsspace text !at
   done;
 
   let negative = !at < size && '-' = text.[!at] in

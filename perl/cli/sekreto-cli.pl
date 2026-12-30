@@ -51,6 +51,11 @@ use Voxgig::Sekreto::Plugins qw(allplugins);
 
 my $LANG = 'perl';
 
+# A number after JavaScript's white space, which is matched as the bytes of
+# its UTF-8 form.
+my $KVSHAPE = qr/\A(?:[ \t\n\x0B\f\r]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]
+    |\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)*([+-]?[0-9]+)/x;
+
 # One environment variable, as text. Bytes that are not UTF-8 are handed
 # back as they are: they came from the environment, so they go on as they
 # arrived rather than becoming replacement characters.
@@ -78,7 +83,7 @@ sub chainfor {
         token          => $ENV{VAULT_TOKEN} || '',
         mount          => $ENV{VAULT_MOUNT},
         # As the canonical's parseInt(text, 10) reads it: undef when it holds no number.
-        kv => ( ( $ENV{VAULT_KV} // '' ) =~ /\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/ ? 0 + $1 : undef ),
+        kv => ( ( $ENV{VAULT_KV} // '' ) =~ $KVSHAPE ? 0 + $1 : undef ),
         vaultnamespace => $ENV{VAULT_NAMESPACE},
         auth           => $ENV{VAULT_AUTH}
         ? {

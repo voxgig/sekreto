@@ -50,6 +50,15 @@ defmodule Sekreto.Cli do
 
   defp env(name), do: System.get_env(name) || ""
 
+  # What follows the white space `text` starts with. The set is
+  # JavaScript's, which is not Unicode's.
+  defp pastspace(<<ch::utf8, rest::binary>>)
+       when ch in 0x09..0x0D or ch in 0x2000..0x200A or
+              ch in [0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF],
+       do: pastspace(rest)
+
+  defp pastspace(text), do: text
+
   defp envor(name, fallback) do
     case env(name) do
       "" -> fallback
@@ -70,7 +79,7 @@ defmodule Sekreto.Cli do
       kv:
         # As the canonical's parseInt(text, 10) reads it: nil when it holds
         # no number.
-        case Regex.run(~r/\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/, env("VAULT_KV")) do
+        case Regex.run(~r/\A([+-]?[0-9]+)/, pastspace(env("VAULT_KV"))) do
           [_all, digits] -> String.to_integer(digits)
           _other -> nil
         end,

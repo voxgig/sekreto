@@ -43,12 +43,22 @@ func envor(_ name: String, _ fallback: String) -> String {
   return envvar(name) ?? fallback
 }
 
+/// JavaScript's white space, which is not Unicode's.
+func jsspace(_ scalar: Unicode.Scalar) -> Bool {
+  switch scalar.value {
+  case 0x09...0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+    0xFEFF:
+    return true
+  default:
+    return false
+  }
+}
+
 /// VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it
 /// holds no number.
 func kvof(_ text: String?) -> Int? {
-  let bytes = Array((text ?? "").utf8)
+  let bytes = Array(String((text ?? "").unicodeScalars.drop(while: jsspace)).utf8)
   var at = 0
-  while at < bytes.count && (0x20 == bytes[at] || (0x09...0x0D).contains(bytes[at])) { at += 1 }
 
   let negative = at < bytes.count && 0x2D == bytes[at]
   if at < bytes.count && (0x2D == bytes[at] || 0x2B == bytes[at]) { at += 1 }

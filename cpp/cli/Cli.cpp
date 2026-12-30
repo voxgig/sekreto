@@ -50,6 +50,31 @@ std::string envvar(const std::string& name) {
   return (nullptr == value) ? "" : value;
 }
 
+/// What follows the white space `text` starts with. The set is
+/// JavaScript's, which is not Unicode's, and is matched as the bytes of its
+/// UTF-8 form.
+const char* pastspace(const char* text) {
+  const unsigned char* at = reinterpret_cast<const unsigned char*>(text);
+
+  for (;;) {
+    if (' ' == at[0] || ('\t' <= at[0] && at[0] <= '\r')) {
+      at += 1;
+    } else if (0xC2 == at[0] && 0xA0 == at[1]) {
+      at += 2;
+    } else if ((0xE1 == at[0] && 0x9A == at[1] && 0x80 == at[2]) ||
+               (0xE2 == at[0] && 0x80 == at[1] &&
+                ((0x80 <= at[2] && at[2] <= 0x8A) || 0xA8 == at[2] || 0xA9 == at[2] ||
+                 0xAF == at[2])) ||
+               (0xE2 == at[0] && 0x81 == at[1] && 0x9F == at[2]) ||
+               (0xE3 == at[0] && 0x80 == at[1] && 0x80 == at[2]) ||
+               (0xEF == at[0] && 0xBB == at[1] && 0xBF == at[2])) {
+      at += 3;
+    } else {
+      return reinterpret_cast<const char*>(at);
+    }
+  }
+}
+
 /// SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
 /// test/integration.sh drives the `refuse` option end to end.
 sekreto::Refuse refusing() {
@@ -104,11 +129,11 @@ std::vector<ProviderSpec> chainfor(const std::string& source) {
   hashicorpspec.mount = envvar("VAULT_MOUNT");
   hashicorpspec.vaultnamespace = envvar("VAULT_NAMESPACE");
 
-  // strtol reads it as the canonical's parseInt(text, 10) does, and gives
-  // the limit of a long past it.
+  // Past the white space, strtol reads it as the canonical's
+  // parseInt(text, 10) does, and gives the limit of a long past it.
   std::string kv = envvar("VAULT_KV");
   if (!kv.empty()) {
-    long held = std::strtol(kv.c_str(), nullptr, 10);
+    long held = std::strtol(pastspace(kv.c_str()), nullptr, 10);
     hashicorpspec.kv = static_cast<int>(std::clamp(held, static_cast<long>(INT_MIN), static_cast<long>(INT_MAX)));
   }
 

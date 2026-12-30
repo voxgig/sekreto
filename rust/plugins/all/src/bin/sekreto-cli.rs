@@ -9,10 +9,28 @@ use voxgig_sekreto_plugins::all;
 
 const LANG: &str = "rust";
 
+/// JavaScript's white space, which is not Unicode's.
+fn jsspace(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t'..='\r'
+            | ' '
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
+}
+
 /// VAULT_KV as the canonical's parseInt(text, 10) reads it: the version,
 /// or as JSON the number that a u32 cannot hold.
 fn kvof(text: &str) -> (u32, String) {
-    let rest = text.trim_start_matches(|ch: char| ' ' == ch || ('\t'..='\r').contains(&ch));
+    let rest = text.trim_start_matches(jsspace);
     let (negative, rest) = match rest.strip_prefix('-') {
         Some(left) => (true, left),
         None => (false, rest.strip_prefix('+').unwrap_or(rest)),

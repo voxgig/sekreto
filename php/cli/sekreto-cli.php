@@ -41,6 +41,11 @@ use function Voxgig\Sekreto\Plugins\httpget;
 
 const LANG = 'php';
 
+// A number after JavaScript's white space, which is matched as the bytes
+// of its UTF-8 form.
+const KVSHAPE = '/\A(?:[ \t\n\x0B\f\r]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]'
+    . '|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)*([+-]?[0-9]+)/';
+
 /** @return array<int, array<string, mixed>> */
 function chainfor(string $source): array
 {
@@ -55,7 +60,7 @@ function chainfor(string $source): array
         'token' => getenv('VAULT_TOKEN') ?: '',
         'mount' => getenv('VAULT_MOUNT') ?: null,
         // As the canonical's parseInt(text, 10) reads it: null when it holds no number.
-        'kv' => 1 === preg_match('/\A[ \t\n\x0B\f\r]*([+-]?[0-9]+)/', (string) getenv('VAULT_KV'), $kvfound)
+        'kv' => 1 === preg_match(KVSHAPE, (string) getenv('VAULT_KV'), $kvfound)
             ? (int) $kvfound[1]
             : null,
         'vaultnamespace' => getenv('VAULT_NAMESPACE') ?: null,

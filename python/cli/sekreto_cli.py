@@ -41,10 +41,14 @@ from voxgig_sekreto.plugins import ALL  # noqa: E402
 LANG = 'python'
 
 
+# JavaScript's white space: U+FEFF is in it, and U+0085 is not.
+JSSPACE = r'\t\n\x0b\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+
+
 def kvof(text):
     """VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it
     holds no number."""
-    found = re.match(r'[ \t\n\x0b\f\r]*([+-]?[0-9]+)', text or '')
+    found = re.match('[' + JSSPACE + ']*([+-]?[0-9]+)', text or '')
     return int(found.group(1)) if found else None
 
 def chainfor(source):
