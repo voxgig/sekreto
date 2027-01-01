@@ -12,8 +12,9 @@
 // stand-in: the provider talks to it exactly as it would to a real Vault.
 //
 // The one answer no Vault gives: a read under the mount `leadingzero` or
-// `nan` is a 200 whose body holds a number that JSON has not, which every
-// port must refuse as JSON.parse does.
+// `nan` is a 200 whose body holds a number that JSON has not, and under a
+// mount named `escape...` one whose `\u` escape is not four hex digits.
+// Every port must refuse each as JSON.parse does.
 //
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
@@ -58,6 +59,10 @@ for (const pair of rest.slice(2)) {
 const NOTJSON = {
   leadingzero: '{"data":{"data":{"token":01}}}',
   nan: '{"data":{"data":{"token":NaN}}}',
+  escapeplus: '{"data":{"data":{"token":"\\u+041"}}}',
+  escapeminus: '{"data":{"data":{"token":"\\u-041"}}}',
+  escapewide: '{"data":{"data":{"token":"\\u004\uff11"}}}',
+  escapeunderscore: '{"data":{"data":{"token":"\\u00_1"}}}',
 }
 
 // The same name split sekreto's `vaultref` performs, so that the mock and

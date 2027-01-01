@@ -389,11 +389,13 @@ for lang in $LANGS; do
     VAULT_TOKEN="$VAULT_TOKEN" \
     VAULT_MOUNT=secret
 
-  # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under these
-  #     two mounts the vault answers with a number that JSON has not, "01"
-  #     and then "NaN". JSON.parse refuses both, so a port whose reader
-  #     takes either goes on with a value no other port has.
-  for mount in leadingzero nan; do
+  # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under the
+  #     first two mounts the vault answers with a number that JSON has not,
+  #     "01" and then "NaN". Under the other four a `\u` escape is not four
+  #     hex digits: a sign, a digit of another script or an underscore
+  #     stands in one's place. JSON.parse refuses all six, so a port whose
+  #     reader takes one goes on with a value no other port has.
+  for mount in leadingzero nan escapeplus escapeminus escapewide escapeunderscore; do
     WHY='malformed response' LABEL="$lang/hashicorp not JSON: $mount" \
       STORE= check "$lang" hashicorp denied \
       VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
