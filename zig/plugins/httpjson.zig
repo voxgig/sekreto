@@ -412,17 +412,138 @@ pub fn jstr(value: ?std.json.Value) ?[]const u8 {
     };
 }
 
-/// A JSON number field as an integer, whatever shape it arrived in. Lease
-/// and expiry durations are the only numbers these protocols carry, and
-/// servers disagree about whether they are integers or strings.
-pub fn jnum(value: ?std.json.Value) ?i64 {
+/// A JSON number field, whatever shape it arrived in. Lease and expiry
+/// durations are the only numbers these protocols carry, and servers
+/// disagree about whether they are numbers or strings. Text is read as the
+/// canonical's Number() reads it.
+pub fn jnum(value: ?std.json.Value) ?f64 {
     const entry = value orelse return null;
     return switch (entry) {
-        .integer => |found| found,
-        .float => |found| @intFromFloat(found),
-        .number_string, .string => |found| std.fmt.parseInt(i64, found, 10) catch null,
+        .integer => |found| @floatFromInt(found),
+        .float => |found| found,
+        .number_string, .string => |found| textnumber(found),
         else => null,
     };
+}
+
+/// The length of the JavaScript white space character `text` starts with,
+/// in UTF-8, or 0. Number() trims it: U+FEFF is in the set, and U+0085 is
+/// not.
+///
+/// INTERNAL: the port's own tool reads VAULT_KV with it.
+pub fn jsspace(text: []const u8) usize {
+    if (0 == text.len) return 0;
+
+    const first = text[0];
+    if (' ' == first or ('\t' <= first and first <= '\r')) return 1;
+    if (2 <= text.len and 0xC2 == first and 0xA0 == text[1]) return 2;
+    if (3 > text.len) return 0;
+
+    const second = text[1];
+    const third = text[2];
+    const wide = switch (first) {
+        0xE1 => 0x9A == second and 0x80 == third,
+        0xE2 => (0x80 == second and ((0x80 <= third and third <= 0x8A) or
+            0xA8 == third or 0xA9 == third or 0xAF == third)) or
+            (0x81 == second and 0x9F == third),
+        0xE3 => 0x80 == second and 0x80 == third,
+        0xEF => 0xBB == second and 0xBF == third,
+        else => false,
+    };
+
+    return if (wide) 3 else 0;
+}
+
+/// The same for the character `text` ends with.
+fn jsspaceend(text: []const u8) usize {
+    for (1..4) |size| {
+        if (size <= text.len and size == jsspace(text[text.len - size ..])) return size;
+    }
+    return 0;
+}
+
+fn digitrun(text: []const u8, from: usize) usize {
+    var at = from;
+    while (at < text.len and std.ascii.isDigit(text[at])) at += 1;
+    return at;
+}
+
+fn isdecimal(literal: []const u8) bool {
+    var at = digitrun(literal, 0);
+    var digits = at;
+
+    if (at < literal.len and '.' == literal[at]) {
+        const end = digitrun(literal, at + 1);
+        digits += end - (at + 1);
+        at = end;
+    }
+
+    if (0 == digits) return false;
+
+    if (at < literal.len and ('e' == literal[at] or 'E' == literal[at])) {
+        var from = at + 1;
+        if (from < literal.len and ('+' == literal[from] or '-' == literal[from])) from += 1;
+
+        at = digitrun(literal, from);
+        if (at == from) return false;
+    }
+
+    return at == literal.len;
+}
+
+// Rounded once: the leading bits a u64 holds, with one more that says
+// whether any bit after them was set, times a power of two.
+fn radixed(digits: []const u8, bits: u3) f64 {
+    var kept: u64 = 0;
+    var dropped: i32 = 0;
+    var sticky = false;
+
+    for (digits) |ch| {
+        const digit = std.fmt.charToDigit(ch, @as(u8, 1) << bits) catch return std.math.nan(f64);
+
+        var bit = bits;
+        while (0 < bit) {
+            bit -= 1;
+            const set = 1 == (digit >> bit) & 1;
+            if (0 == kept >> 63) {
+                kept = (kept << 1) | @intFromBool(set);
+            } else {
+                dropped +|= 1;
+                sticky = sticky or set;
+            }
+        }
+    }
+
+    const whole: f64 = @floatFromInt(kept | @intFromBool(sticky));
+    return std.math.ldexp(whole, dropped);
+}
+
+/// Text as the canonical's Number() reads it: NaN where it is no number
+/// there. `std.fmt.parseFloat` alone reads more: "1_000", "inf", "0x1p10".
+pub fn textnumber(text: []const u8) f64 {
+    var literal = text;
+    while (0 < jsspace(literal)) literal = literal[jsspace(literal)..];
+    while (0 < jsspaceend(literal)) literal = literal[0 .. literal.len - jsspaceend(literal)];
+
+    if (0 == literal.len) return 0;
+
+    if (2 < literal.len and '0' == literal[0]) {
+        const bits: u3 = switch (literal[1]) {
+            'x', 'X' => 4,
+            'o', 'O' => 3,
+            'b', 'B' => 1,
+            else => 0,
+        };
+        if (0 != bits) return radixed(literal[2..], bits);
+    }
+
+    const sign: f64 = if ('-' == literal[0]) -1 else 1;
+    if ('-' == literal[0] or '+' == literal[0]) literal = literal[1..];
+
+    if (std.mem.eql(u8, "Infinity", literal)) return sign * std.math.inf(f64);
+    if (!isdecimal(literal)) return std.math.nan(f64);
+
+    return sign * (std.fmt.parseFloat(f64, literal) catch std.math.nan(f64));
 }
 
 // ---- the helpers a plugin shares -------------------------------------
@@ -466,13 +587,18 @@ pub const NEVER: i64 = std.math.maxInt(i64);
 
 /// When a lease of `seconds` should be renewed - a minute early, because a
 /// long-running process must not keep presenting a token the vault already
-/// expired.
-pub fn renewafter(io: std.Io, seconds: ?i64) i64 {
+/// expired. A lease that ends past the clock is never renewed.
+pub fn renewafter(io: std.Io, seconds: ?f64) i64 {
     const lease = seconds orelse return NEVER;
-    if (0 >= lease) {
+    if (!(0 < lease)) {
         return NEVER;
     }
-    return nowms(io) + 1000 * @max(lease - 60, 1);
+
+    const now = nowms(io);
+    const wait = 1000 * @max(lease - 60, 1);
+    const room: f64 = @floatFromInt(NEVER -| now);
+
+    return if (wait < room) now + @as(i64, @intFromFloat(wait)) else NEVER;
 }
 
 /// Percent-escape one query-string value.
