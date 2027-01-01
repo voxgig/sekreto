@@ -10,7 +10,9 @@ package com.voxgig.sekreto.plugins;
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto.SekretoError;
+import com.voxgig.sekreto.Support;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -173,27 +175,147 @@ public final class Httpjson {
   }
 
   /**
+   * Internal: JavaScript's white space, which Number() trims. U+FEFF is in
+   * it, and U+0085 is not. The port's own tool reads VAULT_KV with it.
+   */
+  public static boolean jsspace(char ch) {
+    return (0x09 <= ch && ch <= 0x0D) || (0x2000 <= ch && ch <= 0x200A)
+        || 0x20 == ch || 0xA0 == ch || 0x1680 == ch || 0x2028 == ch || 0x2029 == ch
+        || 0x202F == ch || 0x205F == ch || 0x3000 == ch || 0xFEFF == ch;
+  }
+
+  private static int digitrun(String text, int from) {
+    int at = from;
+    while (at < text.length() && '0' <= text.charAt(at) && text.charAt(at) <= '9') {
+      at++;
+    }
+    return at;
+  }
+
+  private static boolean decimal(String literal) {
+    int at = digitrun(literal, 0);
+    int digits = at;
+
+    if (at < literal.length() && '.' == literal.charAt(at)) {
+      int end = digitrun(literal, at + 1);
+      digits += end - (at + 1);
+      at = end;
+    }
+
+    if (0 == digits) {
+      return false;
+    }
+
+    if (at < literal.length() && ('e' == literal.charAt(at) || 'E' == literal.charAt(at))) {
+      int from = at + 1;
+      if (from < literal.length() && ('+' == literal.charAt(from) || '-' == literal.charAt(from))) {
+        from++;
+      }
+
+      at = digitrun(literal, from);
+      if (at == from) {
+        return false;
+      }
+    }
+
+    return at == literal.length();
+  }
+
+  private static double radixed(String digits, int radix) {
+    int from = 0;
+    for (int at = 0; at < digits.length(); at++) {
+      if (radix <= Support.hexdigit(digits.charAt(at))) {
+        return Double.NaN;
+      }
+      if (from == at && '0' == digits.charAt(at)) {
+        from++;
+      }
+    }
+
+    String kept = digits.substring(from);
+    if (kept.isEmpty()) {
+      return 0;
+    }
+
+    // A run this long is past a double in any radix.
+    if (1100 < kept.length()) {
+      return Double.POSITIVE_INFINITY;
+    }
+
+    return new BigInteger(kept, radix).doubleValue();
+  }
+
+  private static int radixof(char kind) {
+    switch (kind) {
+      case 'x':
+      case 'X':
+        return 16;
+      case 'o':
+      case 'O':
+        return 8;
+      case 'b':
+      case 'B':
+        return 2;
+      default:
+        return 0;
+    }
+  }
+
+  /** Text as the canonical's Number() reads it: NaN where it is no number there. */
+  public static double textnumber(String text) {
+    int from = 0;
+    int upto = text.length();
+    while (from < upto && jsspace(text.charAt(from))) {
+      from++;
+    }
+    while (from < upto && jsspace(text.charAt(upto - 1))) {
+      upto--;
+    }
+
+    String literal = text.substring(from, upto);
+    if (literal.isEmpty()) {
+      return 0;
+    }
+
+    if (2 < literal.length() && '0' == literal.charAt(0) && 0 != radixof(literal.charAt(1))) {
+      return radixed(literal.substring(2), radixof(literal.charAt(1)));
+    }
+
+    double sign = '-' == literal.charAt(0) ? -1 : 1;
+    if ('-' == literal.charAt(0) || '+' == literal.charAt(0)) {
+      literal = literal.substring(1);
+    }
+
+    if ("Infinity".equals(literal)) {
+      return sign * Double.POSITIVE_INFINITY;
+    }
+
+    return decimal(literal) ? sign * Double.parseDouble(literal) : Double.NaN;
+  }
+
+  /**
    * When a logged-in token must be renewed, from its expiry in seconds
-   * (a JSON number, or a string as Azure IMDS sends it): now +
-   * max(seconds - 60, 1). A missing or zero expiry means never renew.
+   * (a JSON number, or a string as Azure IMDS sends it, read as the
+   * canonical's Number() reads it): now + max(seconds - 60, 1). A missing
+   * or zero expiry means never renew, and so does a time past the clock.
    */
   public static long renewtime(Object expires) {
     double seconds = 0;
     if (expires instanceof Number) {
       seconds = ((Number) expires).doubleValue();
     } else if (expires instanceof String) {
-      try {
-        seconds = Double.parseDouble((String) expires);
-      } catch (NumberFormatException err) {
-        seconds = 0;
-      }
+      seconds = textnumber((String) expires);
     }
 
-    if (0 >= seconds || Double.isNaN(seconds)) {
+    if (!(0 < seconds)) {
       return Long.MAX_VALUE;
     }
 
-    return System.currentTimeMillis() + (long) (Math.max(seconds - 60, 1) * 1000);
+    // The cast holds a wait past a long at the largest long.
+    long now = System.currentTimeMillis();
+    long wait = (long) (Math.max(seconds - 60, 1) * 1000);
+
+    return Long.MAX_VALUE - now < wait ? Long.MAX_VALUE : now + wait;
   }
 
   /** An address with any trailing slash removed. */

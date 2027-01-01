@@ -61,6 +61,99 @@ private var failcount = 0
 
 private class Failed(message: String) : RuntimeException(message)
 
+// An expiry is read as the canonical's Number() reads it. Each row is a
+// text and the seconds from now to its renew time there: never, a count,
+// or 1e30 for a time past any process, which a clock of whole milliseconds
+// holds as never.
+private val EXPIRIES = listOf(
+    Triple("plain", "3600", "3540"),
+    Triple("spaces", " 3600 ", "3540"),
+    Triple("tabnl", "\t3600\n", "3540"),
+    Triple("lead-nbsp", "\u00a03600", "3540"),
+    Triple("trail-ideosp", "3600\u3000", "3540"),
+    Triple("lead-feff", "\ufeff3600", "3540"),
+    Triple("lead-ls", "\u20283600", "3540"),
+    Triple("lead-nel", "\u00853600", "never"),
+    Triple("trail-nel", "3600\u0085", "never"),
+    Triple("lead-zwsp", "\u200b3600", "never"),
+    Triple("hex", "0x10", "1"),
+    Triple("hex-upper", "0X1F4", "440"),
+    Triple("hex-spaces", " 0x1F4 ", "440"),
+    Triple("octal", "0o1750", "940"),
+    Triple("binary", "0b1111101000", "940"),
+    Triple("hex-neg", "-0x10", "never"),
+    Triple("hex-plus", "+0x10", "never"),
+    Triple("hex-empty", "0x", "never"),
+    Triple("hex-float", "0x1p10", "never"),
+    Triple("octal-bad", "0o8", "never"),
+    Triple("binary-bad", "0b2", "never"),
+    Triple("exp", "1e3", "940"),
+    Triple("exp-upper", "1E3", "940"),
+    Triple("exp-plus", "1e+3", "940"),
+    Triple("exp-neg", "1e-3", "1"),
+    Triple("exp-empty", "1e", "never"),
+    Triple("exp-only", "e3", "never"),
+    Triple("point-lead", ".5e4", "4940"),
+    Triple("point-trail", "5000.", "4940"),
+    Triple("point-trail-exp", "5.e3", "4940"),
+    Triple("point-only", ".", "never"),
+    Triple("half", "0.5", "1"),
+    Triple("plus", "+3600", "3540"),
+    Triple("minus", "-3600", "never"),
+    Triple("plus-only", "+", "never"),
+    Triple("plus-space", "+ 3600", "never"),
+    Triple("two-signs", "--3600", "never"),
+    Triple("infinity", "Infinity", "never"),
+    Triple("plus-infinity", "+Infinity", "never"),
+    Triple("minus-infinity", "-Infinity", "never"),
+    Triple("infinity-lower", "infinity", "never"),
+    Triple("inf", "inf", "never"),
+    Triple("nan-lower", "nan", "never"),
+    Triple("nan", "NaN", "never"),
+    Triple("underscore", "1_000", "never"),
+    Triple("suffix-d", "1000d", "never"),
+    Triple("suffix-f", "1000f", "never"),
+    Triple("suffix-n", "1000n", "never"),
+    Triple("suffix-l", "1000L", "never"),
+    Triple("arabic-digits", "\u0661\u0660\u0660\u0660", "never"),
+    Triple("fullwidth-digits", "\uff11\uff10\uff10\uff10", "never"),
+    Triple("empty", "", "never"),
+    Triple("blank", "   ", "never"),
+    Triple("comma-group", "1,000", "never"),
+    Triple("comma-point", "1000,5", "never"),
+    Triple("trailing-text", "3600abc", "never"),
+    Triple("inner-space", "36 00", "never"),
+    Triple("huge-exp", "1e400", "never"),
+    Triple("big", "1e30", "1e30"),
+    Triple("big-digits", "1000000000000000000000000000000", "1e30"),
+    Triple("lead-zeros", "00500", "440"),
+    Triple("zero", "0", "never"),
+    Triple("neg-zero", "-0", "never"),
+    Triple("true-text", "true", "never"),
+    Triple("null-text", "null", "never"),
+)
+
+// The reader is internal to the plugins, which are another module here.
+private val RENEWTIME = Class.forName("com.voxgig.sekreto.plugins.HttpjsonKt")
+    .getMethod("renewtime", Json::class.java)
+
+private fun leadof(value: Json): String {
+    val at = RENEWTIME.invoke(null, value) as Long
+    if (Long.MAX_VALUE == at) {
+        return "never"
+    }
+
+    val ahead = (at.toDouble() - System.currentTimeMillis().toDouble()) / 1000.0
+    if (!(0 < ahead)) {
+        return "past"
+    }
+
+    return if (1e9 <= ahead) "1e30" else Math.round(ahead).toString()
+}
+
+private fun agrees(wanted: String, got: String): Boolean =
+    wanted == got || ("1e30" == wanted && "never" == got)
+
 private fun testcase(name: String, body: () -> Unit) {
     val filter = only
     if (null != filter && name != filter) {
@@ -696,6 +789,62 @@ fun main(args: Array<String>) {
         }
 
         ok("[0,10,0.5]", Json.parse("[0,10,0.5]") is Json.Arr)
+    }
+
+    testcase("an expiry is read as Number() reads it") {
+        val nines = "9".repeat(1000)
+        val zeros = "0".repeat(1000)
+        val rows = EXPIRIES.map { Triple(it.first, Json.Str(it.second) as Json, it.third) } + listOf(
+            Triple("num-3600", Json.Num(3600.0), "3540"),
+            Triple("num-1.5", Json.Num(1.5), "1"),
+            Triple("num-1e30", Json.Num(1e30), "1e30"),
+            Triple("num-0", Json.Num(0.0), "never"),
+            Triple("num-neg", Json.Num(-5.0), "never"),
+            Triple("num-inf", Json.Num(Double.POSITIVE_INFINITY), "never"),
+            Triple("num-neginf", Json.Num(Double.NEGATIVE_INFINITY), "never"),
+            Triple("num-nan", Json.Num(Double.NaN), "never"),
+            Triple("num-negzero", Json.Num(-0.0), "never"),
+            Triple("num-max", Json.Num(Double.MAX_VALUE), "1e30"),
+            Triple("num-least", Json.Num(Double.MIN_VALUE), "1"),
+            Triple("num-long", Json.Num(Long.MAX_VALUE.toDouble()), "1e30"),
+            Triple("num-past-long", Json.Num(9.3e18), "1e30"),
+            Triple("num-long-ms", Json.Num(9.223372036854775e15), "1e30"),
+            Triple("num-past-long-ms", Json.Num(9.3e15), "1e30"),
+            Triple("num-int", Json.Num(Int.MAX_VALUE.toDouble()), "1e30"),
+            Triple("a thousand digits", Json.Str(nines), "never"),
+            Triple("a thousand digits below zero", Json.Str("-" + nines), "never"),
+            Triple("a thousand hex digits", Json.Str("0x" + "f".repeat(1000)), "never"),
+            Triple("256 hex digits", Json.Str("0x" + "f".repeat(256)), "never"),
+            Triple("255 hex digits", Json.Str("0x" + "f".repeat(255)), "1e30"),
+            Triple("an exponent of a thousand digits", Json.Str("1e" + nines), "never"),
+            Triple("an exponent of a thousand digits below zero", Json.Str("1e-" + nines), "never"),
+            Triple("a thousand zeros after the point", Json.Str("0." + zeros + "36e1004"), "3540"),
+            Triple("a thousand zeros before it", Json.Str("36" + zeros + "e-998"), "3540"),
+            Triple("the largest double", Json.Str("1.7976931348623157e308"), "1e30"),
+            Triple("past the largest double", Json.Str("1.7976931348623159e308"), "never"),
+            Triple("the least double", Json.Str("4.9e-324"), "1"),
+            Triple("below the least double", Json.Str("2e-324"), "never"),
+            Triple("a lone surrogate", Json.Str("3600\ud800"), "never"),
+        )
+
+        val apart = rows.filter { !agrees(it.third, leadof(it.second)) }
+            .map { it.first + ": " + it.third + ", not " + leadof(it.second) }
+        eq(emptyList<String>(), apart, "the rows apart from the canonical")
+    }
+
+    // An escape is four hex digits: a sign, a space, an underscore or a
+    // digit of another script is none.
+    testcase("an escape is four hex digits") {
+        val refused = listOf(
+            "\"\\u+041\"", "\"\\u-041\"", "\"\\u 041\"", "\"\\u00_1\"", "\"\\u0x41\"",
+            "\"\\u004\"", "\"\\u004\uff11\"", "\"\\u\u0660\u0660\u0664\u0661\"", "\"\\u004",
+        )
+        for (text in refused) {
+            eq(null, Json.parse(text), text)
+        }
+
+        val read = Json.parse("\"\\u0041\\u0061\\u005A\\u00fc\\uAbCd\"")
+        ok("hex in both cases, read as $read", read is Json.Str && "AaZ\u00fc\uabcd" == read.value)
     }
 
     println("\n$passcount passed, $failcount failed")

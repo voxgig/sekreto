@@ -140,6 +140,21 @@ public final class Json {
       return out;
     }
 
+    // Four hex digits and nothing else: Integer.parseInt takes a sign, and
+    // the digits of every script.
+    int hex4() {
+      int value = 0;
+      for (int step = 0; step < 4; step++) {
+        int digit = Support.hexdigit(text.charAt(at + step));
+        if (16 == digit) {
+          throw new NumberFormatException("escape");
+        }
+        value = value * 16 + digit;
+      }
+
+      return value;
+    }
+
     String string() {
       StringBuilder out = new StringBuilder();
       at++; // opening quote
@@ -174,7 +189,7 @@ public final class Json {
             out.append('\f');
             break;
           case 'u':
-            out.append((char) Integer.parseInt(text.substring(at, at + 4), 16));
+            out.append((char) hex4());
             at += 4;
             break;
           default:

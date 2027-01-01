@@ -91,6 +91,20 @@ public final class Support {
     return value instanceof Refuse ? (Refuse) value : null;
   }
 
+  /** Internal: the value of a hex digit, or 16 for a character that is none. */
+  public static int hexdigit(char ch) {
+    if ('0' <= ch && ch <= '9') {
+      return ch - '0';
+    }
+    if ('a' <= ch && ch <= 'f') {
+      return ch - 'a' + 10;
+    }
+    if ('A' <= ch && ch <= 'F') {
+      return ch - 'A' + 10;
+    }
+    return 16;
+  }
+
   public static String text(Object value) {
     return null == value ? null : String.valueOf(value);
   }

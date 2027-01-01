@@ -36,6 +36,7 @@ import com.voxgig.sekreto.ProviderSpec
 import com.voxgig.sekreto.Providers.envtext
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.jsspace
 import com.voxgig.sekreto.sekreto
 import java.net.URI
 import java.net.http.HttpClient
@@ -286,15 +287,15 @@ fun main(args: Array<String>) {
     exitProcess(run(args))
 }
 
-/** JavaScript's white space, which is not Unicode's. */
-private const val JSSPACE =
-    " \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
-
-/** VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it holds no number. */
+/**
+ * VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it
+ * holds no number. The white space before it is JavaScript's.
+ */
 private fun kvof(text: String?): Int? {
-    val found = Regex("^[$JSSPACE]*([+-]?[0-9]+)").find(text ?: "") ?: return null
+    val past = (text ?: "").dropWhile { jsspace(it) }
+    val found = Regex("^[+-]?[0-9]+").find(past) ?: return null
 
-    return found.groupValues[1].toBigInteger()
+    return found.value.toBigInteger()
         .coerceIn(Int.MIN_VALUE.toBigInteger(), Int.MAX_VALUE.toBigInteger())
         .toInt()
 }

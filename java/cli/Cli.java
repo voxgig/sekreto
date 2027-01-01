@@ -22,6 +22,7 @@ import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Support;
+import com.voxgig.sekreto.plugins.Httpjson;
 import com.voxgig.sekreto.plugins.Plugins;
 import java.io.PrintStream;
 import java.math.BigInteger;
@@ -96,12 +97,15 @@ public final class Cli {
         "mount", Support.envtext("VAULT_MOUNT"),
         "vaultnamespace", Support.envtext("VAULT_NAMESPACE"));
     // As the canonical's parseInt(text, 10) reads it: none when it holds no number.
-    // The class is JavaScript's white space, which is not Unicode's.
-    Matcher vaultkv = Pattern.compile("^[ \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A"
-            + "\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*([+-]?[0-9]+)")
-        .matcher(Objects.toString(Support.envtext("VAULT_KV"), ""));
+    String kvtext = Objects.toString(Support.envtext("VAULT_KV"), "");
+    int kvfrom = 0;
+    while (kvfrom < kvtext.length() && Httpjson.jsspace(kvtext.charAt(kvfrom))) {
+      kvfrom++;
+    }
+
+    Matcher vaultkv = Pattern.compile("^[+-]?[0-9]+").matcher(kvtext.substring(kvfrom));
     if (vaultkv.find()) {
-      hashicorpspec.put("kv", new BigInteger(vaultkv.group(1))
+      hashicorpspec.put("kv", new BigInteger(vaultkv.group())
           .max(BigInteger.valueOf(Integer.MIN_VALUE))
           .min(BigInteger.valueOf(Integer.MAX_VALUE))
           .intValue());
