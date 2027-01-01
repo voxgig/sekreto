@@ -103,6 +103,7 @@ of it.
 | `test/SekretoTest.scala` | the conformance suite |
 | `test/PluginsTest.scala` | the plugin seam, which the conformance suite cannot see |
 | `test/MinivaultTest.scala` | the mini vault, and the committed files every port reads |
+| `test/EnvTest.scala` | the environment, read the same in every locale |
 | `test/CoreOnly.scala` | the core, run with `plugins/` off the classpath |
 | `cli/Cli.scala` | the app that needs a secret |
 
@@ -279,6 +280,11 @@ plugin.
   character in a secret silently becomes `?`. The CLI prints through its
   own `PrintStream` on `FileDescriptor.out`, so the output does not
   depend on how the caller was started.
+- **The environment is read as UTF-8 whatever the locale.** The JVM
+  decodes a variable by the locale, and with none it loses every
+  character past ASCII. Where the locale is not UTF-8, the port takes
+  the variable's bytes from `/proc/self/environ` instead. On a system
+  without that file, a variable stays as the JVM decoded it.
 
 ## API
 

@@ -28,6 +28,7 @@
 (ns sekreto.cli
   (:require [clojure.string :as string]
             [voxgig.sekreto :as sekreto]
+            [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json]
             [voxgig.sekreto.plugins :as plugins])
   (:import [java.net URI]
@@ -37,10 +38,19 @@
 
 (def ^:private LANG "clojure")
 
-(defn- env [name] (System/getenv name))
+(defn- env [name] (core/getenv name))
 
 (defn- envor [name fallback]
   (let [value (env name)]
+    (if (or (nil? value) (= "" value)) fallback value)))
+
+;; A variable that goes back to the system, as a path, a program or a
+;; child's argument, is read as the JVM reads it: the JVM writes it back
+;; the same way, so the bytes it can keep arrive as they were.
+(defn- handed [name] (System/getenv name))
+
+(defn- handedor [name fallback]
+  (let [value (handed name)]
     (if (or (nil? value) (= "" value)) fallback value)))
 
 (def ^:private kvshape
@@ -57,8 +67,8 @@
 
 (defn- chainfor [source]
   (let [envspec {:kind "env" :prefix (env "SEKRETO_PREFIX")}
-        dotenvspec {:kind "dotenv" :file (envor "SEKRETO_DOTENV" ".env")}
-        filespec {:kind "file" :dir (envor "SEKRETO_FILEDIR" "/run/secrets")}
+        dotenvspec {:kind "dotenv" :file (handedor "SEKRETO_DOTENV" ".env")}
+        filespec {:kind "file" :dir (handedor "SEKRETO_FILEDIR" "/run/secrets")}
 
         hashicorpspec {:kind "hashicorp"
                        :addr (envor "VAULT_ADDR" "")
@@ -70,14 +80,14 @@
                                (when (not= "" method)
                                  {:method method
                                   :role (env "VAULT_ROLE")
-                                  :jwtfile (env "VAULT_JWT_FILE")
+                                  :jwtfile (handed "VAULT_JWT_FILE")
                                   :roleid (env "VAULT_ROLE_ID")
                                   :secretid (env "VAULT_SECRET_ID")}))}
 
         boruspec {:kind "boru"
-                  :command (envor "BORU_COMMAND" "boru")
-                  :namespace (env "BORU_NAMESPACE")
-                  :home (env "BORU_HOME")}
+                  :command (handedor "BORU_COMMAND" "boru")
+                  :namespace (handed "BORU_NAMESPACE")
+                  :home (handed "BORU_HOME")}
 
         ;; The same vault over its wire protocol (`boru vault serve`)
         ;; instead of the CLI: an address plus a capability token from
@@ -126,16 +136,16 @@
         ;; secretspec CLI itself), so a shell already set up for secretspec
         ;; needs nothing further.
         secretspecspec {:kind "secretspec"
-                        :command (envor "SECRETSPEC_COMMAND" "secretspec")
-                        :file (env "SECRETSPEC_FILE")
-                        :profile (env "SECRETSPEC_PROFILE")
-                        :backend (env "SECRETSPEC_PROVIDER")
-                        :reason (env "SECRETSPEC_REASON")}
+                        :command (handedor "SECRETSPEC_COMMAND" "secretspec")
+                        :file (handed "SECRETSPEC_FILE")
+                        :profile (handed "SECRETSPEC_PROFILE")
+                        :backend (handed "SECRETSPEC_PROVIDER")
+                        :reason (handed "SECRETSPEC_REASON")}
 
         ;; The mini vault, read-only here: the CLI is an app that needs a
         ;; secret, and writing one is a separate act with its own API.
         minivaultspec {:kind "minivault"
-                       :file (env "SEKRETO_VAULT_FILE")
+                       :file (handed "SEKRETO_VAULT_FILE")
                        :vaultkey (env "SEKRETO_VAULT_KEY")
                        :passphrase (env "SEKRETO_VAULT_PASSPHRASE")}
 

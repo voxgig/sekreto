@@ -103,6 +103,7 @@ and `src/` links none of it.
 | `test/SekretoTest.kt` | the conformance suite |
 | `test/PluginsTest.kt` | the plugin seam, which the conformance suite cannot see |
 | `test/MinivaultTest.kt` | the mini vault, and the committed files every port reads |
+| `test/EnvTest.kt` | the environment, read the same in every locale |
 | `test/CoreOnly.kt` | the core, run with `plugins/` off the classpath |
 | `cli/Cli.kt` | the app that needs a secret |
 
@@ -247,6 +248,11 @@ itself, and the core jar does not reach a plugin.
   character in a secret silently becomes `?`. The CLI prints through its
   own `PrintStream` on `FileDescriptor.out`, so the output does not
   depend on how the caller was started.
+- **The environment is read as UTF-8 whatever the locale.** The JVM
+  decodes a variable by the locale, and with none it loses every
+  character past ASCII. Where the locale is not UTF-8, the port takes
+  the variable's bytes from `/proc/self/environ` instead. On a system
+  without that file, a variable stays as the JVM decoded it.
 
 ## API
 

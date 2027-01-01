@@ -29,7 +29,8 @@ import scala.util.control.NonFatal
 
 // Renamed on import: this file's own package is called `sekreto` too, and
 // the builder function would otherwise be read as the package.
-import com.voxgig.sekreto.{AuthSpec, Json, ProviderSpec, Refuse, dig, sekreto as makesekreto}
+import com.voxgig.sekreto.{AuthSpec, Json, ProviderSpec, Providers, Refuse, dig}
+import com.voxgig.sekreto.sekreto as makesekreto
 
 // THE FULL SET, IMPORTED AND PASSED. The eleven kinds that open a socket,
 // sign a request, spawn a process or do cryptography are plugins now, and
@@ -61,17 +62,25 @@ object Cli:
 
   private val ERR = PrintStream(FileOutputStream(FileDescriptor.err), true, "UTF-8")
 
-  private def env(name: String): Option[String] = Option(System.getenv(name))
+  private def env(name: String): Option[String] = Providers.getenv(name)
 
   private def envor(name: String, fallback: String): String =
     env(name).filter(_.nonEmpty).getOrElse(fallback)
 
+  // A variable that goes back to the system, as a path, a program or a
+  // child's argument, is read as the JVM reads it: the JVM writes it back
+  // the same way, so the bytes it can keep arrive as they were.
+  private def handed(name: String): Option[String] = Option(System.getenv(name))
+
+  private def handedor(name: String, fallback: String): String =
+    handed(name).filter(_.nonEmpty).getOrElse(fallback)
+
   private def chainfor(source: String): List[ProviderSpec] =
     val envspec = ProviderSpec(kind = "env", prefix = env("SEKRETO_PREFIX"))
     val dotenvspec =
-      ProviderSpec(kind = "dotenv", file = Some(envor("SEKRETO_DOTENV", ".env")))
+      ProviderSpec(kind = "dotenv", file = Some(handedor("SEKRETO_DOTENV", ".env")))
     val filespec =
-      ProviderSpec(kind = "file", dir = Some(envor("SEKRETO_FILEDIR", "/run/secrets")))
+      ProviderSpec(kind = "file", dir = Some(handedor("SEKRETO_FILEDIR", "/run/secrets")))
 
     val hashicorpspec = ProviderSpec(
       kind = "hashicorp",
@@ -86,7 +95,7 @@ object Cli:
           AuthSpec(
             method = method,
             role = env("VAULT_ROLE"),
-            jwtfile = env("VAULT_JWT_FILE"),
+            jwtfile = handed("VAULT_JWT_FILE"),
             roleid = env("VAULT_ROLE_ID"),
             secretid = env("VAULT_SECRET_ID"),
           ),
@@ -94,9 +103,9 @@ object Cli:
 
     val boruspec = ProviderSpec(
       kind = "boru",
-      command = Some(envor("BORU_COMMAND", "boru")),
-      namespace = env("BORU_NAMESPACE"),
-      home = env("BORU_HOME"),
+      command = Some(handedor("BORU_COMMAND", "boru")),
+      namespace = handed("BORU_NAMESPACE"),
+      home = handed("BORU_HOME"),
     )
 
     // The same vault over its wire protocol (`boru vault serve`) instead of
@@ -162,18 +171,18 @@ object Cli:
     // secret, and writing one is a separate act with its own API.
     val minivaultspec = ProviderSpec(
       kind = "minivault",
-      file = Some(sys.env.getOrElse("SEKRETO_VAULT_FILE", "")),
-      vaultkey = sys.env.get("SEKRETO_VAULT_KEY"),
-      passphrase = Some(sys.env.getOrElse("SEKRETO_VAULT_PASSPHRASE", "")),
+      file = Some(handed("SEKRETO_VAULT_FILE").getOrElse("")),
+      vaultkey = env("SEKRETO_VAULT_KEY"),
+      passphrase = Some(env("SEKRETO_VAULT_PASSPHRASE").getOrElse("")),
     )
 
     val secretspecspec = ProviderSpec(
       kind = "secretspec",
-      command = Some(envor("SECRETSPEC_COMMAND", "secretspec")),
-      file = env("SECRETSPEC_FILE"),
-      profile = env("SECRETSPEC_PROFILE"),
-      backend = env("SECRETSPEC_PROVIDER"),
-      reason = env("SECRETSPEC_REASON"),
+      command = Some(handedor("SECRETSPEC_COMMAND", "secretspec")),
+      file = handed("SECRETSPEC_FILE"),
+      profile = handed("SECRETSPEC_PROFILE"),
+      backend = handed("SECRETSPEC_PROVIDER"),
+      reason = handed("SECRETSPEC_REASON"),
     )
 
     val infisicalspec = ProviderSpec(
@@ -230,7 +239,7 @@ object Cli:
     // not from whichever provider happens to answer first.
     val store = flag(args, "--store")
 
-    val secrets = makesekreto(chainfor(source), Plugins.ALL, refuse = refusing(sys.env.get("SEKRETO_REFUSE")))
+    val secrets = makesekreto(chainfor(source), Plugins.ALL, refuse = refusing(env("SEKRETO_REFUSE")))
 
     val token =
       try

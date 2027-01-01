@@ -118,6 +118,7 @@ Ports carrying this kind read each other's files, which
 | `test/SekretoTest.java` | the conformance suite |
 | `test/PluginsTest.java` | the plugin seam, which the conformance suite cannot see |
 | `test/MinivaultTest.java` | the mini vault, and the committed files every port reads |
+| `test/EnvTest.java` | the environment, read the same in every locale |
 | `cli/Cli.java` | the app that needs a secret |
 
 `make build` compiles those into three trees — `build/core`,
@@ -137,6 +138,11 @@ it named, and nothing else.
   until something non-ASCII shows up. The CLI prints through its own
   `PrintStream` on `FileDescriptor.out` instead, so the output does not
   depend on how the caller was started.
+- **The environment is read as UTF-8 whatever the locale.** The JVM
+  decodes a variable by the locale, and with none it loses every
+  character past ASCII. Where the locale is not UTF-8, the port takes
+  the variable's bytes from `/proc/self/environ` instead. On a system
+  without that file, a variable stays as the JVM decoded it.
 
 ## Testing
 

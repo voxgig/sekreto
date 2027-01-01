@@ -15,7 +15,10 @@
 (ns voxgig.sekreto.core
   (:require [clojure.string :as string]
             [voxgig.sekreto.json :as json])
-  (:import [java.util Locale]))
+  (:import [java.io IOException]
+           [java.nio.charset Charset StandardCharsets]
+           [java.nio.file Files Paths]
+           [java.util Arrays Locale Map$Entry]))
 
 (defn sekretoerror
   "Anything sekreto refuses to do: a bad name, a missing secret, a provider
@@ -181,9 +184,59 @@
   [value]
   (when (and (string? value) (not= "" value)) value))
 
+(defn- envvalue
+  "The bytes of the first variable of this name, or nil for none."
+  [^bytes began ^bytes want]
+  (let [size (alength began)]
+    (loop [at 0]
+      (when (< at size)
+        (let [end (long (loop [end at]
+                          (if (and (< end size) (not (zero? (aget began end))))
+                            (recur (inc end))
+                            end)))
+              eq (long (loop [eq at]
+                         (if (and (< eq end) (not= 61 (aget began eq)))
+                           (recur (inc eq))
+                           eq)))]
+          (if (and (< eq end)
+                   (= (- eq at) (alength want))
+                   (Arrays/equals (Arrays/copyOfRange began (int at) (int eq)) want))
+            (Arrays/copyOfRange began (int (inc eq)) (int end))
+            (recur (inc end))))))))
+
 (defn getenv
-  "An environment variable, or nil. NOT emptied: a variable set to the empty
-  string is a value the env provider answers with, and only the callers that
-  treat empty as unset - `firstof` in the shared HTTP helpers - say so."
-  [name]
-  (System/getenv name))
+  "An environment variable as UTF-8 text, or nil. NOT emptied: a variable
+  set to the empty string is a value the env provider answers with, and only
+  the callers that treat empty as unset - `firstof` in the shared HTTP
+  helpers - say so. Internal: the kinds and this port's own tool read the
+  environment through it, and it is no part of the API.
+
+  The JVM decodes the environment by the locale, and with none it loses
+  every character past ASCII. Where it did not decode by UTF-8, the bytes
+  come from the record the system keeps of the environment the process
+  began with, which Linux has. That record stands for the JVM's own reading
+  only where the two agree, and any doubt leaves the JVM's answer as it is."
+  [^String name]
+  (let [held (System/getenv name)]
+    (try
+      (let [jnu (System/getProperty "sun.jnu.encoding")
+            want (.getBytes name StandardCharsets/UTF_8)]
+        (if (or (nil? jnu)
+                (.equalsIgnoreCase "UTF-8" jnu)
+                (.equalsIgnoreCase "UTF8" jnu)
+                (not= name (String. want StandardCharsets/UTF_8)))
+          held
+          (let [began (Files/readAllBytes (Paths/get "/proc/self/environ" (make-array String 0)))
+                ^bytes value (envvalue began want)]
+            (if (nil? value)
+              held
+              (let [read (Charset/forName jnu)
+                    asname (String. want read)
+                    asvalue (String. value read)]
+                (if (some (fn [^Map$Entry entry]
+                            (and (= asname (.getKey entry)) (= asvalue (.getValue entry))))
+                          (System/getenv))
+                  (String. value StandardCharsets/UTF_8)
+                  held))))))
+      (catch IOException _ held)
+      (catch RuntimeException _ held))))

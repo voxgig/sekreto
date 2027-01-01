@@ -149,6 +149,9 @@ seam: build check-core
 	mkdir -p build/mv
 	$(SCALAC) -classpath $(VOXPLUGIN):$(CORE):$(PLUGINS) -d build/mv test/MinivaultTest.scala
 	java -cp build/mv:$(VOXPLUGIN):$(CORE):$(PLUGINS):$(SCALACP) MinivaultTest
+	mkdir -p build/env
+	$(SCALAC) -classpath $(VOXPLUGIN):$(CORE) -d build/env test/EnvTest.scala
+	java -cp build/env:$(VOXPLUGIN):$(CORE):$(SCALACP) EnvTest
 
 # THE CORE DOES NOT REACH A PLUGIN, proved of the artifact and not of the
 # source, three ways.

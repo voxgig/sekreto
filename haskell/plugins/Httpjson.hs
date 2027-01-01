@@ -34,11 +34,10 @@ import Json (Json (..))
 import qualified Json
 import Names (Name, VaultRef (..), vaultref)
 import Provider (Refuse, forced)
-import Providers (fail')
-import System.Environment (lookupEnv)
+import Providers (envtext, fail')
 
 fromenv :: String -> IO String
-fromenv name = fromMaybe "" <$> lookupEnv name
+fromenv name = fromMaybe "" <$> envtext name
 
 -- | Milliseconds since the epoch: the clock the renewal deadline uses.
 nowms :: IO Integer

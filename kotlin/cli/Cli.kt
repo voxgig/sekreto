@@ -33,6 +33,7 @@ import java.io.PrintStream
 import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.ProviderSpec
+import com.voxgig.sekreto.Providers.envtext
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.plugins.Plugins
 import com.voxgig.sekreto.sekreto
@@ -55,39 +56,47 @@ private val OUT = PrintStream(FileOutputStream(FileDescriptor.out), true, Charse
 private val ERR = PrintStream(FileOutputStream(FileDescriptor.err), true, Charsets.UTF_8)
 
 private fun envor(name: String, fallback: String): String {
+    val value = envtext(name)
+    return if (value.isNullOrEmpty()) fallback else value
+}
+
+// A variable that goes back to the system, as a path, a program or a
+// child's argument, is read as the JVM reads it: the JVM writes it back
+// the same way, so the bytes it can keep arrive as they were.
+private fun handedor(name: String, fallback: String): String {
     val value = System.getenv(name)
     return if (value.isNullOrEmpty()) fallback else value
 }
 
 private fun chainfor(source: String): List<ProviderSpec> {
-    val envspec = ProviderSpec(kind = "env", prefix = System.getenv("SEKRETO_PREFIX"))
-    val dotenvspec = ProviderSpec(kind = "dotenv", file = envor("SEKRETO_DOTENV", ".env"))
-    val filespec = ProviderSpec(kind = "file", dir = envor("SEKRETO_FILEDIR", "/run/secrets"))
+    val envspec = ProviderSpec(kind = "env", prefix = envtext("SEKRETO_PREFIX"))
+    val dotenvspec = ProviderSpec(kind = "dotenv", file = handedor("SEKRETO_DOTENV", ".env"))
+    val filespec = ProviderSpec(kind = "file", dir = handedor("SEKRETO_FILEDIR", "/run/secrets"))
 
-    val vaultauth = System.getenv("VAULT_AUTH")
+    val vaultauth = envtext("VAULT_AUTH")
     val hashicorpspec = ProviderSpec(
         kind = "hashicorp",
         addr = envor("VAULT_ADDR", ""),
         token = envor("VAULT_TOKEN", ""),
-        mount = System.getenv("VAULT_MOUNT"),
-        kv = kvof(System.getenv("VAULT_KV")),
-        vaultnamespace = System.getenv("VAULT_NAMESPACE"),
+        mount = envtext("VAULT_MOUNT"),
+        kv = kvof(envtext("VAULT_KV")),
+        vaultnamespace = envtext("VAULT_NAMESPACE"),
         auth = if (vaultauth.isNullOrEmpty()) {
             null
         } else {
             AuthSpec(
                 method = vaultauth,
-                role = System.getenv("VAULT_ROLE"),
+                role = envtext("VAULT_ROLE"),
                 jwtfile = System.getenv("VAULT_JWT_FILE"),
-                roleid = System.getenv("VAULT_ROLE_ID"),
-                secretid = System.getenv("VAULT_SECRET_ID"),
+                roleid = envtext("VAULT_ROLE_ID"),
+                secretid = envtext("VAULT_SECRET_ID"),
             )
         },
     )
 
     val boruspec = ProviderSpec(
         kind = "boru",
-        command = envor("BORU_COMMAND", "boru"),
+        command = handedor("BORU_COMMAND", "boru"),
         namespace = System.getenv("BORU_NAMESPACE"),
         home = System.getenv("BORU_HOME"),
     )
@@ -98,53 +107,53 @@ private fun chainfor(source: String): List<ProviderSpec> {
         kind = "boru",
         addr = envor("BORU_ADDR", ""),
         token = envor("BORU_TOKEN", ""),
-        namespace = System.getenv("BORU_NAMESPACE"),
+        namespace = envtext("BORU_NAMESPACE"),
     )
 
     val awssecretsspec = ProviderSpec(
         kind = "awssecrets",
-        region = System.getenv("AWS_REGION"),
-        addr = System.getenv("AWS_ENDPOINT"),
+        region = envtext("AWS_REGION"),
+        addr = envtext("AWS_ENDPOINT"),
     )
 
     val awsparamsspec = ProviderSpec(
         kind = "awsparams",
-        region = System.getenv("AWS_REGION"),
-        addr = System.getenv("AWS_ENDPOINT"),
-        prefix = System.getenv("AWS_PARAM_PREFIX"),
+        region = envtext("AWS_REGION"),
+        addr = envtext("AWS_ENDPOINT"),
+        prefix = envtext("AWS_PARAM_PREFIX"),
     )
 
     val gcpspec = ProviderSpec(
         kind = "gcpsecrets",
-        project = System.getenv("GCP_PROJECT"),
-        addr = System.getenv("GCP_ADDR"),
-        metadataaddr = System.getenv("GCP_METADATA_ADDR"),
+        project = envtext("GCP_PROJECT"),
+        addr = envtext("GCP_ADDR"),
+        metadataaddr = envtext("GCP_METADATA_ADDR"),
     )
 
     val azurespec = ProviderSpec(
         kind = "azuresecrets",
-        vault = System.getenv("AZURE_VAULT"),
-        token = System.getenv("AZURE_TOKEN"),
-        tenant = System.getenv("AZURE_TENANT"),
-        clientid = System.getenv("AZURE_CLIENT_ID"),
-        clientsecret = System.getenv("AZURE_CLIENT_SECRET"),
-        loginaddr = System.getenv("AZURE_LOGIN_ADDR"),
-        imdsaddr = System.getenv("AZURE_IMDS_ADDR"),
+        vault = envtext("AZURE_VAULT"),
+        token = envtext("AZURE_TOKEN"),
+        tenant = envtext("AZURE_TENANT"),
+        clientid = envtext("AZURE_CLIENT_ID"),
+        clientsecret = envtext("AZURE_CLIENT_SECRET"),
+        loginaddr = envtext("AZURE_LOGIN_ADDR"),
+        imdsaddr = envtext("AZURE_IMDS_ADDR"),
     )
 
     val onepasswordspec = ProviderSpec(
         kind = "onepassword",
-        addr = System.getenv("OP_CONNECT_HOST"),
-        token = System.getenv("OP_CONNECT_TOKEN"),
-        vault = System.getenv("OP_VAULT"),
+        addr = envtext("OP_CONNECT_HOST"),
+        token = envtext("OP_CONNECT_TOKEN"),
+        vault = envtext("OP_VAULT"),
     )
 
     val dopplerspec = ProviderSpec(
         kind = "doppler",
-        token = System.getenv("DOPPLER_TOKEN"),
-        project = System.getenv("DOPPLER_PROJECT"),
-        config = System.getenv("DOPPLER_CONFIG"),
-        addr = System.getenv("DOPPLER_ADDR"),
+        token = envtext("DOPPLER_TOKEN"),
+        project = envtext("DOPPLER_PROJECT"),
+        config = envtext("DOPPLER_CONFIG"),
+        addr = envtext("DOPPLER_ADDR"),
     )
 
     // SecretSpec's own environment variables where it has them
@@ -153,7 +162,7 @@ private fun chainfor(source: String): List<ProviderSpec> {
     // nothing further.
     val secretspecspec = ProviderSpec(
         kind = "secretspec",
-        command = envor("SECRETSPEC_COMMAND", "secretspec"),
+        command = handedor("SECRETSPEC_COMMAND", "secretspec"),
         file = System.getenv("SECRETSPEC_FILE"),
         profile = System.getenv("SECRETSPEC_PROFILE"),
         backend = System.getenv("SECRETSPEC_PROVIDER"),
@@ -165,19 +174,19 @@ private fun chainfor(source: String): List<ProviderSpec> {
     val minivaultspec = ProviderSpec(
         kind = "minivault",
         file = System.getenv("SEKRETO_VAULT_FILE") ?: "",
-        vaultkey = System.getenv("SEKRETO_VAULT_KEY"),
-        passphrase = System.getenv("SEKRETO_VAULT_PASSPHRASE") ?: "",
+        vaultkey = envtext("SEKRETO_VAULT_KEY"),
+        passphrase = envtext("SEKRETO_VAULT_PASSPHRASE") ?: "",
     )
 
     val infisicalspec = ProviderSpec(
         kind = "infisical",
-        addr = System.getenv("INFISICAL_ADDR"),
-        token = System.getenv("INFISICAL_TOKEN"),
-        clientid = System.getenv("INFISICAL_CLIENT_ID"),
-        clientsecret = System.getenv("INFISICAL_CLIENT_SECRET"),
-        project = System.getenv("INFISICAL_PROJECT"),
-        environment = System.getenv("INFISICAL_ENV"),
-        path = System.getenv("INFISICAL_PATH"),
+        addr = envtext("INFISICAL_ADDR"),
+        token = envtext("INFISICAL_TOKEN"),
+        clientid = envtext("INFISICAL_CLIENT_ID"),
+        clientsecret = envtext("INFISICAL_CLIENT_SECRET"),
+        project = envtext("INFISICAL_PROJECT"),
+        environment = envtext("INFISICAL_ENV"),
+        path = envtext("INFISICAL_PATH"),
     )
 
     return when (source) {
@@ -224,7 +233,7 @@ private fun run(args: Array<String>): Int {
     // from whichever provider happens to answer first.
     val store = flag(args, "--store")
 
-    val secrets = sekreto(chainfor(source), Plugins.ALL, refuse = refusing(System.getenv("SEKRETO_REFUSE")))
+    val secrets = sekreto(chainfor(source), Plugins.ALL, refuse = refusing(envtext("SEKRETO_REFUSE")))
 
     val token = try {
         if (store.isEmpty()) secrets.get("api.token") else secrets.getfrom(store, "api.token")

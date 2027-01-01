@@ -157,8 +157,16 @@ Ports carrying this kind read each other's files, which
 | `test/test_sekreto.rb` | the conformance suite |
 | `test/test_plugins.rb` | the plugin seam, from both sides |
 | `test/test_minivault.rb` | the mini vault, and the committed files every port reads |
+| `test/test_env.rb` | the environment, read the same in every locale |
 | `cli/sekreto_cli.rb` | the app that needs a secret |
 | `voxgig_sekreto.gemspec` | the gem: `lib/` and this page, for Bundler from git |
+
+## Notes
+
+- **The environment is read as UTF-8 whatever the locale.** Ruby tags a
+  value of `ENV` by the locale, so with no UTF-8 locale a value past
+  ASCII is not the text it was set to. The port reads the value's bytes
+  as UTF-8, and a byte that is not UTF-8 becomes U+FFFD.
 
 ## Testing
 

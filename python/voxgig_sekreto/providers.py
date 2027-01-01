@@ -39,12 +39,37 @@ class Provider:
         raise NotImplementedError
 
 
+class _Environ:
+    """The `get` of `os.environ`, as UTF-8 text whatever the locale.
+    Internal: the kinds and this port's own tool read the environment
+    through it, and it is no part of the API.
+
+    Python decodes the environment by the locale, and turns a byte that is
+    no text there into a lone surrogate. This reads the bytes where the
+    platform keeps them, and replaces such a byte as the canonical does."""
+
+    def get(self, name, default=None):
+        if not os.supports_bytes_environ or not isinstance(name, str):
+            return os.environ.get(name, default)
+
+        try:
+            key = name.encode('utf-8')
+        except UnicodeEncodeError:
+            return os.environ.get(name, default)
+
+        value = os.environb.get(key)
+        return default if value is None else value.decode('utf-8', 'replace')
+
+
+_environ = _Environ()
+
+
 class EnvProvider(Provider):
     """Environment variables: `api.token` from `API_TOKEN`."""
 
     def __init__(self, prefix=None, source=None):
         self.prefix = prefix
-        self.source = source if source is not None else os.environ
+        self.source = source if source is not None else _environ
 
     def lookup(self, name):
         value = self.source.get(envkey(name, self.prefix))

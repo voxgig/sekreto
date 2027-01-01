@@ -5,6 +5,7 @@ package com.voxgig.sekreto.plugins
 import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Providers.envtext
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.flatname
@@ -44,12 +45,12 @@ class Gcpsecrets(
             return metadataaddr
         }
 
-        val host = System.getenv("GCE_METADATA_HOST")
+        val host = envtext("GCE_METADATA_HOST")
         return if (host.isNullOrEmpty()) "http://metadata.google.internal" else "http://$host"
     }
 
     private fun login(): String {
-        val configured = first(token, System.getenv("GOOGLE_OAUTH_ACCESS_TOKEN"))
+        val configured = first(token, envtext("GOOGLE_OAUTH_ACCESS_TOKEN"))
         if (configured.isNotEmpty()) {
             return configured
         }

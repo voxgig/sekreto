@@ -35,34 +35,39 @@ require_relative '../lib/voxgig_sekreto/plugins'
 
 LANG = 'ruby'
 
+# A variable that goes back to the system, as a path, a program or a
+# child's argument, is read from ENV: Ruby hands its bytes on as they are.
+# Every other one is text, and is read as UTF-8 whatever the locale.
+ENVIRON = VoxgigSekreto::Environ
+
 # A number after JavaScript's white space, which is matched as the bytes of
 # its UTF-8 form, so that a text in any encoding, or in none, can be read.
 KVSHAPE = /\A(?:[\x20\t\n\x0B\f\r]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|
             \xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)*([+-]?[0-9]+)/nx
 
 def chainfor(source)
-  envspec = { 'kind' => 'env', 'prefix' => ENV.fetch('SEKRETO_PREFIX', nil) }
+  envspec = { 'kind' => 'env', 'prefix' => ENVIRON.fetch('SEKRETO_PREFIX', nil) }
   dotenvspec = { 'kind' => 'dotenv', 'file' => ENV['SEKRETO_DOTENV'] || '.env' }
   filespec = { 'kind' => 'file', 'dir' => ENV['SEKRETO_FILEDIR'] || '/run/secrets' }
 
-  vaultauth = ENV.fetch('VAULT_AUTH', nil)
-  vaultkv = ENV.fetch('VAULT_KV', nil)
+  vaultauth = ENVIRON.fetch('VAULT_AUTH', nil)
+  vaultkv = ENVIRON.fetch('VAULT_KV', nil)
 
   hashicorpspec = {
     'kind' => 'hashicorp',
-    'addr' => ENV['VAULT_ADDR'] || '',
-    'token' => ENV['VAULT_TOKEN'] || '',
-    'mount' => ENV.fetch('VAULT_MOUNT', nil),
+    'addr' => ENVIRON['VAULT_ADDR'] || '',
+    'token' => ENVIRON['VAULT_TOKEN'] || '',
+    'mount' => ENVIRON.fetch('VAULT_MOUNT', nil),
     # As the canonical's parseInt(text, 10) reads it: nil when it holds no number.
     'kv' => vaultkv && vaultkv.b[KVSHAPE, 1]&.to_i,
-    'vaultnamespace' => ENV.fetch('VAULT_NAMESPACE', nil),
+    'vaultnamespace' => ENVIRON.fetch('VAULT_NAMESPACE', nil),
     'auth' => if vaultauth && !vaultauth.empty?
                 {
                   'method' => vaultauth,
-                  'role' => ENV.fetch('VAULT_ROLE', nil),
+                  'role' => ENVIRON.fetch('VAULT_ROLE', nil),
                   'jwtfile' => ENV.fetch('VAULT_JWT_FILE', nil),
-                  'roleid' => ENV.fetch('VAULT_ROLE_ID', nil),
-                  'secretid' => ENV.fetch('VAULT_SECRET_ID', nil)
+                  'roleid' => ENVIRON.fetch('VAULT_ROLE_ID', nil),
+                  'secretid' => ENVIRON.fetch('VAULT_SECRET_ID', nil)
                 }
               end
   }
@@ -78,55 +83,55 @@ def chainfor(source)
   # of the CLI: an address plus a capability token from `vault grant`.
   boruwirespec = {
     'kind' => 'boru',
-    'addr' => ENV['BORU_ADDR'] || '',
-    'token' => ENV['BORU_TOKEN'] || '',
-    'namespace' => ENV.fetch('BORU_NAMESPACE', nil)
+    'addr' => ENVIRON['BORU_ADDR'] || '',
+    'token' => ENVIRON['BORU_TOKEN'] || '',
+    'namespace' => ENVIRON.fetch('BORU_NAMESPACE', nil)
   }
 
   awssecretsspec = {
     'kind' => 'awssecrets',
-    'region' => ENV.fetch('AWS_REGION', nil),
-    'addr' => ENV.fetch('AWS_ENDPOINT', nil)
+    'region' => ENVIRON.fetch('AWS_REGION', nil),
+    'addr' => ENVIRON.fetch('AWS_ENDPOINT', nil)
   }
 
   awsparamsspec = {
     'kind' => 'awsparams',
-    'region' => ENV.fetch('AWS_REGION', nil),
-    'addr' => ENV.fetch('AWS_ENDPOINT', nil),
-    'prefix' => ENV.fetch('AWS_PARAM_PREFIX', nil)
+    'region' => ENVIRON.fetch('AWS_REGION', nil),
+    'addr' => ENVIRON.fetch('AWS_ENDPOINT', nil),
+    'prefix' => ENVIRON.fetch('AWS_PARAM_PREFIX', nil)
   }
 
   gcpspec = {
     'kind' => 'gcpsecrets',
-    'project' => ENV.fetch('GCP_PROJECT', nil),
-    'addr' => ENV.fetch('GCP_ADDR', nil),
-    'metadataaddr' => ENV.fetch('GCP_METADATA_ADDR', nil)
+    'project' => ENVIRON.fetch('GCP_PROJECT', nil),
+    'addr' => ENVIRON.fetch('GCP_ADDR', nil),
+    'metadataaddr' => ENVIRON.fetch('GCP_METADATA_ADDR', nil)
   }
 
   azurespec = {
     'kind' => 'azuresecrets',
-    'vault' => ENV.fetch('AZURE_VAULT', nil),
-    'token' => ENV.fetch('AZURE_TOKEN', nil),
-    'tenant' => ENV.fetch('AZURE_TENANT', nil),
-    'clientid' => ENV.fetch('AZURE_CLIENT_ID', nil),
-    'clientsecret' => ENV.fetch('AZURE_CLIENT_SECRET', nil),
-    'loginaddr' => ENV.fetch('AZURE_LOGIN_ADDR', nil),
-    'imdsaddr' => ENV.fetch('AZURE_IMDS_ADDR', nil)
+    'vault' => ENVIRON.fetch('AZURE_VAULT', nil),
+    'token' => ENVIRON.fetch('AZURE_TOKEN', nil),
+    'tenant' => ENVIRON.fetch('AZURE_TENANT', nil),
+    'clientid' => ENVIRON.fetch('AZURE_CLIENT_ID', nil),
+    'clientsecret' => ENVIRON.fetch('AZURE_CLIENT_SECRET', nil),
+    'loginaddr' => ENVIRON.fetch('AZURE_LOGIN_ADDR', nil),
+    'imdsaddr' => ENVIRON.fetch('AZURE_IMDS_ADDR', nil)
   }
 
   onepasswordspec = {
     'kind' => 'onepassword',
-    'addr' => ENV.fetch('OP_CONNECT_HOST', nil),
-    'token' => ENV.fetch('OP_CONNECT_TOKEN', nil),
-    'vault' => ENV.fetch('OP_VAULT', nil)
+    'addr' => ENVIRON.fetch('OP_CONNECT_HOST', nil),
+    'token' => ENVIRON.fetch('OP_CONNECT_TOKEN', nil),
+    'vault' => ENVIRON.fetch('OP_VAULT', nil)
   }
 
   dopplerspec = {
     'kind' => 'doppler',
-    'token' => ENV.fetch('DOPPLER_TOKEN', nil),
-    'project' => ENV.fetch('DOPPLER_PROJECT', nil),
-    'config' => ENV.fetch('DOPPLER_CONFIG', nil),
-    'addr' => ENV.fetch('DOPPLER_ADDR', nil)
+    'token' => ENVIRON.fetch('DOPPLER_TOKEN', nil),
+    'project' => ENVIRON.fetch('DOPPLER_PROJECT', nil),
+    'config' => ENVIRON.fetch('DOPPLER_CONFIG', nil),
+    'addr' => ENVIRON.fetch('DOPPLER_ADDR', nil)
   }
 
   # SecretSpec's own environment variables where it has them, so a
@@ -145,19 +150,19 @@ def chainfor(source)
   minivaultspec = {
     'kind' => 'minivault',
     'file' => ENV['SEKRETO_VAULT_FILE'] || '',
-    'vaultkey' => ENV.fetch('SEKRETO_VAULT_KEY', nil),
-    'passphrase' => ENV['SEKRETO_VAULT_PASSPHRASE'] || ''
+    'vaultkey' => ENVIRON.fetch('SEKRETO_VAULT_KEY', nil),
+    'passphrase' => ENVIRON['SEKRETO_VAULT_PASSPHRASE'] || ''
   }
 
   infisicalspec = {
     'kind' => 'infisical',
-    'addr' => ENV.fetch('INFISICAL_ADDR', nil),
-    'token' => ENV.fetch('INFISICAL_TOKEN', nil),
-    'clientid' => ENV.fetch('INFISICAL_CLIENT_ID', nil),
-    'clientsecret' => ENV.fetch('INFISICAL_CLIENT_SECRET', nil),
-    'project' => ENV.fetch('INFISICAL_PROJECT', nil),
-    'environment' => ENV.fetch('INFISICAL_ENV', nil),
-    'path' => ENV.fetch('INFISICAL_PATH', nil)
+    'addr' => ENVIRON.fetch('INFISICAL_ADDR', nil),
+    'token' => ENVIRON.fetch('INFISICAL_TOKEN', nil),
+    'clientid' => ENVIRON.fetch('INFISICAL_CLIENT_ID', nil),
+    'clientsecret' => ENVIRON.fetch('INFISICAL_CLIENT_SECRET', nil),
+    'project' => ENVIRON.fetch('INFISICAL_PROJECT', nil),
+    'environment' => ENVIRON.fetch('INFISICAL_ENV', nil),
+    'path' => ENVIRON.fetch('INFISICAL_PATH', nil)
   }
 
   case source
@@ -206,7 +211,7 @@ def main
 
   secrets = VoxgigSekreto::Sekreto.new('plugins' => VoxgigSekreto::Plugins::ALL,
                                        'providers' => chainfor(source),
-                                       'refuse' => refusing(ENV.fetch('SEKRETO_REFUSE', nil)))
+                                       'refuse' => refusing(ENVIRON.fetch('SEKRETO_REFUSE', nil)))
 
   begin
     token = store.empty? ? secrets.get('api.token') : secrets.getfrom(store, 'api.token')

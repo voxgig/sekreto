@@ -29,13 +29,14 @@ defmodule Sekreto.Cli do
   alias Sekreto.Plugins
   alias Sekreto.Plugins.Http
   alias Sekreto.ProviderSpec
+  alias Sekreto.Providers
 
   @lang "elixir"
 
   # SEKRETO_REFUSE: the methods this run refuses, comma-separated - how
   # test/integration.sh drives the `refuse:` option end to end.
   defp refusing do
-    case System.get_env("SEKRETO_REFUSE") do
+    case Providers.envtext("SEKRETO_REFUSE") do
       nil ->
         nil
 
@@ -48,7 +49,7 @@ defmodule Sekreto.Cli do
     end
   end
 
-  defp env(name), do: System.get_env(name) || ""
+  defp env(name), do: Providers.envtext(name) || ""
 
   # What follows the white space `text` starts with. The set is
   # JavaScript's, which is not Unicode's.
@@ -66,10 +67,21 @@ defmodule Sekreto.Cli do
     end
   end
 
+  # A variable that goes back to the system, as a path, a program or a
+  # child's argument, keeps the VM's own reading.
+  defp handed(name), do: System.get_env(name) || ""
+
+  defp handedor(name, fallback) do
+    case handed(name) do
+      "" -> fallback
+      value -> value
+    end
+  end
+
   defp chainfor(source) do
     envspec = %ProviderSpec{kind: "env", prefix: env("SEKRETO_PREFIX")}
-    dotenvspec = %ProviderSpec{kind: "dotenv", file: envor("SEKRETO_DOTENV", ".env")}
-    filespec = %ProviderSpec{kind: "file", dir: envor("SEKRETO_FILEDIR", "/run/secrets")}
+    dotenvspec = %ProviderSpec{kind: "dotenv", file: handedor("SEKRETO_DOTENV", ".env")}
+    filespec = %ProviderSpec{kind: "file", dir: handedor("SEKRETO_FILEDIR", "/run/secrets")}
 
     hashicorpspec = %ProviderSpec{
       kind: "hashicorp",
@@ -93,7 +105,7 @@ defmodule Sekreto.Cli do
             %AuthSpec{
               method: method,
               role: env("VAULT_ROLE"),
-              jwtfile: env("VAULT_JWT_FILE"),
+              jwtfile: handed("VAULT_JWT_FILE"),
               roleid: env("VAULT_ROLE_ID"),
               secretid: env("VAULT_SECRET_ID")
             }
@@ -102,9 +114,9 @@ defmodule Sekreto.Cli do
 
     boruspec = %ProviderSpec{
       kind: "boru",
-      command: envor("BORU_COMMAND", "boru"),
-      namespace: env("BORU_NAMESPACE"),
-      home: env("BORU_HOME")
+      command: handedor("BORU_COMMAND", "boru"),
+      namespace: handed("BORU_NAMESPACE"),
+      home: handed("BORU_HOME")
     }
 
     # The same vault over its wire protocol (`boru vault serve`) instead of
@@ -168,18 +180,18 @@ defmodule Sekreto.Cli do
     # nothing further.
     secretspecspec = %ProviderSpec{
       kind: "secretspec",
-      command: envor("SECRETSPEC_COMMAND", "secretspec"),
-      file: env("SECRETSPEC_FILE"),
-      profile: env("SECRETSPEC_PROFILE"),
-      backend: env("SECRETSPEC_PROVIDER"),
-      reason: env("SECRETSPEC_REASON")
+      command: handedor("SECRETSPEC_COMMAND", "secretspec"),
+      file: handed("SECRETSPEC_FILE"),
+      profile: handed("SECRETSPEC_PROFILE"),
+      backend: handed("SECRETSPEC_PROVIDER"),
+      reason: handed("SECRETSPEC_REASON")
     }
 
     # The mini vault, read-only here: the CLI is an app that needs a
     # secret, and writing one is a separate act with its own API.
     minivaultspec = %ProviderSpec{
       kind: "minivault",
-      file: envor("SEKRETO_VAULT_FILE", ""),
+      file: handedor("SEKRETO_VAULT_FILE", ""),
       vaultkey: envor("SEKRETO_VAULT_KEY", ""),
       passphrase: envor("SEKRETO_VAULT_PASSPHRASE", "")
     }

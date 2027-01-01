@@ -39,8 +39,8 @@ private val TIMEOUT: Duration = Duration.ofSeconds(10)
   */
 private val MAXBODY: Int = 8 * 1024 * 1024
 
-/** An environment variable, or None. */
-private[plugins] def getenv(name: String): Option[String] = Option(System.getenv(name))
+/** An environment variable, or None, as the core reads it. */
+private[plugins] def getenv(name: String): Option[String] = Providers.getenv(name)
 
 /** What a finished child process left behind. */
 private[plugins] case class Ran(out: String, why: String, status: Int)

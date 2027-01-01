@@ -21,6 +21,7 @@ package sekreto;
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto;
+import com.voxgig.sekreto.Support;
 import com.voxgig.sekreto.plugins.Plugins;
 import java.io.PrintStream;
 import java.math.BigInteger;
@@ -61,6 +62,14 @@ public final class Cli {
   private Cli() {}
 
   static String envor(String name, String fallback) {
+    String value = Support.envtext(name);
+    return null == value || value.isEmpty() ? fallback : value;
+  }
+
+  // A variable that goes back to the system, as a path, a program or a
+  // child's argument, is read as the JVM reads it: the JVM writes it back
+  // the same way, so the bytes it can keep arrive as they were.
+  static String handedor(String name, String fallback) {
     String value = System.getenv(name);
     return null == value || value.isEmpty() ? fallback : value;
   }
@@ -74,42 +83,42 @@ public final class Cli {
   }
 
   static List<Object> chainspecs(String source) {
-    Map<String, Object> envspec = spec("kind", "env", "prefix", System.getenv("SEKRETO_PREFIX"));
+    Map<String, Object> envspec = spec("kind", "env", "prefix", Support.envtext("SEKRETO_PREFIX"));
     Map<String, Object> dotenvspec =
-        spec("kind", "dotenv", "file", envor("SEKRETO_DOTENV", ".env"));
+        spec("kind", "dotenv", "file", handedor("SEKRETO_DOTENV", ".env"));
     Map<String, Object> filespec =
-        spec("kind", "file", "dir", envor("SEKRETO_FILEDIR", "/run/secrets"));
+        spec("kind", "file", "dir", handedor("SEKRETO_FILEDIR", "/run/secrets"));
 
     Map<String, Object> hashicorpspec = spec(
         "kind", "hashicorp",
         "addr", envor("VAULT_ADDR", ""),
         "token", envor("VAULT_TOKEN", ""),
-        "mount", System.getenv("VAULT_MOUNT"),
-        "vaultnamespace", System.getenv("VAULT_NAMESPACE"));
+        "mount", Support.envtext("VAULT_MOUNT"),
+        "vaultnamespace", Support.envtext("VAULT_NAMESPACE"));
     // As the canonical's parseInt(text, 10) reads it: none when it holds no number.
     // The class is JavaScript's white space, which is not Unicode's.
     Matcher vaultkv = Pattern.compile("^[ \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A"
             + "\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*([+-]?[0-9]+)")
-        .matcher(Objects.toString(System.getenv("VAULT_KV"), ""));
+        .matcher(Objects.toString(Support.envtext("VAULT_KV"), ""));
     if (vaultkv.find()) {
       hashicorpspec.put("kv", new BigInteger(vaultkv.group(1))
           .max(BigInteger.valueOf(Integer.MIN_VALUE))
           .min(BigInteger.valueOf(Integer.MAX_VALUE))
           .intValue());
     }
-    String vaultauth = System.getenv("VAULT_AUTH");
+    String vaultauth = Support.envtext("VAULT_AUTH");
     if (null != vaultauth && !vaultauth.isEmpty()) {
       hashicorpspec.put("auth", spec(
           "method", vaultauth,
-          "role", System.getenv("VAULT_ROLE"),
+          "role", Support.envtext("VAULT_ROLE"),
           "jwtfile", System.getenv("VAULT_JWT_FILE"),
-          "roleid", System.getenv("VAULT_ROLE_ID"),
-          "secretid", System.getenv("VAULT_SECRET_ID")));
+          "roleid", Support.envtext("VAULT_ROLE_ID"),
+          "secretid", Support.envtext("VAULT_SECRET_ID")));
     }
 
     Map<String, Object> boruspec = spec(
         "kind", "boru",
-        "command", envor("BORU_COMMAND", "boru"),
+        "command", handedor("BORU_COMMAND", "boru"),
         "namespace", System.getenv("BORU_NAMESPACE"),
         "home", System.getenv("BORU_HOME"));
 
@@ -119,53 +128,53 @@ public final class Cli {
         "kind", "boru",
         "addr", envor("BORU_ADDR", ""),
         "token", envor("BORU_TOKEN", ""),
-        "namespace", System.getenv("BORU_NAMESPACE"));
+        "namespace", Support.envtext("BORU_NAMESPACE"));
 
     Map<String, Object> awssecretsspec = spec(
         "kind", "awssecrets",
-        "region", System.getenv("AWS_REGION"),
-        "addr", System.getenv("AWS_ENDPOINT"));
+        "region", Support.envtext("AWS_REGION"),
+        "addr", Support.envtext("AWS_ENDPOINT"));
 
     Map<String, Object> awsparamsspec = spec(
         "kind", "awsparams",
-        "region", System.getenv("AWS_REGION"),
-        "addr", System.getenv("AWS_ENDPOINT"),
-        "prefix", System.getenv("AWS_PARAM_PREFIX"));
+        "region", Support.envtext("AWS_REGION"),
+        "addr", Support.envtext("AWS_ENDPOINT"),
+        "prefix", Support.envtext("AWS_PARAM_PREFIX"));
 
     Map<String, Object> gcpspec = spec(
         "kind", "gcpsecrets",
-        "project", System.getenv("GCP_PROJECT"),
-        "addr", System.getenv("GCP_ADDR"),
-        "metadataaddr", System.getenv("GCP_METADATA_ADDR"));
+        "project", Support.envtext("GCP_PROJECT"),
+        "addr", Support.envtext("GCP_ADDR"),
+        "metadataaddr", Support.envtext("GCP_METADATA_ADDR"));
 
     Map<String, Object> azurespec = spec(
         "kind", "azuresecrets",
-        "vault", System.getenv("AZURE_VAULT"),
-        "token", System.getenv("AZURE_TOKEN"),
-        "tenant", System.getenv("AZURE_TENANT"),
-        "clientid", System.getenv("AZURE_CLIENT_ID"),
-        "clientsecret", System.getenv("AZURE_CLIENT_SECRET"),
-        "loginaddr", System.getenv("AZURE_LOGIN_ADDR"),
-        "imdsaddr", System.getenv("AZURE_IMDS_ADDR"));
+        "vault", Support.envtext("AZURE_VAULT"),
+        "token", Support.envtext("AZURE_TOKEN"),
+        "tenant", Support.envtext("AZURE_TENANT"),
+        "clientid", Support.envtext("AZURE_CLIENT_ID"),
+        "clientsecret", Support.envtext("AZURE_CLIENT_SECRET"),
+        "loginaddr", Support.envtext("AZURE_LOGIN_ADDR"),
+        "imdsaddr", Support.envtext("AZURE_IMDS_ADDR"));
 
     Map<String, Object> onepasswordspec = spec(
         "kind", "onepassword",
-        "addr", System.getenv("OP_CONNECT_HOST"),
-        "token", System.getenv("OP_CONNECT_TOKEN"),
-        "vault", System.getenv("OP_VAULT"));
+        "addr", Support.envtext("OP_CONNECT_HOST"),
+        "token", Support.envtext("OP_CONNECT_TOKEN"),
+        "vault", Support.envtext("OP_VAULT"));
 
     Map<String, Object> dopplerspec = spec(
         "kind", "doppler",
-        "token", System.getenv("DOPPLER_TOKEN"),
-        "project", System.getenv("DOPPLER_PROJECT"),
-        "config", System.getenv("DOPPLER_CONFIG"),
-        "addr", System.getenv("DOPPLER_ADDR"));
+        "token", Support.envtext("DOPPLER_TOKEN"),
+        "project", Support.envtext("DOPPLER_PROJECT"),
+        "config", Support.envtext("DOPPLER_CONFIG"),
+        "addr", Support.envtext("DOPPLER_ADDR"));
 
     // SecretSpec's own environment variables where it has them, so a
     // shell already set up for secretspec needs nothing further.
     Map<String, Object> secretspecspec = spec(
         "kind", "secretspec",
-        "command", envor("SECRETSPEC_COMMAND", "secretspec"),
+        "command", handedor("SECRETSPEC_COMMAND", "secretspec"),
         "file", System.getenv("SECRETSPEC_FILE"),
         "profile", System.getenv("SECRETSPEC_PROFILE"),
         "backend", System.getenv("SECRETSPEC_PROVIDER"),
@@ -175,19 +184,19 @@ public final class Cli {
     // secret, and writing one is a separate act with its own API.
     Map<String, Object> minivaultspec = spec(
         "kind", "minivault",
-        "file", envor("SEKRETO_VAULT_FILE", ""),
-        "vaultkey", System.getenv("SEKRETO_VAULT_KEY"),
+        "file", handedor("SEKRETO_VAULT_FILE", ""),
+        "vaultkey", Support.envtext("SEKRETO_VAULT_KEY"),
         "passphrase", envor("SEKRETO_VAULT_PASSPHRASE", ""));
 
     Map<String, Object> infisicalspec = spec(
         "kind", "infisical",
-        "addr", System.getenv("INFISICAL_ADDR"),
-        "token", System.getenv("INFISICAL_TOKEN"),
-        "clientid", System.getenv("INFISICAL_CLIENT_ID"),
-        "clientsecret", System.getenv("INFISICAL_CLIENT_SECRET"),
-        "project", System.getenv("INFISICAL_PROJECT"),
-        "environment", System.getenv("INFISICAL_ENV"),
-        "path", System.getenv("INFISICAL_PATH"));
+        "addr", Support.envtext("INFISICAL_ADDR"),
+        "token", Support.envtext("INFISICAL_TOKEN"),
+        "clientid", Support.envtext("INFISICAL_CLIENT_ID"),
+        "clientsecret", Support.envtext("INFISICAL_CLIENT_SECRET"),
+        "project", Support.envtext("INFISICAL_PROJECT"),
+        "environment", Support.envtext("INFISICAL_ENV"),
+        "path", Support.envtext("INFISICAL_PATH"));
 
     List<Object> chain = new ArrayList<>();
 
@@ -256,7 +265,7 @@ public final class Cli {
     Sekreto secrets = new Sekreto(new Sekreto.Options()
         .plugins(Plugins.ALL)
         .providers(chainspecs(source))
-        .refuse(refusing(System.getenv("SEKRETO_REFUSE"))));
+        .refuse(refusing(Support.envtext("SEKRETO_REFUSE"))));
 
     String token;
     try {

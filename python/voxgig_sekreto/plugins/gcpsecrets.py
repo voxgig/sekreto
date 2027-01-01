@@ -1,12 +1,11 @@
 # The gcpsecrets plugin: GCP Secret Manager. Needs HTTPS. A port of
 # typescript/plugins/gcpsecrets.ts.
 import base64
-import os
 import time
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, flatname
-from ..providers import Provider, providerplugin
+from ..providers import Provider, _environ, providerplugin
 from .httpjson import fetchjson, tonumber
 
 
@@ -35,11 +34,11 @@ class GcpsecretsProvider(Provider):
     def metadataaddr(self):
         if self.opts.get('metadataaddr'):
             return self.opts['metadataaddr']
-        host = os.environ.get('GCE_METADATA_HOST')
+        host = _environ.get('GCE_METADATA_HOST')
         return 'http://' + host if host else 'http://metadata.google.internal'
 
     def login(self):
-        configured = self.opts.get('token') or os.environ.get('GOOGLE_OAUTH_ACCESS_TOKEN')
+        configured = self.opts.get('token') or _environ.get('GOOGLE_OAUTH_ACCESS_TOKEN')
         if configured:
             return configured
 

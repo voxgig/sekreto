@@ -104,9 +104,11 @@ test: build check-core
 	javac -cp build/classes:$(OMNI)/java/build -d build/test test/SekretoTest.java
 	javac -cp build/classes:build/core:build/plugins -d build/test test/PluginsTest.java
 	javac -cp build/classes:build/core:build/plugins -d build/test test/MinivaultTest.java
+	javac -cp build/plugin:build/core -d build/test test/EnvTest.java
 	java -cp build/classes:build/test:$(OMNI)/java/build SekretoTest
 	java -cp build/plugin:build/core:build/plugins:build/test PluginsTest
 	java -cp build/plugin:build/core:build/plugins:build/test MinivaultTest
+	java -cp build/plugin:build/core:build/test EnvTest
 
 clean:
 	rm -rf build

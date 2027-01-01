@@ -195,10 +195,37 @@ defmodule Sekreto.Providers do
   An environment variable, or the empty string.
 
   Kept here rather than under plugins/ although only the aws and gcp kinds
-  read one: `System.get_env/1` is what the built-in `env` kind already
-  calls, so this reaches nothing the core does not reach anyway.
+  read one: the built-in `env` kind reads the environment too, so this
+  reaches nothing the core does not reach anyway.
   """
-  def getenv(name), do: System.get_env(name) || ""
+  def getenv(name), do: envtext(name) || ""
+
+  # An environment variable as UTF-8 text, or nil. Internal: the kinds and
+  # this port's own tool read the environment through it, and it is no part
+  # of the API.
+  #
+  # Without a UTF-8 locale the VM reads a name and a value a byte to a
+  # character, and `System.get_env/1` then answers the Latin-1 reading of
+  # UTF-8 text. There the bytes are taken as they are. A value that is not
+  # UTF-8 keeps the Latin-1 reading, which is the VM's own in every locale.
+  @doc false
+  def envtext(name) do
+    if :latin1 == :file.native_name_encoding() and String.valid?(name) do
+      case :os.getenv(:erlang.binary_to_list(name)) do
+        false ->
+          nil
+
+        chars ->
+          bytes = :erlang.list_to_binary(chars)
+
+          if String.valid?(bytes),
+            do: bytes,
+            else: :unicode.characters_to_binary(chars, :latin1, :utf8)
+      end
+    else
+      System.get_env(name)
+    end
+  end
 
   @doc "The first candidate that is set and non-empty, or the empty string."
   def first(candidates), do: Enum.find(candidates, "", fn value -> is_binary(value) and "" != value end)
@@ -339,7 +366,7 @@ defmodule Sekreto.Providers do
     %{
       lookup: fn name ->
         key = Sekreto.envkey(name, prefix)
-        if nil == source, do: System.get_env(key), else: Sekreto.pairget(source, key)
+        if nil == source, do: envtext(key), else: Sekreto.pairget(source, key)
       end,
       describe: fn -> if "" == prefix, do: "env", else: "env:" <> prefix end
     }
