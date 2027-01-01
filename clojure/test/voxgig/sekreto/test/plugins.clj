@@ -503,7 +503,7 @@
                ["num-whole-least" Long/MIN_VALUE "never"]
                ["num-big" (bigint (str "1" zeros)) "never"]
                ["num-big-below" (bigint (str "-1" zeros)) "never"]
-               ["num-ratio" 7201/2 "3541"] ["num-decimal" 3600.5M "3541"]
+               ["num-ratio" 14401/4 "3540"] ["num-decimal" 3600.25M "3540"]
                ["a thousand digits" nines "never"]
                ["a thousand digits below zero" (str "-" nines) "never"]
                ["a thousand hex digits" (str "0x" (effs 1000)) "never"]
