@@ -175,14 +175,98 @@ or is not UTF-8 once decoded. -/
 def unbase64text (text : String) : Option String :=
   (unbase64 text).bind String.fromUTF8?
 
+/-- JavaScript's white space, which is not Unicode's: U+FEFF is in it, and
+U+0085 is not.
+
+INTERNAL: the port's own tool reads VAULT_KV with it. -/
+def jsspace (ch : Char) : Bool :=
+  let code := ch.toNat
+  (0x09 ≤ code && code ≤ 0x0D) || (0x2000 ≤ code && code ≤ 0x200A) ||
+    [0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF].contains code
+
+private def isdigitof (base : Nat) (ch : Char) : Bool := (hexdigit ch).any (· < base)
+
+/-- Digits of `base` times a power of it, rounded once, half to even: the
+language's own conversions drop the bits past 64 before they round.
+
+Only the leading 800 digits are read, with one more that says whether any
+after them is not 0: the midpoint of two doubles has fewer. So the time a
+text takes grows with its length and no faster, whatever a store sends. -/
+private def rounded (base : Nat) (digits : List Char) (power : Int) : Float :=
+  let digits := digits.dropWhile ('0' == ·)
+  let size := Int.ofNat digits.length + power
+  if digits.isEmpty || size < -1100 then 0.0 else
+  if 1100 < size then 1.0 / 0.0 else
+
+  let (lead, rest) := (digits.take 800, digits.drop 800)
+  let lead := if rest.all ('0' == ·) then lead else lead ++ ['1']
+  let whole := lead.foldl (fun held ch => held * base + (hexdigit ch).getD 0) 0
+  let power := size - Int.ofNat lead.length
+  let over := whole * base ^ power.toNat
+  let under := base ^ (-power).toNat
+
+  -- 63 bits of the quotient, and one that says whether any was dropped. A
+  -- bit under 2^-1075 is dropped too, as the least double is 2^-1074.
+  let shift := 64 + under.log2 - over.log2
+  let quotient := (over <<< shift) / under
+  let dropped := max (quotient.log2 - 62) (shift - 1075)
+  let kept := quotient >>> dropped
+  let sticky := if (kept <<< dropped) * under == over <<< shift then 0 else 1
+  (2 * kept + sticky).toUInt64.toFloat.scaleB (Int.ofNat dropped - Int.ofNat shift - 1)
+
+/-- A decimal number, or `Infinity`, with no sign before it, and what
+follows it. -/
+private def decimal (text : List Char) : Option (Float × List Char) :=
+  let infinity := "Infinity".toList
+  if infinity.isPrefixOf text then some (1.0 / 0.0, text.drop infinity.length) else
+
+  let digits := fun (text : List Char) => text.span (isdigitof 10)
+  let (whole, pointed) := digits text
+  let (part, marked) := match pointed with
+    | '.' :: rest => digits rest
+    | _ => ([], pointed)
+  if whole.isEmpty && part.isEmpty then none else
+
+  let (negative, after) := match marked with
+    | 'e' :: '-' :: rest | 'E' :: '-' :: rest => (true, rest)
+    | 'e' :: '+' :: rest | 'E' :: '+' :: rest => (false, rest)
+    | 'e' :: rest | 'E' :: rest => (false, rest)
+    | _ => (false, [])
+  let (power, rest) := digits after
+  let size := power.foldl (fun held ch => min 1000000000 (held * 10 + (hexdigit ch).getD 0)) 0
+  let exponent := (if negative then -(Int.ofNat size) else Int.ofNat size) - Int.ofNat part.length
+
+  some (rounded 10 (whole ++ part) exponent, if power.isEmpty then marked else rest)
+
+/-- Text as the canonical's Number() reads it: none where it is no number
+there. -/
+def textnumber (text : String) : Option Float :=
+  let literal := fun (base : Nat) (text : List Char) =>
+    let (digits, rest) := text.span (isdigitof base)
+    if digits.isEmpty then none else some (rounded base digits 0, rest)
+
+  let read := match text.toList.dropWhile jsspace with
+    | [] => some (0.0, [])
+    | '0' :: 'x' :: rest | '0' :: 'X' :: rest => literal 16 rest
+    | '0' :: 'o' :: rest | '0' :: 'O' :: rest => literal 8 rest
+    | '0' :: 'b' :: rest | '0' :: 'B' :: rest => literal 2 rest
+    | '-' :: rest => (decimal rest).map (fun (value, rest) => (-value, rest))
+    | '+' :: rest => decimal rest
+    | rest => decimal rest
+
+  match read with
+  | some (value, rest) => if rest.all jsspace then some value else none
+  | none => none
+
 /-- An expiry in seconds, from a JSON number OR a numeric string: Azure
 IMDS sends `expires_in` as `"3599"`, and a port that reads only numbers
-renews a managed-identity token every request. Anything else is zero,
-which means never renew. -/
+renews a managed-identity token every request. The text is read as the
+canonical's Number() reads it. Anything else is zero, which means never
+renew. -/
 def expiryof (value : Option Json) : Float :=
   match value with
   | some (.num held) => held
-  | some (.str held) => ((Json.parse held).bind Json.asnum).getD 0.0
+  | some (.str held) => (textnumber held).getD 0.0
   | _ => 0.0
 
 /-- Never renew. -/

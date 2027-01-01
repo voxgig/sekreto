@@ -639,6 +639,159 @@ def seamJsonNumbers : IO Fault := do
     reads "-0.5" (-0.5), reads "1e2" 100.0, reads "1E+2" 100.0, reads "1.5e-3" 0.0015,
     reads "0e0" 0.0])
 
+/-- Each row is a text and the seconds from now to its renew time in the
+canonical port: never, a count, or 1e30 for a time past any process. -/
+def EXPIRIES : List (String × String × String) := [
+  ("plain", "3600", "3540"),
+  ("spaces", " 3600 ", "3540"),
+  ("tabnl", "\t3600\n", "3540"),
+  ("lead-nbsp", "\u00a03600", "3540"),
+  ("trail-ideosp", "3600\u3000", "3540"),
+  ("lead-feff", "\ufeff3600", "3540"),
+  ("lead-ls", "\u20283600", "3540"),
+  ("lead-nel", "\u00853600", "never"),
+  ("trail-nel", "3600\u0085", "never"),
+  ("lead-zwsp", "\u200b3600", "never"),
+  ("hex", "0x10", "1"),
+  ("hex-upper", "0X1F4", "440"),
+  ("hex-spaces", " 0x1F4 ", "440"),
+  ("octal", "0o1750", "940"),
+  ("binary", "0b1111101000", "940"),
+  ("hex-neg", "-0x10", "never"),
+  ("hex-plus", "+0x10", "never"),
+  ("hex-empty", "0x", "never"),
+  ("hex-float", "0x1p10", "never"),
+  ("octal-bad", "0o8", "never"),
+  ("binary-bad", "0b2", "never"),
+  ("exp", "1e3", "940"),
+  ("exp-upper", "1E3", "940"),
+  ("exp-plus", "1e+3", "940"),
+  ("exp-neg", "1e-3", "1"),
+  ("exp-empty", "1e", "never"),
+  ("exp-only", "e3", "never"),
+  ("point-lead", ".5e4", "4940"),
+  ("point-trail", "5000.", "4940"),
+  ("point-trail-exp", "5.e3", "4940"),
+  ("point-only", ".", "never"),
+  ("half", "0.5", "1"),
+  ("plus", "+3600", "3540"),
+  ("minus", "-3600", "never"),
+  ("plus-only", "+", "never"),
+  ("plus-space", "+ 3600", "never"),
+  ("two-signs", "--3600", "never"),
+  ("infinity", "Infinity", "never"),
+  ("plus-infinity", "+Infinity", "never"),
+  ("minus-infinity", "-Infinity", "never"),
+  ("infinity-lower", "infinity", "never"),
+  ("inf", "inf", "never"),
+  ("nan-lower", "nan", "never"),
+  ("nan", "NaN", "never"),
+  ("underscore", "1_000", "never"),
+  ("suffix-d", "1000d", "never"),
+  ("suffix-f", "1000f", "never"),
+  ("suffix-n", "1000n", "never"),
+  ("suffix-l", "1000L", "never"),
+  ("arabic-digits", "\u0661\u0660\u0660\u0660", "never"),
+  ("fullwidth-digits", "\uff11\uff10\uff10\uff10", "never"),
+  ("empty", "", "never"),
+  ("blank", "   ", "never"),
+  ("comma-group", "1,000", "never"),
+  ("comma-point", "1000,5", "never"),
+  ("trailing-text", "3600abc", "never"),
+  ("inner-space", "36 00", "never"),
+  ("huge-exp", "1e400", "never"),
+  ("big", "1e30", "1e30"),
+  ("big-digits", "1000000000000000000000000000000", "1e30"),
+  ("lead-zeros", "00500", "440"),
+  ("zero", "0", "never"),
+  ("neg-zero", "-0", "never"),
+  ("true-text", "true", "never"),
+  ("null-text", "null", "never")]
+
+/-- The renew time of an expiry, as the rows write it. -/
+def leadof (value : Sekreto.Json) : IO String := do
+  let due ← renewat (expiryof (some value))
+  let now ← IO.monoMsNow
+  if NEVER ≤ due then return "never"
+  if due ≤ now then return "past"
+  return if 1000000000000 ≤ due - now then "1e30" else toString ((due - now + 500) / 1000)
+
+/-- An expiry is read as the canonical's Number() reads it. -/
+def seamExpiry : IO Fault := do
+  let run := fun (ch : Char) => "".pushn ch 1000
+  let edges := [
+    ("a thousand digits", run '9', "never"),
+    ("a thousand digits below zero", "-" ++ run '9', "never"),
+    ("a thousand hex digits", "0x" ++ run 'f', "never"),
+    ("256 hex digits", "0x" ++ "".pushn 'f' 256, "never"),
+    ("255 hex digits", "0x" ++ "".pushn 'f' 255, "never"),
+    ("a thousand zeros in hex", "0x" ++ run '0' ++ "1f4", "440"),
+    ("an exponent of a thousand digits", "1e" ++ run '9', "never"),
+    ("an exponent of a thousand digits below zero", "1e-" ++ run '9', "never"),
+    ("no number with an exponent of a thousand digits", "0e" ++ run '9', "never"),
+    ("an exponent of a thousand million", "1e1000000000", "never"),
+    ("an exponent of a thousand million below zero", "1e-1000000000", "never"),
+    ("a thousand zeros after the point", "0." ++ run '0' ++ "36e1004", "3540"),
+    ("a thousand zeros before it", "36" ++ run '0' ++ "e-998", "3540"),
+    ("the largest double", "1.7976931348623157e308", "never"),
+    ("past the largest double", "1.7976931348623159e308", "never"),
+    ("the least double", "4.9e-324", "1"),
+    ("below the least double", "2e-324", "never"),
+    ("the largest UInt64", "18446744073709551615", "1e30"),
+    ("past the largest UInt64", "18446744073709551616", "1e30"),
+    ("a byte that was not UTF-8", "3600\uFFFD", "never"),
+    ("a NUL", "3600\x00", "never")]
+  let infinite := 1.0 / 0.0
+  let numbers := [
+    (3600.0, "3540"), (1.5, "1"), (60.25, "1"), (1e30, "1e30"), (0.0, "never"), (-0.0, "never"),
+    (-5.0, "never"), (0.0 / 0.0, "never"), (infinite, "never"), (-infinite, "never"),
+    (1e308, "never"), (Float.ofBits 1, "1")]
+
+  let apart := fun (label : String) (value : Sekreto.Json) (want : String) => do
+    let got ← leadof value
+    -- A clock of whole milliseconds in 64 bits holds 1e30 as never.
+    return if want == got || ("1e30" == want && "never" == got) then none
+      else some s!"{label}: {want}, not {got}"
+  let texts ← (EXPIRIES ++ edges).mapM (fun (label, text, want) => apart label (.str text) want)
+  let counts ← numbers.mapM (fun (held, want) => apart (toString held) (.num held) want)
+  return wants "the rows apart from the canonical" ""
+    (String.intercalate "\n          " ((texts ++ counts).filterMap id))
+
+/-- A number is rounded once, half to even, where the language's own
+conversions drop bits first. Each row is a text and its double's bits. -/
+def seamRounding : IO Fault := do
+  let zeros := fun (count : Nat) => "".pushn '0' count
+  let reads := fun (row : String × UInt64) =>
+    let got := (textnumber row.1).map Float.toBits
+    if got == some row.2 then none else some s!"{row.1}: {row.2}, not {got}"
+  let refused := fun (text : String) =>
+    (textnumber text).map (fun value => s!"{text} was read as {value}")
+
+  return firstfault ([
+    ("0x1fffffffffffff", 0x433fffffffffffff),
+    ("0x20000000000001", 0x4340000000000000),
+    ("0x20000000000003", 0x4340000000000002),
+    ("0x3fffffffffffff", 0x4350000000000000),
+    ("0x8000000000000400", 0x43e0000000000000),
+    ("0x8000000000000401", 0x43e0000000000001),
+    ("0x800000000000040000000000", 0x45e0000000000000),
+    ("0x800000000000040000000001", 0x45e0000000000001),
+    ("0o400000000000000001", 0x4340000000000000),
+    ("0o400000000000000003", 0x4340000000000002),
+    ("0xfffffffffffff8" ++ zeros 242, 0x7fefffffffffffff),
+    ("0xfffffffffffffc" ++ zeros 242, 0x7ff0000000000000),
+    ("0b" ++ "".pushn '1' 1024, 0x7ff0000000000000),
+    ("9007199254740993", 0x4340000000000000),
+    ("9007199254740993." ++ zeros 900, 0x4340000000000000),
+    ("9007199254740993." ++ zeros 900 ++ "1", 0x4340000000000001),
+    ("0.1", 0x3fb999999999999a),
+    ("1.7976931348623158e308", 0x7fefffffffffffff),
+    ("1.7976931348623159e308", 0x7ff0000000000000),
+    ("2.4703282292062328e-324", 1),
+    ("2.4703282292062327e-324", 0)].map reads ++ [
+    "0x", "0x-1", "-0x10", "+0x10", "0x1g", "0b102", "0o8", "0x\uFF11", ".", "+", "e5", "1e", "1e+",
+    "1 2"].map refused)
+
 structure Seam where
   name : String
   check : IO Fault
@@ -659,6 +812,8 @@ def SEAMS : List Seam := [
   { name := "plugins/pluginimports", check := seamPluginImports },
   { name := "json/surrogates", check := seamSurrogates },
   { name := "json/numbers", check := seamJsonNumbers },
+  { name := "plugins/expiry", check := seamExpiry },
+  { name := "plugins/rounding", check := seamRounding },
   { name := "stores/unreached", check := seamUnreached }]
 
 end Seam
