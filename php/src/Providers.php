@@ -82,12 +82,7 @@ function slurp(string $kind, string $file): ?string
                 return $text;
             }
 
-            // PHP's warning carries the system's reason after its preamble.
-            $why = unreadable($file, (string) preg_replace(
-                '/^.*Failed to open stream: /s',
-                '',
-                $why ?? 'unknown error'
-            ));
+            $why = unreadable($file, reason($why ?? 'unknown error'));
         }
     } finally {
         restore_error_handler();
@@ -113,20 +108,16 @@ function slurp(string $kind, string $file): ?string
  */
 function unreadable(string $file, string $why): ?string
 {
-    if (str_contains($file, '://')) {
-        return str_contains($why, 'No such file or directory')
-            || str_contains($why, 'Not a directory') ? null : $why;
-    }
+    $wrapped = str_contains($file, '://');
 
-    if (!function_exists('posix_access')) {
-        if (str_contains($why, 'Not a directory')) {
-            return null;
-        }
-        if (!str_contains($why, 'No such file or directory')) {
-            return $why;
+    if ($wrapped || !function_exists('posix_access')) {
+        $want = wantof($why);
+
+        if ('gone' === $want && !$wrapped && endless($file)) {
+            return 'the path cannot be followed';
         }
 
-        return endless($file) ? 'the path cannot be followed' : null;
+        return null === $want ? $why : null;
     }
 
     if (posix_access($file)) {
@@ -143,6 +134,70 @@ function unreadable(string $file, string $why): ?string
     // EIO is also PHP's own answer for a path it gives up on before it
     // asks the system, which is how a loop of links arrives here.
     return 5 === $errno ? 'the path cannot be followed' : $why;
+}
+
+/**
+ * The want of a file these words name: `gone` for nothing at the path,
+ * `underfile` for a parent that is not a directory, null for neither.
+ *
+ * The words are the system's, in English or in the language it speaks now,
+ * which two reads that fail for want of a file give. A read of this file
+ * that works shows those two failed for that and for no wider fault, such
+ * as no descriptor left.
+ */
+function wantof(string $why): ?string
+{
+    if (str_contains($why, 'Not a directory')) {
+        return 'underfile';
+    }
+    if (str_contains($why, 'No such file or directory')) {
+        return 'gone';
+    }
+
+    [, $gone] = onebyte(__FILE__ . '.gone');
+    [, $underfile] = onebyte(__FILE__ . '/gone');
+    [$reads] = onebyte(__FILE__);
+
+    if (!$reads) {
+        return null;
+    }
+
+    return match ($why) {
+        $gone => 'gone',
+        $underfile => 'underfile',
+        default => null,
+    };
+}
+
+/**
+ * A read of one byte under a handler of its own: whether it worked, and
+ * the system's reason where it gave one.
+ *
+ * @return array{bool, ?string}
+ */
+function onebyte(string $file): array
+{
+    $why = null;
+
+    set_error_handler(static function (int $level, string $message) use (&$why): bool {
+        $why ??= $message;
+
+        return true;
+    });
+
+    try {
+        $read = file_get_contents($file, false, null, 0, 1);
+    } finally {
+        restore_error_handler();
+    }
+
+    return [false !== $read && null === $why, null === $why ? null : reason($why)];
+}
+
+/** PHP's warning carries the system's reason after its preamble. */
+function reason(string $message): string
+{
+    return (string) preg_replace('/^.*Failed to open stream: /s', '', $message);
 }
 
 /**
