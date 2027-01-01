@@ -732,6 +732,24 @@ surrogates = fn ->
     Sekreto.Json.parse(~S("\ud83d\u00")),
     "a cut-off escape after a high half"
   )
+
+  # An escape is four hex digits: a sign, a space, an underscore or a digit
+  # of another script is none.
+  for escaped <- [
+        ~S(\u+041),
+        ~S(\u-041),
+        ~S(\u 041),
+        ~S(\u00_1),
+        ~S(\u0x41),
+        ~S(\u004),
+        "\\u004\uFF11"
+      ] do
+    PluginsTest.same(:error, Sekreto.Json.parse(~s("#{escaped}")), escaped)
+  end
+
+  for {escaped, want} <- [{~S(\u0041\u0061\u005A), "AaZ"}, {~S(\u00fc\uAbCd), "\u00FC\uABCD"}] do
+    PluginsTest.same({:ok, {:str, want}}, Sekreto.Json.parse(~s("#{escaped}")), escaped)
+  end
 end
 
 # ------------------------------------------------------------- the spine
@@ -793,6 +811,127 @@ textexpiry = fn ->
 end
 
 state = PluginsTest.testcase("textexpiry", textexpiry, state)
+
+# An expiry is read as the canonical's Number() reads it. Each row is a
+# text and the seconds from now to its renew time there: `never`, a count,
+# or `1e30` for a time past any process.
+numberexpiry = fn ->
+  texts = [
+    {"plain", "3600", "3540"},
+    {"spaces", " 3600 ", "3540"},
+    {"tabnl", "\t3600\n", "3540"},
+    {"lead-nbsp", "\u00A03600", "3540"},
+    {"trail-ideosp", "3600\u3000", "3540"},
+    {"lead-feff", "\uFEFF3600", "3540"},
+    {"lead-ls", "\u20283600", "3540"},
+    {"lead-nel", "\u00853600", "never"},
+    {"trail-nel", "3600\u0085", "never"},
+    {"lead-zwsp", "\u200B3600", "never"},
+    {"hex", "0x10", "1"},
+    {"hex-upper", "0X1F4", "440"},
+    {"hex-spaces", " 0x1F4 ", "440"},
+    {"octal", "0o1750", "940"},
+    {"binary", "0b1111101000", "940"},
+    {"hex-neg", "-0x10", "never"},
+    {"hex-plus", "+0x10", "never"},
+    {"hex-empty", "0x", "never"},
+    {"hex-float", "0x1p10", "never"},
+    {"octal-bad", "0o8", "never"},
+    {"binary-bad", "0b2", "never"},
+    {"exp", "1e3", "940"},
+    {"exp-upper", "1E3", "940"},
+    {"exp-plus", "1e+3", "940"},
+    {"exp-neg", "1e-3", "1"},
+    {"exp-empty", "1e", "never"},
+    {"exp-only", "e3", "never"},
+    {"point-lead", ".5e4", "4940"},
+    {"point-trail", "5000.", "4940"},
+    {"point-trail-exp", "5.e3", "4940"},
+    {"point-only", ".", "never"},
+    {"half", "0.5", "1"},
+    {"plus", "+3600", "3540"},
+    {"minus", "-3600", "never"},
+    {"plus-only", "+", "never"},
+    {"plus-space", "+ 3600", "never"},
+    {"two-signs", "--3600", "never"},
+    {"infinity", "Infinity", "never"},
+    {"plus-infinity", "+Infinity", "never"},
+    {"minus-infinity", "-Infinity", "never"},
+    {"infinity-lower", "infinity", "never"},
+    {"inf", "inf", "never"},
+    {"nan-lower", "nan", "never"},
+    {"nan", "NaN", "never"},
+    {"underscore", "1_000", "never"},
+    {"suffix-d", "1000d", "never"},
+    {"suffix-f", "1000f", "never"},
+    {"suffix-n", "1000n", "never"},
+    {"suffix-l", "1000L", "never"},
+    {"arabic-digits", "\u0661\u0660\u0660\u0660", "never"},
+    {"fullwidth-digits", "\uFF11\uFF10\uFF10\uFF10", "never"},
+    {"empty", "", "never"},
+    {"blank", "   ", "never"},
+    {"comma-group", "1,000", "never"},
+    {"comma-point", "1000,5", "never"},
+    {"trailing-text", "3600abc", "never"},
+    {"inner-space", "36 00", "never"},
+    {"huge-exp", "1e400", "never"},
+    {"big", "1e30", "1e30"},
+    {"big-digits", "1000000000000000000000000000000", "1e30"},
+    {"lead-zeros", "00500", "440"},
+    {"zero", "0", "never"},
+    {"neg-zero", "-0", "never"},
+    {"true-text", "true", "never"},
+    {"null-text", "null", "never"}
+  ]
+
+  numbers = [
+    {"num-3600", {:num, 3600}, "3540"},
+    {"num-1.5", {:num, 1.5}, "1"},
+    {"num-1e30", {:num, 1.0e30}, "1e30"},
+    {"num-0", {:num, 0}, "never"},
+    {"num-neg", {:num, -5}, "never"}
+  ]
+
+  lead = fn value ->
+    at = Sekreto.Plugins.Httpjson.renewtime(value)
+    ahead = at - System.system_time(:millisecond)
+
+    cond do
+      Sekreto.Plugins.Httpjson.never() == at -> "never"
+      not (0 < ahead) -> "past"
+      1_000_000_000_000 <= ahead -> "1e30"
+      true -> Integer.to_string(round(ahead / 1000))
+    end
+  end
+
+  rows = Enum.map(texts, fn {label, text, wanted} -> {label, {:str, text}, wanted} end) ++ numbers
+
+  apart =
+    for {label, value, wanted} <- rows, wanted != lead.(value) do
+      label <> ": " <> wanted <> ", not " <> lead.(value)
+    end
+
+  PluginsTest.same([], apart, "the rows apart from the canonical")
+
+  nines = String.duplicate("9", 1000)
+
+  for text <- [nines, "0x" <> String.duplicate("f", 1000), "1e" <> nines, "1." <> nines <> "e5"] do
+    PluginsTest.same(true, "past" != lead.({:str, text}), "a text of a thousand characters")
+  end
+
+  zeros = String.duplicate("0", 1000)
+  PluginsTest.same("never", lead.({:str, "-" <> nines}), "a thousand digits below zero")
+  small = lead.({:str, "0." <> zeros <> "36e1004"})
+  PluginsTest.same("3540", small, "a thousand zeros after the point")
+  large = lead.({:str, "36" <> zeros <> "e-998"})
+  PluginsTest.same("3540", large, "a thousand zeros before it")
+  tiny = lead.({:str, "1e-" <> nines})
+  PluginsTest.same("never", tiny, "an exponent of a thousand digits below zero")
+  PluginsTest.same("never", lead.({:str, "3600" <> <<0xFF>>}), "a byte that is not UTF-8")
+  PluginsTest.same("1e30", lead.({:num, Integer.pow(10, 400)}), "a whole number of 400 digits")
+end
+
+state = PluginsTest.testcase("numberexpiry", numberexpiry, state)
 
 # No spec case reaches the JSON reader, so it is asked here. What
 # JSON.parse refuses is refused, alone and inside a store's answer.

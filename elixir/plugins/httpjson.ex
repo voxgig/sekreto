@@ -73,27 +73,164 @@ defmodule Sekreto.Plugins.Httpjson do
     %{status: answer.status, body: parsed}
   end
 
-  # The whole of a text expiry is a number or it is none, as the
-  # canonical's Number() reads it. Float.parse takes a prefix, and wants a
-  # digit on each side of the point.
-  defp textseconds(text) do
-    shape = ~r/\A\s*([+-]?)([0-9]*)\.?([0-9]*)((?:[eE][+-]?[0-9]+)?)\s*\z/
+  # JavaScript's white space, which Number() trims: U+FEFF is in it, and
+  # U+0085 is not.
+  defguardp jsspace(ch)
+            when ch in 0x09..0x0D or ch in 0x2000..0x200A or
+                   ch in [0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]
 
-    with [_all, sign, whole, part, power] when "" != whole or "" != part <- Regex.run(shape, text),
-         {value, ""} <- Float.parse(sign <> digits(whole) <> "." <> digits(part) <> power) do
-      value
-    else
-      _other -> 0.0
+  # Past this a whole number rounds to no float.
+  @pastfloat Integer.pow(2, 1024) - Integer.pow(2, 970)
+
+  @doc false
+  # Internal: what follows the white space `text` starts with. The port's
+  # own tool reads VAULT_KV with it.
+  def pastspace(<<ch::utf8, rest::binary>>) when jsspace(ch), do: pastspace(rest)
+  def pastspace(text), do: text
+
+  defp beforespace(text) do
+    size = byte_size(text)
+
+    width =
+      Enum.find(1..min(3, size)//1, 0, fn width ->
+        match?(<<ch::utf8>> when jsspace(ch), binary_part(text, size - width, width))
+      end)
+
+    if 0 == width, do: text, else: beforespace(binary_part(text, 0, size - width))
+  end
+
+  # Text as the canonical's Number() reads it. The VM has no float for
+  # what is not a number, nor for what is past one, so those are atoms.
+  defp textnumber(text) do
+    case text |> pastspace() |> beforespace() do
+      "" ->
+        0
+
+      <<"0", kind, digits::binary>> when kind in [?x, ?X, ?o, ?O, ?b, ?B] and "" != digits ->
+        radixed(kind, digits)
+
+      "+" <> literal ->
+        decimal(1, literal)
+
+      "-" <> literal ->
+        decimal(-1, literal)
+
+      literal ->
+        decimal(1, literal)
     end
   end
 
-  defp digits(""), do: "0"
-  defp digits(given), do: given
+  defp radixed(kind, digits) do
+    base = if kind in [?x, ?X], do: 16, else: if(kind in [?o, ?O], do: 8, else: 2)
+    kept = String.trim_leading(digits, "0")
+
+    cond do
+      not Enum.all?(:binary.bin_to_list(digits), &radixdigit?(&1, base)) -> :nan
+      "" == kept -> 0
+      # More digits than any float has bits.
+      1100 < byte_size(kept) -> :infinity
+      true -> bounded(String.to_integer(kept, base))
+    end
+  end
+
+  defp radixdigit?(ch, 16), do: ch in ?0..?9 or ch in ?a..?f or ch in ?A..?F
+  defp radixdigit?(ch, base), do: ch in ?0..(?0 + base - 1)
+
+  defp bounded(whole) when @pastfloat <= whole, do: :infinity
+  defp bounded(whole), do: whole
+
+  defp decimal(sign, "Infinity"), do: if(0 < sign, do: :infinity, else: :neginfinity)
+
+  defp decimal(sign, literal) do
+    {whole, rest} = rundigits(literal, 0)
+
+    {part, rest} =
+      case rest do
+        "." <> more -> rundigits(more, 0)
+        more -> {"", more}
+      end
+
+    power = exponent(rest)
+
+    if :nan == power or ("" == whole and "" == part),
+      do: :nan,
+      else: scaled(sign, whole, part, power)
+  end
+
+  defp rundigits(text, count) do
+    case text do
+      <<_run::binary-size(count), ch, _rest::binary>> when ch in ?0..?9 ->
+        rundigits(text, count + 1)
+
+      <<run::binary-size(count), rest::binary>> ->
+        {run, rest}
+    end
+  end
+
+  defp exponent(""), do: 0
+
+  defp exponent(<<mark, rest::binary>>) when mark in [?e, ?E] do
+    {sign, digits} =
+      case rest do
+        "+" <> more -> {1, more}
+        "-" <> more -> {-1, more}
+        more -> {1, more}
+      end
+
+    case rundigits(digits, 0) do
+      {"", _rest} -> :nan
+      {found, ""} -> sign * exponentsize(String.trim_leading(found, "0"))
+      _other -> :nan
+    end
+  end
+
+  defp exponent(_other), do: :nan
+
+  # Past eighteen digits every exponent is past a float's range.
+  defp exponentsize(""), do: 0
+  defp exponentsize(kept) when 18 < byte_size(kept), do: 1_000_000_000_000_000_000
+  defp exponentsize(kept), do: String.to_integer(kept)
+
+  # The digits as one digit, a point, the rest and a power of ten, which
+  # is the one form :erlang.binary_to_float reads. Past 800 digits a
+  # single digit stands for all that follow: none of them can move the
+  # rounding further than that.
+  defp scaled(sign, whole, part, power) do
+    digits = whole <> part
+    mantissa = String.trim_leading(digits, "0")
+    lead = power + byte_size(whole) - (byte_size(digits) - byte_size(mantissa)) - 1
+
+    cond do
+      "" == mantissa ->
+        0.0
+
+      308 < lead ->
+        if 0 < sign, do: :infinity, else: :neginfinity
+
+      lead < -330 ->
+        0.0
+
+      true ->
+        <<first::binary-size(1), more::binary>> = mantissa
+        kept = binary_part(more, 0, min(byte_size(more), 800))
+        tail = binary_part(more, byte_size(kept), byte_size(more) - byte_size(kept))
+        sticky = if :nomatch == :binary.match(tail, ~w(1 2 3 4 5 6 7 8 9)), do: "", else: "1"
+
+        written = first <> "." <> kept <> sticky <> "0e" <> Integer.to_string(lead)
+
+        try do
+          sign * :erlang.binary_to_float(written)
+        rescue
+          ArgumentError -> if 0 < sign, do: :infinity, else: :neginfinity
+        end
+    end
+  end
 
   @doc """
   When a logged-in token must be renewed, from its expiry in seconds (a
   JSON number, or a string as Azure IMDS sends it): now + max(seconds - 60,
-  1). A missing or zero expiry means never renew.
+  1). A missing or zero expiry means never renew, as does text that is no
+  number where the canonical's Number() reads it.
   """
   def renewtime(expires) do
     seconds =
@@ -102,13 +239,13 @@ defmodule Sekreto.Plugins.Httpjson do
           value
 
         {:str, value} ->
-          textseconds(value)
+          textnumber(value)
 
         _other ->
           0.0
       end
 
-    if 0 >= seconds do
+    if not is_number(seconds) or 0 >= seconds do
       never()
     else
       System.system_time(:millisecond) + trunc(max(seconds - 60, 1.0) * 1000)

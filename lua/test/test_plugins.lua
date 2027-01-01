@@ -618,6 +618,170 @@ testcase("a number that is not JSON's is refused", function()
   same(type(json.parse('[0,10,0.5]')), 'table', '[0,10,0.5]')
 end)
 
+-- An expiry is read as the canonical's Number() reads it. Each row is a
+-- text and the seconds from now to its renew time there: `never`, a count,
+-- or `1e30` for a time past any process.
+local EXPIRIES = {
+  { 'plain', "3600", '3540' },
+  { 'spaces', " 3600 ", '3540' },
+  { 'tabnl', "\t3600\n", '3540' },
+  { 'lead-nbsp', "\194\1603600", '3540' },
+  { 'trail-ideosp', "3600\227\128\128", '3540' },
+  { 'lead-feff', "\239\187\1913600", '3540' },
+  { 'lead-ls', "\226\128\1683600", '3540' },
+  { 'lead-nel', "\194\1333600", 'never' },
+  { 'trail-nel', "3600\194\133", 'never' },
+  { 'lead-zwsp', "\226\128\1393600", 'never' },
+  { 'hex', "0x10", '1' },
+  { 'hex-upper', "0X1F4", '440' },
+  { 'hex-spaces', " 0x1F4 ", '440' },
+  { 'octal', "0o1750", '940' },
+  { 'binary', "0b1111101000", '940' },
+  { 'hex-neg', "-0x10", 'never' },
+  { 'hex-plus', "+0x10", 'never' },
+  { 'hex-empty', "0x", 'never' },
+  { 'hex-float', "0x1p10", 'never' },
+  { 'octal-bad', "0o8", 'never' },
+  { 'binary-bad', "0b2", 'never' },
+  { 'exp', "1e3", '940' },
+  { 'exp-upper', "1E3", '940' },
+  { 'exp-plus', "1e+3", '940' },
+  { 'exp-neg', "1e-3", '1' },
+  { 'exp-empty', "1e", 'never' },
+  { 'exp-only', "e3", 'never' },
+  { 'point-lead', ".5e4", '4940' },
+  { 'point-trail', "5000.", '4940' },
+  { 'point-trail-exp', "5.e3", '4940' },
+  { 'point-only', ".", 'never' },
+  { 'half', "0.5", '1' },
+  { 'plus', "+3600", '3540' },
+  { 'minus', "-3600", 'never' },
+  { 'plus-only', "+", 'never' },
+  { 'plus-space', "+ 3600", 'never' },
+  { 'two-signs', "--3600", 'never' },
+  { 'infinity', "Infinity", 'never' },
+  { 'plus-infinity', "+Infinity", 'never' },
+  { 'minus-infinity', "-Infinity", 'never' },
+  { 'infinity-lower', "infinity", 'never' },
+  { 'inf', "inf", 'never' },
+  { 'nan-lower', "nan", 'never' },
+  { 'nan', "NaN", 'never' },
+  { 'underscore', "1_000", 'never' },
+  { 'suffix-d', "1000d", 'never' },
+  { 'suffix-f', "1000f", 'never' },
+  { 'suffix-n', "1000n", 'never' },
+  { 'suffix-l', "1000L", 'never' },
+  { 'arabic-digits', "\217\161\217\160\217\160\217\160", 'never' },
+  { 'fullwidth-digits', "\239\188\145\239\188\144\239\188\144\239\188\144", 'never' },
+  { 'empty', "", 'never' },
+  { 'blank', "   ", 'never' },
+  { 'comma-group', "1,000", 'never' },
+  { 'comma-point', "1000,5", 'never' },
+  { 'trailing-text', "3600abc", 'never' },
+  { 'inner-space', "36 00", 'never' },
+  { 'huge-exp', "1e400", 'never' },
+  { 'big', "1e30", '1e30' },
+  { 'big-digits', "1000000000000000000000000000000", '1e30' },
+  { 'lead-zeros', "00500", '440' },
+  { 'zero', "0", 'never' },
+  { 'neg-zero', "-0", 'never' },
+  { 'true-text', "true", 'never' },
+  { 'null-text', "null", 'never' },
+}
+
+local function lead(value)
+  local support = require('sekreto.plugins.support')
+  local at = support.renewtime(value)
+  if support.NEVER == at or math.huge == at then
+    return 'never'
+  end
+
+  local ahead = (at - support.nowms()) / 1000
+  if not (0 < ahead) then
+    return 'past'
+  end
+
+  return 1e9 <= ahead and '1e30' or string.format('%d', math.floor(ahead + 0.5))
+end
+
+local function rowsapart()
+  local apart = {}
+  local rows = {
+    { 'num-3600', 3600, '3540' }, { 'num-1.5', 1.5, '1' }, { 'num-1e30', 1e30, '1e30' },
+    { 'num-0', 0, 'never' }, { 'num-neg', -5, 'never' }, { 'num-inf', math.huge, 'never' },
+  }
+
+  for _, row in ipairs(EXPIRIES) do
+    rows[#rows + 1] = row
+  end
+
+  for _, row in ipairs(rows) do
+    local got = lead(row[2])
+    if row[3] ~= got then
+      apart[#apart + 1] = row[1] .. ': ' .. row[3] .. ', not ' .. got
+    end
+  end
+
+  return apart
+end
+
+testcase('an expiry is read as Number() reads it', function()
+  samelist(rowsapart(), {}, 'the rows apart from the canonical')
+
+  for _, text in ipairs({
+    string.rep('9', 1000), '0x' .. string.rep('f', 1000), '1e' .. string.rep('9', 1000),
+  }) do
+    same('past' ~= lead(text), true, 'a text of a thousand characters')
+  end
+  same(lead('-' .. string.rep('9', 1000)), 'never', 'a thousand digits below zero')
+  same(lead('0.' .. string.rep('0', 1000) .. '36e1004'), '3540', 'a thousand zeros after the point')
+  same(lead('3600\xFF'), 'never', 'a byte that is not UTF-8')
+end)
+
+-- A host may set a locale whose decimal point is a comma. A number is
+-- read and written as it is with none.
+testcase('a number is read and written the same under a locale the host sets', function()
+  local json = require('sekreto.plugins.json')
+  local was = os.setlocale(nil)
+  local found = nil
+
+  for _, name in ipairs({
+    'de_DE.UTF-8', 'de_DE.utf8', 'fr_FR.UTF-8', 'fr_FR.utf8', 'tr_TR.UTF-8', 'tr_TR.utf8',
+    'es_ES.UTF-8', 'ru_RU.UTF-8', 'nl_NL.UTF-8', 'de_DE', 'fr_FR',
+  }) do
+    if nil == found and nil ~= os.setlocale(name) then
+      if '1,5' == string.format('%.1f', 1.5) then
+        found = name
+      else
+        os.setlocale(was)
+      end
+    end
+  end
+
+  if nil == found then
+    print('       skipped: this machine has no locale whose decimal point is a comma')
+    return
+  end
+
+  local ok, why = pcall(function()
+    local written = json.stringify(json.obj({ { 'n', 1.5 } }))
+    same(written, '{"n":1.5}', 'a number written under ' .. found)
+    same(json.dig(json.parse('{"n":1.5}'), 'n'), 1.5, 'a number read under ' .. found)
+    same(json.dig(json.parse('{"n":0.' .. string.rep('0', 300) .. '5e300}'), 'n'), 0.5,
+      'a long number read under ' .. found)
+    same(json.parse('{"n":1,5}'), nil, 'a comma is no point under ' .. found)
+    same(lead('3599,5'), 'never', 'an expiry of 3599,5 under ' .. found)
+    same(lead('1,000'), 'never', 'an expiry of 1,000 under ' .. found)
+    same(lead('3599.5'), '3540', 'an expiry of 3599.5 under ' .. found)
+    samelist(rowsapart(), {}, 'the rows apart from the canonical under ' .. found)
+  end)
+
+  os.setlocale(was)
+  if not ok then
+    error(why, 0)
+  end
+end)
+
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')
 
 os.exit(0 == FAILCOUNT and 0 or 1)

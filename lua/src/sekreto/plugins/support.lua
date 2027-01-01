@@ -53,6 +53,114 @@ function M.nowms()
   return os.time() * 1000
 end
 
+-- JavaScript's white space, which Number() trims, as the bytes of its UTF-8
+-- form. U+FEFF is in it, and U+0085 is not.
+local JSSPACES = {
+  ' ', '\t', '\n', '\v', '\f', '\r', '\xC2\xA0', '\xE1\x9A\x80', '\xE2\x80\x80', '\xE2\x80\x81',
+  '\xE2\x80\x82', '\xE2\x80\x83', '\xE2\x80\x84', '\xE2\x80\x85', '\xE2\x80\x86', '\xE2\x80\x87',
+  '\xE2\x80\x88', '\xE2\x80\x89', '\xE2\x80\x8A', '\xE2\x80\xA8', '\xE2\x80\xA9', '\xE2\x80\xAF',
+  '\xE2\x81\x9F', '\xE3\x80\x80', '\xEF\xBB\xBF',
+}
+
+local RADIXES = { x = 16, X = 16, o = 8, O = 8, b = 2, B = 2 }
+local NAN = 0 / 0
+
+--- Internal: the index of the first byte past the white space `text`
+--- starts with. The port's own tool reads VAULT_KV with it.
+function M.spaceend(text)
+  local at = 1
+
+  while true do
+    local width = 0
+    for _, space in ipairs(JSSPACES) do
+      if space == text:sub(at, at + #space - 1) then
+        width = #space
+        break
+      end
+    end
+
+    if 0 == width then
+      return at
+    end
+    at = at + width
+  end
+end
+
+local function spacestart(text, from)
+  local last = #text
+
+  while true do
+    local width = 0
+    for _, space in ipairs(JSSPACES) do
+      if from <= last - #space + 1 and space == text:sub(last - #space + 1, last) then
+        width = #space
+        break
+      end
+    end
+
+    if 0 == width then
+      return last
+    end
+    last = last - width
+  end
+end
+
+--- Internal: the number a decimal's digits stand for. `tonumber` reads a
+--- point as the locale's, which a host may have set, so it is handed none:
+--- 1.25e3 goes to it as 125e1.
+function M.decimal(whole, part, power)
+  local sign, digits = power:match('^[eE]([+-]?)0*([0-9]*)$')
+  local exponent = 0
+
+  if nil ~= digits then
+    -- Past nine digits every exponent is past a double's range.
+    exponent = 9 < #digits and 999999999 or (tonumber(digits) or 0)
+    exponent = '-' == sign and -exponent or exponent
+  end
+
+  return tonumber(whole .. part .. 'e' .. (exponent - #part))
+end
+
+--- Text as the canonical's Number() reads it: NaN where it is no number
+--- there.
+function M.textnumber(text)
+  local from = M.spaceend(text)
+  local literal = text:sub(from, spacestart(text, from))
+  if '' == literal then
+    return 0.0
+  end
+
+  local kind, digits = literal:match('^0([xXoObB])([0-9a-fA-F]+)$')
+  if nil ~= kind then
+    local radix = RADIXES[kind]
+    local value = 0.0
+
+    for at = 1, #digits do
+      local digit = tonumber(digits:sub(at, at), 16)
+      if radix <= digit then
+        return NAN
+      end
+      value = value * radix + digit
+    end
+
+    return value
+  end
+
+  local sign, rest = literal:match('^([+-]?)(.*)$')
+  if 'Infinity' == rest then
+    return '-' == sign and -math.huge or math.huge
+  end
+
+  local whole, part, power = rest:match('^([0-9]*)%.?([0-9]*)(.*)$')
+  if '' == whole .. part or ('' ~= power and nil == power:match('^[eE][+-]?[0-9]+$')) then
+    return NAN
+  end
+
+  local value = M.decimal(whole, part, power)
+
+  return '-' == sign and -value or value
+end
+
 --- When a logged-in token must be renewed, from its expiry in seconds (a
 --- JSON number, or a string as Azure IMDS sends it): now + max(seconds -
 --- 60, 1). A missing or zero expiry means never renew.
@@ -62,7 +170,7 @@ function M.renewtime(expires)
   if 'number' == type(expires) then
     seconds = expires
   elseif 'string' == type(expires) then
-    seconds = tonumber(expires) or 0
+    seconds = M.textnumber(expires)
   end
 
   if seconds ~= seconds or 0 >= seconds then
