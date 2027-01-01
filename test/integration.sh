@@ -307,6 +307,7 @@ kvlocale() {
   done
 }
 KVLOCALE=$(kvlocale)
+KVLONG=$(printf '%0401d' 0 | tr 0 9)
 
 # kvrun <lang> <VAULT_KV> <why> <label> [<assignment>]: one run of the tool
 # with that VAULT_KV. Nothing listens on the port, so the GET is refused.
@@ -505,6 +506,9 @@ for lang in $LANGS; do
   kvcheck "$lang" $'\xe2\x80\xa81' 1 'U+2028 1'
   kvcheck "$lang" $'\xc2\xa03' 3 'U+00A0 3'
   kvcheck "$lang" $'\xc2\x851' 2 'U+0085 1'
+
+  #     A number past every integer type is still a number, and no version.
+  kvrun "$lang" "$KVLONG" 'unsupported kv version: ' "$lang/hashicorp VAULT_KV of 401 digits"
 
   # 10. AWS, both stores. The mock re-derives the SigV4 signature of
   #     every request, so a port whose signing is off by a byte fails

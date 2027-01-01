@@ -40,10 +40,12 @@ LANG = 'ruby'
 # Every other one is text, and is read as UTF-8 whatever the locale.
 ENVIRON = VoxgigSekreto::Environ
 
-# A number after JavaScript's white space, which is matched as the bytes of
-# its UTF-8 form, so that a text in any encoding, or in none, can be read.
-KVSHAPE = /\A(?:[\x20\t\n\x0B\f\r]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|
-            \xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)*([+-]?[0-9]+)/nx
+# VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it holds
+# no number. The white space before it is JavaScript's.
+def kvof(text)
+  bytes = text.b
+  bytes.byteslice(VoxgigSekreto.spaceend(bytes)..)[/\A[+-]?[0-9]+/n]&.to_i
+end
 
 def chainfor(source)
   envspec = { 'kind' => 'env', 'prefix' => ENVIRON.fetch('SEKRETO_PREFIX', nil) }
@@ -58,8 +60,7 @@ def chainfor(source)
     'addr' => ENVIRON['VAULT_ADDR'] || '',
     'token' => ENVIRON['VAULT_TOKEN'] || '',
     'mount' => ENVIRON.fetch('VAULT_MOUNT', nil),
-    # As the canonical's parseInt(text, 10) reads it: nil when it holds no number.
-    'kv' => vaultkv && vaultkv.b[KVSHAPE, 1]&.to_i,
+    'kv' => vaultkv && kvof(vaultkv),
     'vaultnamespace' => ENVIRON.fetch('VAULT_NAMESPACE', nil),
     'auth' => if vaultauth && !vaultauth.empty?
                 {

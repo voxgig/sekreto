@@ -4,6 +4,7 @@
 # redirects and ignoring proxies; and the small helpers every store client
 # needs. A port of typescript/plugins/httpjson.ts.
 
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -108,10 +109,50 @@ def urlpart(text):
     return urllib.parse.quote(str(text), safe="-_.!~*'()")
 
 
+# JavaScript's white space, which Number() trims: U+FEFF is in it, and
+# U+0085 is not. Internal: the port's own tool reads it.
+JSSPACE = (
+    '\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009'
+    '\u200a\u2028\u2029\u202f\u205f\u3000\ufeff')
+
+_DECIMAL = re.compile(r'[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z')
+_RADIX = re.compile(r'0(?:[xX]([0-9a-fA-F]+)|[oO]([0-7]+)|[bB]([01]+))\Z')
+
+
+def _wholefloat(whole):
+    try:
+        return float(whole)
+    except OverflowError:
+        return float('inf') if 0 < whole else float('-inf')
+
+
+def _textnumber(text):
+    text = text.strip(JSSPACE)
+    if '' == text:
+        return 0.0
+
+    radix = _RADIX.match(text)
+    if radix:
+        digits, base = next(
+            (found, base) for found, base in zip(radix.groups(), (16, 8, 2)) if found)
+        return _wholefloat(int(digits, base))
+
+    if text in ('Infinity', '+Infinity'):
+        return float('inf')
+    if '-Infinity' == text:
+        return float('-inf')
+
+    return float(text) if _DECIMAL.match(text) else float('nan')
+
+
 def tonumber(value):
-    """The canonical port's Number() as expiry fields need it: a number
-    or numeric string converts (expires_in may arrive as a string);
-    anything else becomes 0, which means "never renew"."""
+    """The canonical port's Number() as an expiry needs it. Text is read
+    by Number()'s own grammar, and text that is no number there is NaN,
+    which is no expiry. A value that is neither text nor a number is 0."""
+    if isinstance(value, str):
+        return _textnumber(value)
+    if isinstance(value, int):
+        return _wholefloat(value)
     try:
         return float(value)
     except (TypeError, ValueError):

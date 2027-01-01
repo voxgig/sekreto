@@ -21,7 +21,7 @@ use warnings;
 
 use File::Basename qw(dirname);
 use File::Spec;
-use Test::More tests => 18;
+use Test::More tests => 19;
 
 use PluginHome ();
 
@@ -442,6 +442,111 @@ subtest 'a text expiry is a whole number or none' => sub {
         my $got = defined $at ? int( $at - time() + 0.5 ) : 0;
         is( $got, $wanted, qq{an expiry of "$text", in seconds, where 0 is never} );
     }
+};
+
+# An expiry is read as the canonical's Number() reads it. Each row is a
+# text and the seconds from now to its renew time there: `never`, a count,
+# or `1e30` for a time past any process.
+subtest 'an expiry is read as Number() reads it' => sub {
+    require Voxgig::Sekreto::Plugins::Httpjson;
+
+    plan tests => 6;
+
+    my $inf  = 9**9**9;
+    my $lead = sub {
+        my ($value) = @_;
+        my $at = Voxgig::Sekreto::Plugins::Httpjson::renewafter($value);
+        return 'never' if !defined $at || $inf == $at;
+
+        my $ahead = $at - time();
+        return 'past' if !( 0 < $ahead );
+
+        return 1e9 <= $ahead ? '1e30' : int( $ahead + 0.5 );
+    };
+
+    my @rows = (
+        [ 'plain', "3600", '3540' ],
+        [ 'spaces', " 3600 ", '3540' ],
+        [ 'tabnl', "\t3600\n", '3540' ],
+        [ 'lead-nbsp', "\x{a0}3600", '3540' ],
+        [ 'trail-ideosp', "3600\x{3000}", '3540' ],
+        [ 'lead-feff', "\x{feff}3600", '3540' ],
+        [ 'lead-ls', "\x{2028}3600", '3540' ],
+        [ 'lead-nel', "\x{85}3600", 'never' ],
+        [ 'trail-nel', "3600\x{85}", 'never' ],
+        [ 'lead-zwsp', "\x{200b}3600", 'never' ],
+        [ 'hex', "0x10", '1' ],
+        [ 'hex-upper', "0X1F4", '440' ],
+        [ 'hex-spaces', " 0x1F4 ", '440' ],
+        [ 'octal', "0o1750", '940' ],
+        [ 'binary', "0b1111101000", '940' ],
+        [ 'hex-neg', "-0x10", 'never' ],
+        [ 'hex-plus', "+0x10", 'never' ],
+        [ 'hex-empty', "0x", 'never' ],
+        [ 'hex-float', "0x1p10", 'never' ],
+        [ 'octal-bad', "0o8", 'never' ],
+        [ 'binary-bad', "0b2", 'never' ],
+        [ 'exp', "1e3", '940' ],
+        [ 'exp-upper', "1E3", '940' ],
+        [ 'exp-plus', "1e+3", '940' ],
+        [ 'exp-neg', "1e-3", '1' ],
+        [ 'exp-empty', "1e", 'never' ],
+        [ 'exp-only', "e3", 'never' ],
+        [ 'point-lead', ".5e4", '4940' ],
+        [ 'point-trail', "5000.", '4940' ],
+        [ 'point-trail-exp', "5.e3", '4940' ],
+        [ 'point-only', ".", 'never' ],
+        [ 'half', "0.5", '1' ],
+        [ 'plus', "+3600", '3540' ],
+        [ 'minus', "-3600", 'never' ],
+        [ 'plus-only', "+", 'never' ],
+        [ 'plus-space', "+ 3600", 'never' ],
+        [ 'two-signs', "--3600", 'never' ],
+        [ 'infinity', "Infinity", 'never' ],
+        [ 'plus-infinity', "+Infinity", 'never' ],
+        [ 'minus-infinity', "-Infinity", 'never' ],
+        [ 'infinity-lower', "infinity", 'never' ],
+        [ 'inf', "inf", 'never' ],
+        [ 'nan-lower', "nan", 'never' ],
+        [ 'nan', "NaN", 'never' ],
+        [ 'underscore', "1_000", 'never' ],
+        [ 'suffix-d', "1000d", 'never' ],
+        [ 'suffix-f', "1000f", 'never' ],
+        [ 'suffix-n', "1000n", 'never' ],
+        [ 'suffix-l', "1000L", 'never' ],
+        [ 'arabic-digits', "\x{661}\x{660}\x{660}\x{660}", 'never' ],
+        [ 'fullwidth-digits', "\x{ff11}\x{ff10}\x{ff10}\x{ff10}", 'never' ],
+        [ 'empty', "", 'never' ],
+        [ 'blank', "   ", 'never' ],
+        [ 'comma-group', "1,000", 'never' ],
+        [ 'comma-point', "1000,5", 'never' ],
+        [ 'trailing-text', "3600abc", 'never' ],
+        [ 'inner-space', "36 00", 'never' ],
+        [ 'huge-exp', "1e400", 'never' ],
+        [ 'big', "1e30", '1e30' ],
+        [ 'big-digits', "1000000000000000000000000000000", '1e30' ],
+        [ 'lead-zeros', "00500", '440' ],
+        [ 'zero', "0", 'never' ],
+        [ 'neg-zero', "-0", 'never' ],
+        [ 'true-text', "true", 'never' ],
+        [ 'null-text', "null", 'never' ],
+        [ 'num-3600', 3600, '3540' ],
+        [ 'num-1.5',  1.5,  '1' ],
+        [ 'num-1e30', 1e30, '1e30' ],
+        [ 'num-0',    0,    'never' ],
+        [ 'num-neg',  -5,   'never' ],
+        [ 'num-inf',  $inf, 'never' ],
+    );
+
+    my @apart = map { $_->[0] . ': ' . $_->[2] . ', not ' . $lead->( $_->[1] ) }
+        grep { $_->[2] ne $lead->( $_->[1] ) } @rows;
+    is_deeply( \@apart, [], 'no row is apart from the canonical' );
+
+    for my $text ( '9' x 1000, '0x' . ( 'f' x 1000 ), '1e' . ( '9' x 1000 ) ) {
+        isnt( $lead->($text), 'past', 'a text of a thousand characters' );
+    }
+    is( $lead->( '-' . ( '9' x 1000 ) ), 'never', 'a thousand digits below zero' );
+    is( $lead->("3600\xFF"),             'never', 'a byte that is not UTF-8' );
 };
 
 # A custom provider: anything with `lookup` and `describe`.

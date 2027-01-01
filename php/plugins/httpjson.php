@@ -17,21 +17,105 @@ require_once __DIR__ . '/../src/Sekreto.php';
 
 use Voxgig\Sekreto\SekretoError;
 
-/** A number written out, with spaces allowed at its ends. */
-const WHOLENUMBER = '/\\A\\s*[+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\s*\\z/';
+/**
+ * JavaScript's white space, which Number() trims, as the bytes of its UTF-8
+ * form. U+FEFF is in it, and U+0085 is not.
+ *
+ * @internal
+ */
+const JSSPACES = [
+    ' ', "\t", "\n", "\x0B", "\f", "\r", "\u{A0}", "\u{1680}", "\u{2000}", "\u{2001}", "\u{2002}",
+    "\u{2003}", "\u{2004}", "\u{2005}", "\u{2006}", "\u{2007}", "\u{2008}", "\u{2009}", "\u{200A}",
+    "\u{2028}", "\u{2029}", "\u{202F}", "\u{205F}", "\u{3000}", "\u{FEFF}",
+];
+
+const DECIMAL = '/\\A(?:[0-9]++(?:\\.[0-9]*+)?|\\.[0-9]++)(?:[eE][+-]?[0-9]++)?\\z/';
+const RADIXED = '/\\A0(?:[xX][0-9a-fA-F]++|[oO][0-7]++|[bB][01]++)\\z/';
 
 /**
- * An expiry in seconds. Text is one only when the whole of it is a number,
- * as the canonical's Number() reads it: a cast alone makes 3600 of
- * "3600abc".
+ * Where the white space that $text starts with ends. The port's own tool
+ * reads VAULT_KV with it.
+ *
+ * @internal
+ */
+function spaceend(string $text): int
+{
+    $at = 0;
+    while (true) {
+        $head = substr($text, $at, 3);
+        $size = 0;
+        foreach (JSSPACES as $space) {
+            if (str_starts_with($head, $space)) {
+                $size = strlen($space);
+                break;
+            }
+        }
+
+        if (0 === $size) {
+            return $at;
+        }
+        $at += $size;
+    }
+}
+
+function spacestart(string $text, int $from): int
+{
+    $at = strlen($text);
+    while (true) {
+        $size = 0;
+        foreach (JSSPACES as $space) {
+            $width = strlen($space);
+            $fits = $from <= $at - $width;
+            if ($fits && 0 === substr_compare($text, $space, $at - $width, $width)) {
+                $size = $width;
+                break;
+            }
+        }
+
+        if (0 === $size) {
+            return $at;
+        }
+        $at -= $size;
+    }
+}
+
+/** Text as the canonical's Number() reads it: NAN where it is no number there. */
+function textnumber(string $text): float
+{
+    $from = spaceend($text);
+    $literal = substr($text, $from, spacestart($text, $from) - $from);
+    if ('' === $literal) {
+        return 0.0;
+    }
+
+    if (1 === preg_match(RADIXED, $literal)) {
+        $digits = substr($literal, 2);
+
+        return (float) match (strtolower($literal[1])) {
+            'x' => hexdec($digits),
+            'o' => octdec($digits),
+            default => bindec($digits),
+        };
+    }
+
+    $sign = '-' === $literal[0] ? -1.0 : 1.0;
+    if ('-' === $literal[0] || '+' === $literal[0]) {
+        $literal = substr($literal, 1);
+    }
+    if ('Infinity' === $literal) {
+        return $sign * INF;
+    }
+
+    return 1 === preg_match(DECIMAL, $literal) ? $sign * (float) $literal : NAN;
+}
+
+/**
+ * An expiry in seconds, as the canonical's Number() reads it. NAN is no
+ * expiry.
  */
 function lifetime(mixed $expires): float
 {
-    if (!is_string($expires)) {
-        return (float) $expires;
-    }
-
-    return 1 === preg_match(WHOLENUMBER, $expires) ? (float) trim($expires) : 0.0;
+    return is_string($expires) ? textnumber($expires) : (float) $expires;
 }
 
 /**

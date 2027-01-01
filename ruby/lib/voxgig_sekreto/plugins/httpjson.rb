@@ -37,18 +37,76 @@ module VoxgigSekreto
   # so the failure is the application never starting.
   HTTP_MAXBODY = 8 * 1024 * 1024
 
-  # A number written out, with spaces allowed at its ends.
-  WHOLENUMBER = /\A\s*[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\z/
+  # JavaScript's white space, which Number() trims, as the bytes of its
+  # UTF-8 form, so that a text in any encoding, or in none, can be read.
+  # U+FEFF is in it, and U+0085 is not.
+  JSSPACES = [
+    ' ', "\t", "\n", "\v", "\f", "\r", "\u00A0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003",
+    "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200A", "\u2028", "\u2029",
+    "\u202F", "\u205F", "\u3000", "\uFEFF"
+  ].map(&:b).freeze
+
+  DECIMAL = /\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/n
+  RADIXED = /\A0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/n
+  RADIXES = { 'x' => 16, 'o' => 8, 'b' => 2 }.freeze
 
   module_function
 
-  # An expiry in seconds. Text is one only when the whole of it is a
-  # number, as the canonical's Number() reads it: `to_f` alone makes 3600
-  # of "3600abc", and stops at the point of "5.e3".
-  def lifetime(expires)
-    return expires.to_f unless expires.is_a?(String)
+  # Internal: where the white space that `bytes` starts with ends. The
+  # port's own tool reads VAULT_KV with it.
+  def spaceend(bytes)
+    at = 0
+    loop do
+      space = JSSPACES.find { |one| bytes.byteslice(at, one.bytesize) == one }
+      return at if space.nil?
 
-    WHOLENUMBER.match?(expires) ? expires.sub(/\.(?=[eE]|\s*\z)/, '').to_f : 0.0
+      at += space.bytesize
+    end
+  end
+
+  def spacestart(bytes, from)
+    at = bytes.bytesize
+    loop do
+      space = JSSPACES.find do |one|
+        from <= at - one.bytesize && bytes.byteslice(at - one.bytesize, one.bytesize) == one
+      end
+      return at if space.nil?
+
+      at -= space.bytesize
+    end
+  end
+
+  def wholefloat(whole)
+    1024 < whole.bit_length ? Float::INFINITY : whole.to_f
+  end
+
+  # Text as the canonical's Number() reads it: NaN where it is no number
+  # there.
+  def textnumber(text)
+    bytes = text.b
+    from = spaceend(bytes)
+    literal = bytes.byteslice(from, spacestart(bytes, from) - from)
+    return 0.0 if literal.empty?
+    if RADIXED.match?(literal)
+      return wholefloat(literal.byteslice(2..).to_i(RADIXES[literal[1].downcase]))
+    end
+
+    sign = literal.start_with?('-') ? -1.0 : 1.0
+    literal = literal.byteslice(1..) if literal.start_with?('+', '-')
+    return sign * Float::INFINITY if 'Infinity' == literal
+    return Float::NAN unless DECIMAL.match?(literal)
+
+    # `to_f` stops at a point that no digit follows.
+    sign * literal.sub(/\.(?=[eE]|\z)/n, '').to_f
+  end
+
+  # An expiry in seconds, as the canonical's Number() reads it. NaN is no
+  # expiry.
+  def lifetime(expires)
+    return textnumber(expires) if expires.is_a?(String)
+    return wholefloat(expires) if expires.is_a?(Integer)
+
+    expires.to_f
   end
 
   # One JSON round-trip, returning [status, parsed-json-or-nil]. A 404 is

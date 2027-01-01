@@ -148,20 +148,84 @@ sub fetchjson {
 
 
 
+# JavaScript's white space, which Number() trims, as the bytes of its UTF-8
+# form. U+FEFF is in it, and U+0085 is not.
+my @JSSPACES = map { my $space = $_; utf8::encode($space); $space } (
+    q{ }, "\t", "\n", "\x0B", "\f", "\r", "\x{A0}", "\x{1680}", ( map { chr } 0x2000 .. 0x200A ),
+    "\x{2028}", "\x{2029}", "\x{202F}", "\x{205F}", "\x{3000}", "\x{FEFF}",
+);
+
+# Internal: where the white space that the bytes start with ends. The
+# port's own tool reads VAULT_KV with it.
+sub spaceend {
+    my ($bytes) = @_;
+
+    my $at = 0;
+  SPACE: while (1) {
+        for my $space (@JSSPACES) {
+            next if substr( $bytes, $at, length $space ) ne $space;
+
+            $at += length $space;
+            next SPACE;
+        }
+
+        return $at;
+    }
+}
+
+sub spacestart {
+    my ( $bytes, $from ) = @_;
+
+    my $at = length $bytes;
+  SPACE: while (1) {
+        for my $space (@JSSPACES) {
+            my $width = length $space;
+            next if $from > $at - $width || substr( $bytes, $at - $width, $width ) ne $space;
+
+            $at -= $width;
+            next SPACE;
+        }
+
+        return $at;
+    }
+}
+
+my %RADIXES = ( x => 16, o => 8, b => 2 );
+
+# Text as the canonical's Number() reads it: undef where it is no number
+# there.
+sub textnumber {
+    my ($text) = @_;
+
+    my $bytes = $text;
+    utf8::encode($bytes);
+
+    my $from    = spaceend($bytes);
+    my $literal = substr $bytes, $from, spacestart( $bytes, $from ) - $from;
+    return 0 if q{} eq $literal;
+
+    if ( $literal =~ /\A0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/ ) {
+        my $radix = $RADIXES{ lc substr $literal, 1, 1 };
+        my $value = 0;
+        $value = $value * $radix + hex for split //, substr $literal, 2;
+        return $value;
+    }
+
+    my $sign = $literal =~ s/\A([+-])// && q{-} eq $1 ? -1 : 1;
+    return $sign * 9**9**9 if 'Infinity' eq $literal;
+    return undef if $literal !~ /\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/;
+
+    return $sign * $literal;
+}
+
 # When a logged-in token must be renewed: shortly before its lease runs
 # out, now + max(seconds - 60, 1). A missing or non-positive expiry means
 # "never renew" - undef here, the canonical port's Infinity.
 sub renewafter {
     my ($seconds) = @_;
 
-    # The whole of it is a number or it is none: perl's own reading makes
-    # 3600 of "3600abc".
-    my $lease = 0;
-    if ( defined $seconds && !ref($seconds)
-        && $seconds =~ /\A\s*[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\s*\z/ )
-    {
-        $lease = 0 + $seconds;
-    }
+    my $lease = defined $seconds && !ref($seconds) ? textnumber($seconds) : 0;
+    $lease = 0 if !defined $lease;
 
     return undef if !( 0 < $lease );
 

@@ -69,9 +69,12 @@ class HashicorpProvider implements Provider
 
         // A version typo like kv: 3 must not quietly behave as v2 and turn
         // its 404s into misses; there is nothing safe to assume it meant.
-        throw new SekretoError(
-            'sekreto: hashicorp: unsupported kv version: ' . (is_string($given) ? $given : json_encode($given))
-        );
+        $named = is_string($given) ? $given : json_encode($given);
+        if (is_float($given) && !is_finite($given)) {
+            $named = is_nan($given) ? 'NaN' : (0 < $given ? 'Infinity' : '-Infinity');
+        }
+
+        throw new SekretoError('sekreto: hashicorp: unsupported kv version: ' . $named);
     }
 
     /** @param array<string, mixed>|null $auth */

@@ -38,19 +38,16 @@ from voxgig_sekreto.providers import _environ  # noqa: E402
 # on the command line, so it is the one consumer that legitimately wants
 # all eleven plugins; an app passes the one or two it configures.
 from voxgig_sekreto.plugins import ALL  # noqa: E402
+from voxgig_sekreto.plugins.httpjson import JSSPACE  # noqa: E402
 
 LANG = 'python'
-
-
-# JavaScript's white space: U+FEFF is in it, and U+0085 is not.
-JSSPACE = r'\t\n\x0b\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
 
 
 def kvof(text):
     """VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it
     holds no number."""
-    found = re.match('[' + JSSPACE + ']*([+-]?[0-9]+)', text or '')
-    return int(found.group(1)) if found else None
+    found = re.match('[+-]?[0-9]+', (text or '').lstrip(JSSPACE))
+    return int(found.group(0)) if found else None
 
 def chainfor(source):
     env = _environ
