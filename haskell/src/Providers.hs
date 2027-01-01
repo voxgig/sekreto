@@ -437,7 +437,8 @@ throughafile err = let Errno code = eNOTDIR in Just code == ioe_errno err
 -- The runtime reads a name and a value by the locale, and keeps a byte it
 -- cannot read as an escape. So a name is looked for as the runtime would
 -- have read its bytes, and a value goes back to the bytes it came from
--- and is read as UTF-8. The whole environment is searched, since
+-- and is read as UTF-8. A name that the program itself put there is found
+-- as the runtime reads it. The whole environment is searched, since
 -- 'lookupEnv' writes a name by an encoding that drops those escapes. A
 -- name no variable can have is left to 'lookupEnv', as before.
 envtext :: String -> IO (Maybe String)
@@ -446,8 +447,10 @@ envtext name
   | otherwise = do
       fs <- getFileSystemEncoding
       key <- B.useAsCStringLen (utf8encode name) (Foreign.peekCStringLen fs)
-      held <- lookup key <$> getEnvironment
-      traverse (\text -> utf8decode <$> Foreign.withCStringLen fs text B.packCStringLen) held
+      held <- getEnvironment
+      case lookup key held of
+        Just text -> Just . utf8decode <$> Foreign.withCStringLen fs text B.packCStringLen
+        Nothing -> pure (lookup name held)
 
 -- | Environment variables: @api.token@ from @API_TOKEN@.
 envprovider :: String -> Provider

@@ -45,6 +45,16 @@ defmodule EnvTest do
     {"badlone", "", "bad.lone", "ED A0 80 7A"}
   ]
 
+  # Variables the child puts there itself: a label, the name, the value,
+  # the store's prefix, the secret's name, and the answer's code points.
+  @puts [
+    {"put", "PUT_TOKEN", "by put", "", "put.token", "62 79 20 70 75 74"},
+    {"put, past ASCII", "PUT_TOKEN", <<"put-", 0xC3, 0xA9>>, "", "put.token", "70 75 74 2D E9"},
+    {"put by a name past ASCII", <<0xC3, 0x89, "_PUT">>, "by put", <<0xC3, 0x89, "_">>, "put",
+     "62 79 20 70 75 74"},
+    {"not put by a name past Latin-1", "OTHER", "by put", <<0xE2, 0x98, 0x83, "_">>, "put", "miss"}
+  ]
+
   # Names no variable has. The reader answers them as `System.get_env/1`
   # does.
   @odd ["", "EQ_TOKEN=a", "API_TOKEN=", <<"API_TOKEN", 0>>, "=", "API_TOKE", <<0xFF>>]
@@ -89,16 +99,23 @@ defmodule EnvTest do
   big value by its counts, and how many odd names the reader answers apart.
   """
   def child do
-    rows =
-      Enum.map(@rows, fn {label, prefix, name, _want} ->
-        got =
-          try do
-            points(ask(prefix, name))
-          rescue
-            err -> "raised " <> inspect(err.__struct__)
-          end
+    got = fn prefix, name ->
+      try do
+        points(ask(prefix, name))
+      rescue
+        err -> "raised " <> inspect(err.__struct__)
+      end
+    end
 
-        label <> "\t" <> got
+    rows =
+      Enum.map(@rows, fn {label, prefix, name, _want} -> label <> "\t" <> got.(prefix, name) end)
+
+    puts =
+      Enum.map(@puts, fn {label, variable, value, prefix, name, _want} ->
+        System.put_env(variable, value)
+        line = label <> "\t" <> got.(prefix, name)
+        System.delete_env(variable)
+        line
       end)
 
     big =
@@ -119,7 +136,7 @@ defmodule EnvTest do
       end)
 
     lines =
-      ["encoding\t#{:file.native_name_encoding()}"] ++ rows ++ [big, "odd\t#{apart}"]
+      ["encoding\t#{:file.native_name_encoding()}"] ++ rows ++ puts ++ [big, "odd\t#{apart}"]
 
     :ok = :file.write(:standard_io, Enum.join(lines, "\n") <> "\n")
   end
@@ -220,6 +237,10 @@ defmodule EnvTest do
 
   defp check(lines, size, :read) do
     for {label, _prefix, _name, want} <- @rows do
+      same(label, lines[label], want)
+    end
+
+    for {label, _variable, _value, _prefix, _name, want} <- @puts do
       same(label, lines[label], want)
     end
 

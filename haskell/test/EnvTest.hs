@@ -21,7 +21,7 @@ import Numeric (showHex, showOct)
 import Providers (ProviderSpec (..), emptyspec, envtext)
 import Sekreto (Options (..), emptyoptions, sekreto, tryget)
 import System.Directory (doesFileExist)
-import System.Environment (getArgs, getExecutablePath, lookupEnv)
+import System.Environment (getArgs, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), exitFailure)
 import System.IO (hFlush, stdout)
 import System.Process (proc, readCreateProcessWithExitCode)
@@ -51,6 +51,15 @@ rows =
     ("name", "\xC9_", "api.token", "6E 61 6D 65 64 2D E9"),
     ("unset", "", "api.toke", "miss"),
     ("badff", "", "bad.ff", "74 6F 6B 2D FFFD")
+  ]
+
+-- | Variables the child puts there itself: a label, the name, the store's
+-- prefix and the secret's name. Each is given one value, and is not put
+-- where the runtime has no bytes for the name.
+putnames :: [(String, String, String, String)]
+putnames =
+  [ ("put", "PUT_TOKEN", "", "put.token"),
+    ("put by a name past ASCII", "\xC9_PUT", "\xC9_", "put")
   ]
 
 -- | Names no variable has. The reader answers them as 'lookupEnv' does.
@@ -106,6 +115,12 @@ child = do
   forM_ rows $ \(label, prefix, name, _) -> do
     outcome <- try (ask prefix name >>= evaluate . codepoints) :: IO (Either SomeException String)
     putStrLn (label ++ "\t" ++ either (const "raised") id outcome)
+
+  forM_ putnames $ \(label, variable, prefix, name) -> do
+    done <- try (setEnv variable "by put") :: IO (Either SomeException ())
+    got <- either (const (pure "not put")) (const (codepoints <$> ask prefix name)) done
+    putStrLn (label ++ "\t" ++ got)
+    either (const (pure ())) (const (unsetEnv variable)) done
 
   big <- ask "" "big.token"
   putStrLn $ case big of
@@ -170,6 +185,10 @@ check bigsize setting = do
     Nothing -> fail ("the system starts no child with a value of " ++ show size)
     Just held -> do
       forM_ rows $ \(label, _, _, want) -> same label (lookup label held) want
+      let known = maybe "" id (lookup "encoding" held)
+      forM_ putnames $ \(label, variable, _, _) ->
+        same label (lookup label held) $
+          if ascii known && any (> '\x7F') variable then "not put" else "62 79 20 70 75 74"
       same "big" (lookup "big" held) ("n=" ++ show (size + 1) ++ " x=" ++ show size ++ " last=E9")
       same "odd" (lookup "odd" held) "0"
       pure (maybe "" id (lookup "encoding" held))

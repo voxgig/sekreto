@@ -208,12 +208,13 @@ defmodule Sekreto.Providers do
   # character, and `System.get_env/1` then answers the Latin-1 reading of
   # UTF-8 text. There the bytes are taken as they are. A value that is not
   # UTF-8 keeps the Latin-1 reading, which is the VM's own in every locale.
+  # So does a name that the program itself put there.
   @doc false
   def envtext(name) do
     if :latin1 == :file.native_name_encoding() and String.valid?(name) do
       case :os.getenv(:erlang.binary_to_list(name)) do
         false ->
-          nil
+          if Enum.all?(String.to_charlist(name), &(&1 < 256)), do: System.get_env(name)
 
         chars ->
           bytes = :erlang.list_to_binary(chars)
