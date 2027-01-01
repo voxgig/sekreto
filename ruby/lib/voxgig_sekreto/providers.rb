@@ -35,10 +35,25 @@ module VoxgigSekreto
   # Ruby keeps a variable's bytes and tags them with the locale's encoding,
   # so with no locale a value past ASCII is not text to it. This tags the
   # bytes as UTF-8, and replaces one that is not, as the canonical does.
+  # Another object that a program puts in ENV's place answers for itself.
   module Environ # :nodoc:
+    WINDOWS = RUBY_PLATFORM.match?(/mswin|mingw/)
+
     def self.[](name)
       value = ENV[name]
-      value.nil? ? nil : value.dup.force_encoding(Encoding::UTF_8).scrub
+      return value unless ENV.instance_of?(Object) && value.is_a?(String)
+
+      bytes(value).dup.force_encoding(Encoding::UTF_8).scrub
+    end
+
+    # Ruby turns a value into `Encoding.default_internal` where a program
+    # has set that, and this turns it back. Windows holds it as UTF-8.
+    def self.bytes(value)
+      return value unless Encoding.default_internal == value.encoding
+
+      value.encode(WINDOWS ? Encoding::UTF_8 : Encoding.find('locale'))
+    rescue EncodingError
+      value
     end
 
     def self.fetch(name, default = nil)

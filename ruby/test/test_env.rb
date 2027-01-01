@@ -47,6 +47,22 @@ ROWS = [
   ['badlone', '', 'bad.lone', 'FFFD FFFD FFFD 7A']
 ].freeze
 
+# Labels of the child's own rows, and the answer with the encoding Ruby
+# says it has. Each puts another object in ENV's place or has Ruby turn
+# what it reads into an encoding of the program's choice. API_TOKEN is
+# really set in all of them.
+STUBBED = [
+  ['held', 'UTF-8 62 79 20 73 74 75 62'],
+  ['held, past ASCII', 'UTF-8 74 6F 6B 2D E9'],
+  ['held, in Latin-1', 'ISO-8859-1 74 6F 6B 2D E9'],
+  ['not held', 'miss'],
+  ['a number', 'US-ASCII 35'],
+  ['a number from ENV itself', 'US-ASCII 35'],
+  ['turned into UTF-8', 'UTF-8 74 6F 6B 2D E9 2603 1F600 / UTF-8 6E 61 6D 65 64 2D E9'],
+  ['turned into ISO-8859-1', 'UTF-8 74 6F 6B 2D E9 2603 1F600 / UTF-8 6E 61 6D 65 64 2D E9'],
+  ['turned into UTF-16LE', 'UTF-8 74 6F 6B 2D E9 2603 1F600 / UTF-8 6E 61 6D 65 64 2D E9']
+].freeze
+
 # Names no variable has. The reader answers them as `ENV` does.
 ODD = ['', 'EQ_TOKEN=a', 'API_TOKEN=', "API_TOKEN\u0000", '=', 'API_TOKE'].freeze
 
@@ -111,6 +127,52 @@ CHILD = <<~'RUBY'
   end
   out << "odd\t#{apart}"
 
+  def answered
+    yield
+  rescue StandardError => err
+    'raised ' + err.class.name
+  end
+
+  # As `stub_const` does.
+  def stubbed(given)
+    held = ENV
+    Object.send(:remove_const, :ENV)
+    Object.const_set(:ENV, given)
+    answered { show(ask('', 'api.token')) }
+  ensure
+    Object.send(:remove_const, :ENV)
+    Object.const_set(:ENV, held)
+  end
+
+  # As `allow(ENV).to receive(:[])` does.
+  def received(given)
+    held = ENV.method(:[])
+    ENV.define_singleton_method(:[]) { |_name| given }
+    answered { show(ask('', 'api.token')) }
+  ensure
+    ENV.define_singleton_method(:[], held)
+  end
+
+  def turned(encoding)
+    Encoding.default_internal = encoding
+    answered { show(ask('', 'api.token')) + ' / ' + show(ask("\u00C9_", 'api.token')) }
+  ensure
+    Encoding.default_internal = nil
+  end
+
+  $VERBOSE = nil
+  {
+    'held' => stubbed({ 'API_TOKEN' => 'by stub'.encode('UTF-8') }),
+    'held, past ASCII' => stubbed({ 'API_TOKEN' => "tok-\u00e9" }),
+    'held, in Latin-1' => stubbed({ 'API_TOKEN' => "tok-\u00e9".encode('ISO-8859-1') }),
+    'not held' => stubbed({ 'OTHER' => 'by stub' }),
+    'a number' => stubbed({ 'API_TOKEN' => 5 }),
+    'a number from ENV itself' => received(5),
+    'turned into UTF-8' => turned('UTF-8'),
+    'turned into ISO-8859-1' => turned('ISO-8859-1'),
+    'turned into UTF-16LE' => turned('UTF-16LE')
+  }.each { |label, got| out << (label + "\t" + got) }
+
   $stdout.binmode
   $stdout.write(out.join("\n") + "\n")
 RUBY
@@ -147,6 +209,7 @@ class TestEnv < Minitest::Test
     end
     assert_equal "UTF-8 n=#{bigsize + 1} x=#{bigsize} last=E9", lines['big'], 'big'
     assert_equal '0', lines['odd'], 'odd'
+    STUBBED.each { |label, want| assert_equal want, lines[label], label }
   end
 
   def test_every_setting_reads_the_same
