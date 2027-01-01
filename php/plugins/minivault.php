@@ -942,6 +942,9 @@ final class MiniVault
         }
 
         $asked = $options['iterations'] ?? null;
+        if (is_float($asked) && floor($asked) === $asked && 0.0 <= $asked && $asked <= MV_ITERMAX) {
+            $asked = (int) $asked;
+        }
         if (null !== $asked && !(is_int($asked) && 0 <= $asked && $asked <= MV_ITERMAX)) {
             mvfail('rekey iterations must be a whole number from 1 to ' . MV_ITERMAX);
         }

@@ -798,7 +798,11 @@
    (when-not (and (string? phrase) (not= "" phrase))
      (fail "a rekey needs a passphrase"))
 
-   (let [asked (:iterations options)
+   (let [given (:iterations options)
+         asked (if (and (float? given) (== given (Math/floor (double given)))
+                        (<= 0 given ITERMAX))
+                 (long given)
+                 given)
          keep? (or (nil? asked) (and (number? asked) (== 0 asked)))]
      (when-not (or keep? (and (integer? asked) (<= 1 asked ITERMAX)))
        (fail (str "rekey iterations must be a whole number from 1 to " ITERMAX)))

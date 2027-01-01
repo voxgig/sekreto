@@ -414,6 +414,18 @@ class TestMiniVault < Minitest::Test
     assert_equal 1500, recordof(vault.file, 'master')['iters']
   end
 
+  def test_rekey_takes_a_whole_count_however_it_was_written
+    vault = fresh
+
+    [[1000.0, 1000], [1e3, 1000], [0.0, 1200], [-0.0, 1200]].each do |iterations, rounds|
+      vault.rekey('before', 'iterations' => 1200)
+      vault.rekey('after', 'iterations' => iterations)
+
+      assert_equal rounds, recordof(vault.file, 'master')['iters'], iterations.inspect
+      assert_empty openas(vault.file, nil, 'after').list, iterations.inspect
+    end
+  end
+
   def test_rekey_refuses_a_bad_passphrase_or_iteration_count_and_changes_nothing
     vault = fresh
     vault.set('api.token', 'tok01')
@@ -426,7 +438,8 @@ class TestMiniVault < Minitest::Test
     assert_equal(nopass, refusal { vault.rekey(42) })
 
     badrounds = 'sekreto: minivault: rekey iterations must be a whole number from 1 to 4294967295'
-    [-1, 1.5, 2**32, Float::NAN, '1000', true].each do |iterations|
+    [-1, 1.5, 2**32, Float::NAN, '1000', true,
+     -1.0, 4_294_967_296.0, Float::INFINITY].each do |iterations|
       assert_equal badrounds, refusal { vault.rekey('new-master', 'iterations' => iterations) },
                    iterations.inspect
     end

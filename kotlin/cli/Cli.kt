@@ -277,9 +277,13 @@ fun main(args: Array<String>) {
     exitProcess(run(args))
 }
 
+/** JavaScript's white space, which is not Unicode's. */
+private const val JSSPACE =
+    " \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
+
 /** VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it holds no number. */
 private fun kvof(text: String?): Int? {
-    val found = Regex("^[ \\t\\n\\x0B\\f\\r]*([+-]?[0-9]+)").find(text ?: "") ?: return null
+    val found = Regex("^[$JSSPACE]*([+-]?[0-9]+)").find(text ?: "") ?: return null
 
     return found.groupValues[1].toBigInteger()
         .coerceIn(Int.MIN_VALUE.toBigInteger(), Int.MAX_VALUE.toBigInteger())

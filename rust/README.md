@@ -43,7 +43,7 @@ cannot name a plugin, because every plugin crate depends on it:
 ```sh
 $ cargo tree -p voxgig_sekreto --edges normal
 voxgig_sekreto v0.1.0
-└── voxgig_plugin v0.1.6
+└── voxgig_plugin v0.3.0
 ```
 
 So a consumer whose chain is `[dotenv, env]` compiles no TLS, no HTTP

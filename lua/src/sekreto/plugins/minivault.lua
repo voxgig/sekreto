@@ -1117,6 +1117,9 @@ function Vault:rekey(passphrase, options)
   if nil ~= options then
     asked = options.iterations
   end
+  if 'number' == type(asked) then
+    asked = math.tointeger(asked) or asked
+  end
   if nil ~= asked and not ('integer' == math.type(asked) and 0 <= asked and asked <= ITERMAX) then
     mvfail('rekey iterations must be a whole number from 1 to ' .. ITERMAX)
   end

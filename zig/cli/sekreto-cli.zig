@@ -27,11 +27,37 @@ fn get(env: *const std.process.Environ.Map, name: []const u8) []const u8 {
     return env.get(name) orelse "";
 }
 
+/// The length of the JavaScript white space character `text` starts with,
+/// in UTF-8, or 0. JavaScript's set is not Unicode's.
+fn jsspace(text: []const u8) usize {
+    if (0 == text.len) return 0;
+
+    const first = text[0];
+    if (' ' == first or ('\t' <= first and first <= '\r')) return 1;
+    if (2 <= text.len and 0xC2 == first and 0xA0 == text[1]) return 2;
+    if (3 > text.len) return 0;
+
+    const second = text[1];
+    const third = text[2];
+    const wide = switch (first) {
+        0xE1 => 0x9A == second and 0x80 == third,
+        0xE2 => (0x80 == second and ((0x80 <= third and third <= 0x8A) or
+            0xA8 == third or 0xA9 == third or 0xAF == third)) or
+            (0x81 == second and 0x9F == third),
+        0xE3 => 0x80 == second and 0x80 == third,
+        0xEF => 0xBB == second and 0xBF == third,
+        else => false,
+    };
+
+    return if (wide) 3 else 0;
+}
+
 /// VAULT_KV as the canonical's parseInt(text, 10) reads it. No number is
 /// 0, which is none given.
 fn kvof(text: []const u8) i64 {
     var at: usize = 0;
-    while (at < text.len and (' ' == text[at] or ('\t' <= text[at] and text[at] <= '\r'))) at += 1;
+    var skip = jsspace(text);
+    while (0 < skip) : (skip = jsspace(text[at..])) at += skip;
 
     const negative = at < text.len and '-' == text[at];
     if (at < text.len and ('-' == text[at] or '+' == text[at])) at += 1;

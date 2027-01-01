@@ -286,8 +286,12 @@ object Cli:
 
   def main(args: Array[String]): Unit = System.exit(run(args))
 
+/** JavaScript's white space, which is not Unicode's. */
+private val JSSPACE =
+  " \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
+
 /** VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it holds no number. */
 private def kvof(text: String): Option[Int] =
-  "^[ \\t\\n\\x0B\\f\\r]*([+-]?[0-9]+)".r
+  ("^[" + JSSPACE + "]*([+-]?[0-9]+)").r
     .findFirstMatchIn(text)
     .map(found => BigInt(found.group(1)).max(Int.MinValue).min(Int.MaxValue).toInt)

@@ -738,6 +738,7 @@ module VoxgigSekreto
       end
 
       asked = options.nil? ? nil : options['iterations']
+      asked = asked.to_i if asked.is_a?(Float) && asked.finite? && asked == asked.floor
       unless asked.nil? || (asked.is_a?(Integer) && asked >= 0 &&
                             asked <= MiniVaultFormat::ITERMAX)
         VoxgigSekreto.minivaultfail('rekey iterations must be a whole number from 1 to ' +

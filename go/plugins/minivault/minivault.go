@@ -285,7 +285,12 @@ func (vault *Vault) load() (*vaultFile, *KeyInfo, error) {
 	}
 	vault.info, vault.root, vault.grants, vault.ring = nil, nil, nil, nil
 
-	plain, err := unseal(kek(vault.passphrase, record.Salt, record.Iters), record.Ring,
+	key, err := kek(vault.passphrase, record.Salt, record.Iters)
+	if nil != err {
+		return nil, nil, err
+	}
+
+	plain, err := unseal(key, record.Ring,
 		aadRing+vault.key, "wrong passphrase for key "+vault.key+", or a damaged vault")
 	if nil != err {
 		return nil, nil, err
@@ -817,9 +822,14 @@ func (vault *Vault) Rekey(passphrase string, options *RekeyOptions) error {
 	}
 	record := file.Keys[at]
 
+	old, err := kek(vault.passphrase, record.Salt, record.Iters)
+	if nil != err {
+		return err
+	}
+
 	// The ring's own bytes, so that a key's role and grants are carried
 	// over exactly rather than rebuilt from what this handle derived.
-	plain, err := unseal(kek(vault.passphrase, record.Salt, record.Iters), record.Ring,
+	plain, err := unseal(old, record.Ring,
 		aadRing+vault.key, "wrong passphrase for key "+vault.key+", or a damaged vault")
 	if nil != err {
 		return err
@@ -835,7 +845,12 @@ func (vault *Vault) Rekey(passphrase string, options *RekeyOptions) error {
 		return err
 	}
 
-	sealedring, err := seal(kek(passphrase, salt, iters), plain, aadRing+vault.key)
+	key, err := kek(passphrase, salt, iters)
+	if nil != err {
+		return err
+	}
+
+	sealedring, err := seal(key, plain, aadRing+vault.key)
 	if nil != err {
 		return err
 	}
@@ -876,7 +891,12 @@ func sealkey(
 		return nil, err
 	}
 
-	sealedring, err := seal(kek(passphrase, salt, iters), tojson(held), aadRing+id)
+	key, err := kek(passphrase, salt, iters)
+	if nil != err {
+		return nil, err
+	}
+
+	sealedring, err := seal(key, tojson(held), aadRing+id)
 	if nil != err {
 		return nil, err
 	}

@@ -297,10 +297,14 @@ Future<void> main(List<String> args) async {
   exitCode = await run(args);
 }
 
+/// JavaScript's white space, which is not Unicode's.
+const jsspace =
+    r' \t\n\v\f\r\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
+
 /// VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it
 /// holds no number.
 int? kvof(String text) {
-  final found = RegExp(r'^[ \t\n\v\f\r]*([+-]?)([0-9]+)').firstMatch(text);
+  final found = RegExp('^[$jsspace]*([+-]?)([0-9]+)').firstMatch(text);
   if (null == found) {
     return null;
   }
