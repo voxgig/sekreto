@@ -322,28 +322,125 @@ Future<Answer> _fetchjson(
   return Answer(status, parsed);
 }
 
-/// When a logged-in token must be renewed, from its expiry in seconds (a
-/// JSON number, or a string as Azure IMDS sends it): now + max(seconds - 60,
-/// 1). A missing or zero expiry means never renew.
-int renewtime(Json? expires) {
-  var seconds = 0.0;
+/// JavaScript's white space, which Number() trims. U+FEFF is in it, and
+/// U+0085 is not, which `trim` takes.
+///
+/// INTERNAL: the port's own tool reads VAULT_KV with it.
+bool jsspace(int unit) =>
+    (0x09 <= unit && unit <= 0x0D) ||
+    (0x2000 <= unit && unit <= 0x200A) ||
+    ' \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\uFEFF'.codeUnits.contains(unit);
 
-  final number = expires.asnum;
-  if (null != number) {
-    seconds = number;
-  } else {
-    final text = expires.asstr;
-    if (null != text) {
-      seconds = double.tryParse(text) ?? 0.0;
+/// Where the run of decimal digits that starts at [from] ends.
+int _digitrun(String text, int from) {
+  var at = from;
+  while (at < text.length && 0x30 <= text.codeUnitAt(at) && text.codeUnitAt(at) <= 0x39) {
+    at++;
+  }
+  return at;
+}
+
+bool _isdecimal(String literal) {
+  var at = _digitrun(literal, 0);
+  var digits = at;
+
+  if (literal.startsWith('.', at)) {
+    final end = _digitrun(literal, at + 1);
+    digits += end - (at + 1);
+    at = end;
+  }
+
+  if (0 == digits) {
+    return false;
+  }
+
+  if (literal.startsWith('e', at) || literal.startsWith('E', at)) {
+    var from = at + 1;
+    if (literal.startsWith('+', from) || literal.startsWith('-', from)) {
+      from++;
+    }
+
+    at = _digitrun(literal, from);
+    if (at == from) {
+      return false;
     }
   }
 
-  if (seconds.isNaN || 0 >= seconds) {
+  return at == literal.length;
+}
+
+double _radixed(String digits, int radix) {
+  const known = '0123456789abcdef';
+  var from = 0;
+
+  for (var at = 0; at < digits.length; at++) {
+    final digit = known.indexOf(digits[at].toLowerCase());
+    if (digit < 0 || radix <= digit) {
+      return double.nan;
+    }
+    if (from == at && 0 == digit) {
+      from++;
+    }
+  }
+
+  // A run this long is past a double in any radix.
+  if (1100 < digits.length - from) {
+    return double.infinity;
+  }
+
+  return BigInt.parse('0${digits.substring(from)}', radix: radix).toDouble();
+}
+
+/// Text as the canonical's Number() reads it: NaN where it is no number
+/// there. `double.parse` alone reads more, "NaN" among it.
+double textnumber(String text) {
+  var from = 0;
+  var upto = text.length;
+  while (from < upto && jsspace(text.codeUnitAt(from))) {
+    from++;
+  }
+  while (from < upto && jsspace(text.codeUnitAt(upto - 1))) {
+    upto--;
+  }
+
+  var literal = text.substring(from, upto);
+  if (literal.isEmpty) {
+    return 0;
+  }
+
+  final radix = literal.length < 3
+      ? null
+      : const {'0x': 16, '0X': 16, '0o': 8, '0O': 8, '0b': 2, '0B': 2}[literal.substring(0, 2)];
+  if (null != radix) {
+    return _radixed(literal.substring(2), radix);
+  }
+
+  final sign = literal.startsWith('-') ? -1.0 : 1.0;
+  if (literal.startsWith('-') || literal.startsWith('+')) {
+    literal = literal.substring(1);
+  }
+
+  if ('Infinity' == literal) {
+    return sign * double.infinity;
+  }
+
+  return _isdecimal(literal) ? sign * double.parse(literal) : double.nan;
+}
+
+/// When a logged-in token must be renewed, from its expiry in seconds (a
+/// JSON number, or a string as Azure IMDS sends it, read as the canonical's
+/// Number() reads it): now + max(seconds - 60, 1). A missing or zero expiry
+/// means never renew, and so does a time past the clock.
+int renewtime(Json? expires) {
+  final seconds = expires.asnum ?? textnumber(expires.asstr ?? '');
+  if (!(0 < seconds)) {
     return NEVER;
   }
 
-  final lead = seconds - 60 < 1 ? 1.0 : seconds - 60;
-  return DateTime.now().millisecondsSinceEpoch + (lead * 1000).toInt();
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final wait = (seconds - 60 < 1 ? 1.0 : seconds - 60) * 1000;
+
+  return wait < (NEVER - now).toDouble() ? now + wait.toInt() : NEVER;
 }
 
 /// Decode standard base64, strictly.

@@ -33,6 +33,7 @@ import 'dart:async';
 import 'dart:convert' show jsonDecode;
 import 'dart:io';
 
+import '../src/json.dart';
 import '../src/providers.dart';
 import '../src/provider.dart';
 import '../src/sekreto.dart';
@@ -46,6 +47,7 @@ import 'package:voxgig_plugin/plugin.dart' show PluginError;
 // takes - and the boundary tests below compile a probe for each and compare
 // what the compiler actually pulled in.
 import '../plugins/hashicorp.dart' show hashicorp;
+import '../plugins/httpjson.dart' show NEVER, renewtime;
 import '../plugins/plugins.dart' show allplugins;
 
 const List<String> PLUGINS = [
@@ -73,6 +75,98 @@ class Failed implements Exception {
   Failed(this.message);
   @override
   String toString() => message;
+}
+
+/// An expiry is read as the canonical's Number() reads it. Each row is a
+/// text and the seconds from now to its renew time there: never, a count,
+/// or 1e30 for a time past any process, which a clock of whole milliseconds
+/// holds as never.
+const List<List<String>> EXPIRIES = [
+  ['plain', '3600', '3540'],
+  ['spaces', ' 3600 ', '3540'],
+  ['tabnl', '\t3600\n', '3540'],
+  ['lead-nbsp', '\u00a03600', '3540'],
+  ['trail-ideosp', '3600\u3000', '3540'],
+  ['lead-feff', '\ufeff3600', '3540'],
+  ['lead-ls', '\u20283600', '3540'],
+  ['lead-nel', '\u00853600', 'never'],
+  ['trail-nel', '3600\u0085', 'never'],
+  ['lead-zwsp', '\u200b3600', 'never'],
+  ['hex', '0x10', '1'],
+  ['hex-upper', '0X1F4', '440'],
+  ['hex-spaces', ' 0x1F4 ', '440'],
+  ['octal', '0o1750', '940'],
+  ['binary', '0b1111101000', '940'],
+  ['hex-neg', '-0x10', 'never'],
+  ['hex-plus', '+0x10', 'never'],
+  ['hex-empty', '0x', 'never'],
+  ['hex-float', '0x1p10', 'never'],
+  ['octal-bad', '0o8', 'never'],
+  ['binary-bad', '0b2', 'never'],
+  ['exp', '1e3', '940'],
+  ['exp-upper', '1E3', '940'],
+  ['exp-plus', '1e+3', '940'],
+  ['exp-neg', '1e-3', '1'],
+  ['exp-empty', '1e', 'never'],
+  ['exp-only', 'e3', 'never'],
+  ['point-lead', '.5e4', '4940'],
+  ['point-trail', '5000.', '4940'],
+  ['point-trail-exp', '5.e3', '4940'],
+  ['point-only', '.', 'never'],
+  ['half', '0.5', '1'],
+  ['plus', '+3600', '3540'],
+  ['minus', '-3600', 'never'],
+  ['plus-only', '+', 'never'],
+  ['plus-space', '+ 3600', 'never'],
+  ['two-signs', '--3600', 'never'],
+  ['infinity', 'Infinity', 'never'],
+  ['plus-infinity', '+Infinity', 'never'],
+  ['minus-infinity', '-Infinity', 'never'],
+  ['infinity-lower', 'infinity', 'never'],
+  ['inf', 'inf', 'never'],
+  ['nan-lower', 'nan', 'never'],
+  ['nan', 'NaN', 'never'],
+  ['underscore', '1_000', 'never'],
+  ['suffix-d', '1000d', 'never'],
+  ['suffix-f', '1000f', 'never'],
+  ['suffix-n', '1000n', 'never'],
+  ['suffix-l', '1000L', 'never'],
+  ['arabic-digits', '\u0661\u0660\u0660\u0660', 'never'],
+  ['fullwidth-digits', '\uff11\uff10\uff10\uff10', 'never'],
+  ['empty', '', 'never'],
+  ['blank', '   ', 'never'],
+  ['comma-group', '1,000', 'never'],
+  ['comma-point', '1000,5', 'never'],
+  ['trailing-text', '3600abc', 'never'],
+  ['inner-space', '36 00', 'never'],
+  ['huge-exp', '1e400', 'never'],
+  ['big', '1e30', '1e30'],
+  ['big-digits', '1000000000000000000000000000000', '1e30'],
+  ['lead-zeros', '00500', '440'],
+  ['zero', '0', 'never'],
+  ['neg-zero', '-0', 'never'],
+  ['true-text', 'true', 'never'],
+  ['null-text', 'null', 'never'],
+];
+
+String leadof(Json value) {
+  final int at;
+  try {
+    at = renewtime(value);
+  } catch (err) {
+    return 'raised ${err.runtimeType}';
+  }
+
+  if (NEVER == at) {
+    return 'never';
+  }
+
+  final ahead = (at.toDouble() - DateTime.now().millisecondsSinceEpoch) / 1000;
+  if (!(0 < ahead)) {
+    return 'past';
+  }
+
+  return 1e9 <= ahead ? '1e30' : '${ahead.round()}';
 }
 
 void testcase(String name, void Function() body) {
@@ -651,6 +745,62 @@ void main(List<String> args) {
       'plugins/secretspec.dart',
       'plugins/sigv4.dart',
     ], under(loaded, 'plugins'), 'the full set pulls in every plugin file');
+  });
+
+  testcase('an expiry is read as Number() reads it', () {
+    final nines = '9' * 1000;
+    final zeros = '0' * 1000;
+    final texts = [
+      ...EXPIRIES,
+      ['a thousand digits', nines, 'never'],
+      ['a thousand digits below zero', '-$nines', 'never'],
+      ['a thousand hex digits', '0x${'f' * 1000}', 'never'],
+      ['256 hex digits', '0x${'f' * 256}', 'never'],
+      ['255 hex digits', '0x${'f' * 255}', '1e30'],
+      ['a thousand zeros in hex', '0x${zeros}1f4', '440'],
+      ['an exponent of a thousand digits', '1e$nines', 'never'],
+      ['an exponent of a thousand digits below zero', '1e-$nines', 'never'],
+      ['a thousand zeros after the point', '0.${zeros}36e1004', '3540'],
+      ['a thousand zeros before it', '36${zeros}e-998', '3540'],
+      ['the largest double', '1.7976931348623157e308', '1e30'],
+      ['past the largest double', '1.7976931348623159e308', 'never'],
+      ['the least double', '4.9e-324', '1'],
+      ['below the least double', '2e-324', 'never'],
+      ['the largest int', '9223372036854775807', '1e30'],
+      ['past the largest int', '9223372036854775808', '1e30'],
+      ['the largest int of milliseconds', '9223372036854775', '1e30'],
+      ['past it', '9223372036854776', '1e30'],
+      ['a lone surrogate', '3600\ud800', 'never'],
+    ];
+    final numbers = <String, (double, String)>{
+      'num-3600': (3600, '3540'),
+      'num-1.5': (1.5, '1'),
+      'num-1e30': (1e30, '1e30'),
+      'num-0': (0, 'never'),
+      'num-negzero': (-0.0, 'never'),
+      'num-neg': (-5, 'never'),
+      'num-inf': (double.infinity, 'never'),
+      'num-neginf': (double.negativeInfinity, 'never'),
+      'num-nan': (double.nan, 'never'),
+      'num-max': (double.maxFinite, '1e30'),
+      'num-least': (double.minPositive, '1'),
+      'num-int': (9223372036854775807.0, '1e30'),
+    };
+
+    final apart = <String>[];
+    void row(String label, Json value, String wanted) {
+      final got = leadof(value);
+      if (wanted != got && !('1e30' == wanted && 'never' == got)) {
+        apart.add('$label: $wanted, not $got');
+      }
+    }
+
+    for (final text in texts) {
+      row(text[0], JsonStr(text[1]), text[2]);
+    }
+    numbers.forEach((label, pair) => row(label, JsonNum(pair.$1), pair.$2));
+
+    eq('', apart.join('\n        '), 'the rows apart from the canonical');
   });
 
   print('\n$passcount passed, $failcount failed');
