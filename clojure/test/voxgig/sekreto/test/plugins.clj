@@ -33,6 +33,7 @@
             [voxgig.sekreto.provider :as provider]
             [voxgig.sekreto.plugins :as plugins]
             [voxgig.sekreto.plugins.hashicorp :refer [hashicorp]]
+            [voxgig.sekreto.plugins.httpjson :as httpjson]
             [voxgig.sekreto.plugins.proc :as proc])
   (:import [java.io File]
            [java.nio.file Files OpenOption Paths]
@@ -400,6 +401,141 @@
 
   (same [0.0 10.0 0.5] (json/parse "[0,10,0.5]") "[0,10,0.5]"))
 
+;; An expiry is read as the canonical's Number() reads it. Each row is a
+;; text and the seconds from now to its renew time there: never, a count,
+;; or 1e30 for a time past any process, which a clock of whole milliseconds
+;; holds as never.
+(def EXPIRIES
+  [["plain" "3600" "3540"]
+   ["spaces" " 3600 " "3540"]
+   ["tabnl" "\t3600\n" "3540"]
+   ["lead-nbsp" "\u00a03600" "3540"]
+   ["trail-ideosp" "3600\u3000" "3540"]
+   ["lead-feff" "\ufeff3600" "3540"]
+   ["lead-ls" "\u20283600" "3540"]
+   ["lead-nel" "\u00853600" "never"]
+   ["trail-nel" "3600\u0085" "never"]
+   ["lead-zwsp" "\u200b3600" "never"]
+   ["hex" "0x10" "1"]
+   ["hex-upper" "0X1F4" "440"]
+   ["hex-spaces" " 0x1F4 " "440"]
+   ["octal" "0o1750" "940"]
+   ["binary" "0b1111101000" "940"]
+   ["hex-neg" "-0x10" "never"]
+   ["hex-plus" "+0x10" "never"]
+   ["hex-empty" "0x" "never"]
+   ["hex-float" "0x1p10" "never"]
+   ["octal-bad" "0o8" "never"]
+   ["binary-bad" "0b2" "never"]
+   ["exp" "1e3" "940"]
+   ["exp-upper" "1E3" "940"]
+   ["exp-plus" "1e+3" "940"]
+   ["exp-neg" "1e-3" "1"]
+   ["exp-empty" "1e" "never"]
+   ["exp-only" "e3" "never"]
+   ["point-lead" ".5e4" "4940"]
+   ["point-trail" "5000." "4940"]
+   ["point-trail-exp" "5.e3" "4940"]
+   ["point-only" "." "never"]
+   ["half" "0.5" "1"]
+   ["plus" "+3600" "3540"]
+   ["minus" "-3600" "never"]
+   ["plus-only" "+" "never"]
+   ["plus-space" "+ 3600" "never"]
+   ["two-signs" "--3600" "never"]
+   ["infinity" "Infinity" "never"]
+   ["plus-infinity" "+Infinity" "never"]
+   ["minus-infinity" "-Infinity" "never"]
+   ["infinity-lower" "infinity" "never"]
+   ["inf" "inf" "never"]
+   ["nan-lower" "nan" "never"]
+   ["nan" "NaN" "never"]
+   ["underscore" "1_000" "never"]
+   ["suffix-d" "1000d" "never"]
+   ["suffix-f" "1000f" "never"]
+   ["suffix-n" "1000n" "never"]
+   ["suffix-l" "1000L" "never"]
+   ["arabic-digits" "\u0661\u0660\u0660\u0660" "never"]
+   ["fullwidth-digits" "\uff11\uff10\uff10\uff10" "never"]
+   ["empty" "" "never"]
+   ["blank" "   " "never"]
+   ["comma-group" "1,000" "never"]
+   ["comma-point" "1000,5" "never"]
+   ["trailing-text" "3600abc" "never"]
+   ["inner-space" "36 00" "never"]
+   ["huge-exp" "1e400" "never"]
+   ["big" "1e30" "1e30"]
+   ["big-digits" "1000000000000000000000000000000" "1e30"]
+   ["lead-zeros" "00500" "440"]
+   ["zero" "0" "never"]
+   ["neg-zero" "-0" "never"]
+   ["true-text" "true" "never"]
+   ["null-text" "null" "never"]])
+
+(defn leadof [value]
+  (let [at (httpjson/renewtime value)
+        ahead (/ (- (double at) (double (System/currentTimeMillis))) 1000.0)]
+    (cond
+      (= Long/MAX_VALUE at) "never"
+      (not (< 0 ahead)) "past"
+      (<= 1e9 ahead) "1e30"
+      :else (str (Math/round ahead)))))
+
+(defn agrees? [wanted got]
+  (or (= wanted got) (and (= "1e30" wanted) (= "never" got))))
+
+(defn anexpiryisreadasnumberreadsit []
+  (let [nines (apply str (repeat 1000 "9"))
+        zeros (apply str (repeat 1000 "0"))
+        effs #(apply str (repeat % "f"))
+        rows (concat
+              EXPIRIES
+              [["num-3600" 3600.0 "3540"] ["num-1.5" 1.5 "1"] ["num-1e30" 1e30 "1e30"]
+               ["num-0" 0.0 "never"] ["num-neg" -5.0 "never"]
+               ["num-inf" Double/POSITIVE_INFINITY "never"]
+               ["num-neginf" Double/NEGATIVE_INFINITY "never"]
+               ["num-nan" Double/NaN "never"] ["num-negzero" -0.0 "never"]
+               ["num-max" Double/MAX_VALUE "1e30"] ["num-least" Double/MIN_VALUE "1"]
+               ["num-long" (double Long/MAX_VALUE) "1e30"] ["num-past-long" 9.3e18 "1e30"]
+               ["num-long-ms" 9.223372036854775e15 "1e30"] ["num-past-long-ms" 9.3e15 "1e30"]
+               ["num-int" (double Integer/MAX_VALUE) "1e30"]
+               ["num-whole" 3600 "3540"] ["num-whole-long" Long/MAX_VALUE "1e30"]
+               ["num-whole-least" Long/MIN_VALUE "never"]
+               ["num-big" (bigint (str "1" zeros)) "never"]
+               ["num-big-below" (bigint (str "-1" zeros)) "never"]
+               ["num-ratio" 7201/2 "3541"] ["num-decimal" 3600.5M "3541"]
+               ["a thousand digits" nines "never"]
+               ["a thousand digits below zero" (str "-" nines) "never"]
+               ["a thousand hex digits" (str "0x" (effs 1000)) "never"]
+               ["256 hex digits" (str "0x" (effs 256)) "never"]
+               ["255 hex digits" (str "0x" (effs 255)) "1e30"]
+               ["an exponent of a thousand digits" (str "1e" nines) "never"]
+               ["an exponent of a thousand digits below zero" (str "1e-" nines) "never"]
+               ["a thousand zeros after the point" (str "0." zeros "36e1004") "3540"]
+               ["a thousand zeros before it" (str "36" zeros "e-998") "3540"]
+               ["the largest double" "1.7976931348623157e308" "1e30"]
+               ["past the largest double" "1.7976931348623159e308" "never"]
+               ["the least double" "4.9e-324" "1"]
+               ["below the least double" "2e-324" "never"]
+               ["a lone surrogate" (str "3600" (char 0xD800)) "never"]])
+        lead #(try (leadof %) (catch Throwable err (str "raised " (.getSimpleName (class err)))))
+        apart (for [[label value wanted] rows
+                    :let [got (lead value)]
+                    :when (not (agrees? wanted got))]
+                (str label ": " wanted ", not " got))]
+    (same [] (vec apart) "the rows apart from the canonical")))
+
+;; An escape is four hex digits: a sign, a space, an underscore or a digit
+;; of another script is none.
+(defn anescapeisfourhexdigits []
+  (doseq [text ["\"\\u+041\"" "\"\\u-041\"" "\"\\u 041\"" "\"\\u00_1\"" "\"\\u0x41\"" "\"\\u004\""
+                "\"\\u004\uff11\"" "\"\\u\u0660\u0660\u0664\u0661\"" "\"\\u004"]]
+    (same true (json/none? (json/parse text)) text))
+
+  (same "AaZ\u00fc\uabcd"
+        (json/parse "\"\\u0041\\u0061\\u005A\\u00fc\\uAbCd\"")
+        "hex in both cases"))
+
 ;; A store the system would not let the port reach could not answer, and
 ;; that is a failure however far above the file the refusal was. A store
 ;; under a plain file is absent, and so is one in a folder that is not there.
@@ -473,6 +609,8 @@
   (testcase "namespaceasplugin" anamespacepassedasapluginisrefused)
   (testcase "unreachedstore" astorethatcannotbereachedfails)
   (testcase "jsonnumber" anumberthatisnotjsonsisrefused)
+  (testcase "numberexpiry" anexpiryisreadasnumberreadsit)
+  (testcase "escapedigits" anescapeisfourhexdigits)
 
   (println (str "\n" @PASSCOUNT " passed, " @FAILCOUNT " failed"))
 

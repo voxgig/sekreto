@@ -39,6 +39,7 @@ import com.voxgig.sekreto.sekreto as makesekreto
 // reach every source names the set and hands it over. The import alone
 // would not do it: loading is the list, never the import.
 import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.jsspace
 
 object Cli:
 
@@ -295,12 +296,10 @@ object Cli:
 
   def main(args: Array[String]): Unit = System.exit(run(args))
 
-/** JavaScript's white space, which is not Unicode's. */
-private val JSSPACE =
-  " \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
-
-/** VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it holds no number. */
+/** VAULT_KV as the canonical's parseInt(text, 10) reads it: None when it
+  * holds no number. The white space before it is JavaScript's.
+  */
 private def kvof(text: String): Option[Int] =
-  ("^[" + JSSPACE + "]*([+-]?[0-9]+)").r
-    .findFirstMatchIn(text)
-    .map(found => BigInt(found.group(1)).max(Int.MinValue).min(Int.MaxValue).toInt)
+  "^[+-]?[0-9]+".r
+    .findFirstIn(text.dropWhile(jsspace))
+    .map(found => BigInt(found).max(Int.MinValue).min(Int.MaxValue).toInt)

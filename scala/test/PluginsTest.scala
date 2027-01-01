@@ -95,6 +95,95 @@ object PluginsTest:
 
   private class Failed(message: String) extends RuntimeException(message)
 
+  // An expiry is read as the canonical's Number() reads it. Each row is a
+  // text and the seconds from now to its renew time there: never, a count,
+  // or 1e30 for a time past any process, which a clock of whole
+  // milliseconds holds as never.
+  private val EXPIRIES = List(
+    ("plain", "3600", "3540"),
+    ("spaces", " 3600 ", "3540"),
+    ("tabnl", "\t3600\n", "3540"),
+    ("lead-nbsp", "\u00a03600", "3540"),
+    ("trail-ideosp", "3600\u3000", "3540"),
+    ("lead-feff", "\ufeff3600", "3540"),
+    ("lead-ls", "\u20283600", "3540"),
+    ("lead-nel", "\u00853600", "never"),
+    ("trail-nel", "3600\u0085", "never"),
+    ("lead-zwsp", "\u200b3600", "never"),
+    ("hex", "0x10", "1"),
+    ("hex-upper", "0X1F4", "440"),
+    ("hex-spaces", " 0x1F4 ", "440"),
+    ("octal", "0o1750", "940"),
+    ("binary", "0b1111101000", "940"),
+    ("hex-neg", "-0x10", "never"),
+    ("hex-plus", "+0x10", "never"),
+    ("hex-empty", "0x", "never"),
+    ("hex-float", "0x1p10", "never"),
+    ("octal-bad", "0o8", "never"),
+    ("binary-bad", "0b2", "never"),
+    ("exp", "1e3", "940"),
+    ("exp-upper", "1E3", "940"),
+    ("exp-plus", "1e+3", "940"),
+    ("exp-neg", "1e-3", "1"),
+    ("exp-empty", "1e", "never"),
+    ("exp-only", "e3", "never"),
+    ("point-lead", ".5e4", "4940"),
+    ("point-trail", "5000.", "4940"),
+    ("point-trail-exp", "5.e3", "4940"),
+    ("point-only", ".", "never"),
+    ("half", "0.5", "1"),
+    ("plus", "+3600", "3540"),
+    ("minus", "-3600", "never"),
+    ("plus-only", "+", "never"),
+    ("plus-space", "+ 3600", "never"),
+    ("two-signs", "--3600", "never"),
+    ("infinity", "Infinity", "never"),
+    ("plus-infinity", "+Infinity", "never"),
+    ("minus-infinity", "-Infinity", "never"),
+    ("infinity-lower", "infinity", "never"),
+    ("inf", "inf", "never"),
+    ("nan-lower", "nan", "never"),
+    ("nan", "NaN", "never"),
+    ("underscore", "1_000", "never"),
+    ("suffix-d", "1000d", "never"),
+    ("suffix-f", "1000f", "never"),
+    ("suffix-n", "1000n", "never"),
+    ("suffix-l", "1000L", "never"),
+    ("arabic-digits", "\u0661\u0660\u0660\u0660", "never"),
+    ("fullwidth-digits", "\uff11\uff10\uff10\uff10", "never"),
+    ("empty", "", "never"),
+    ("blank", "   ", "never"),
+    ("comma-group", "1,000", "never"),
+    ("comma-point", "1000,5", "never"),
+    ("trailing-text", "3600abc", "never"),
+    ("inner-space", "36 00", "never"),
+    ("huge-exp", "1e400", "never"),
+    ("big", "1e30", "1e30"),
+    ("big-digits", "1000000000000000000000000000000", "1e30"),
+    ("lead-zeros", "00500", "440"),
+    ("zero", "0", "never"),
+    ("neg-zero", "-0", "never"),
+    ("true-text", "true", "never"),
+    ("null-text", "null", "never"),
+  )
+
+  // The reader is private to the plugins' package.
+  private val RENEWTIME = Class
+    .forName("com.voxgig.sekreto.plugins.Httpjson$package")
+    .getMethod("renewtime", classOf[Option[?]])
+
+  private def leadof(value: Json): String =
+    val at = RENEWTIME.invoke(null, Some(value)).asInstanceOf[Long]
+    val ahead = (at.toDouble - System.currentTimeMillis.toDouble) / 1000.0
+
+    if Long.MaxValue == at then "never"
+    else if !(0 < ahead) then "past"
+    else if 1e9 <= ahead then "1e30"
+    else math.round(ahead).toString
+
+  private def agrees(wanted: String, got: String): Boolean =
+    wanted == got || ("1e30" == wanted && "never" == got)
+
   private def testcase(name: String)(body: => Unit): Unit =
     if only.exists(_ != name) then return
 
@@ -786,6 +875,59 @@ object PluginsTest:
       for (text, want) <- read do eq(Some(Json.Num(want)), Json.parse(text), text)
 
       ok("[0,10,0.5]", Json.parse("[0,10,0.5]").exists(_.isInstanceOf[Json.Arr]))
+
+    testcase("an expiry is read as Number() reads it"):
+      val nines = "9" * 1000
+      val zeros = "0" * 1000
+      val rows = EXPIRIES.map((label, text, lead) => (label, Json.Str(text): Json, lead)) ++ List(
+        ("num-3600", Json.Num(3600.0), "3540"),
+        ("num-1.5", Json.Num(1.5), "1"),
+        ("num-1e30", Json.Num(1e30), "1e30"),
+        ("num-0", Json.Num(0.0), "never"),
+        ("num-neg", Json.Num(-5.0), "never"),
+        ("num-inf", Json.Num(Double.PositiveInfinity), "never"),
+        ("num-neginf", Json.Num(Double.NegativeInfinity), "never"),
+        ("num-nan", Json.Num(Double.NaN), "never"),
+        ("num-negzero", Json.Num(-0.0), "never"),
+        ("num-max", Json.Num(Double.MaxValue), "1e30"),
+        ("num-least", Json.Num(java.lang.Double.MIN_VALUE), "1"),
+        ("num-long", Json.Num(Long.MaxValue.toDouble), "1e30"),
+        ("num-past-long", Json.Num(9.3e18), "1e30"),
+        ("num-long-ms", Json.Num(9.223372036854775e15), "1e30"),
+        ("num-past-long-ms", Json.Num(9.3e15), "1e30"),
+        ("num-int", Json.Num(Int.MaxValue.toDouble), "1e30"),
+        ("a thousand digits", Json.Str(nines), "never"),
+        ("a thousand digits below zero", Json.Str("-" + nines), "never"),
+        ("a thousand hex digits", Json.Str("0x" + "f" * 1000), "never"),
+        ("256 hex digits", Json.Str("0x" + "f" * 256), "never"),
+        ("255 hex digits", Json.Str("0x" + "f" * 255), "1e30"),
+        ("an exponent of a thousand digits", Json.Str("1e" + nines), "never"),
+        ("an exponent of a thousand digits below zero", Json.Str("1e-" + nines), "never"),
+        ("a thousand zeros after the point", Json.Str("0." + zeros + "36e1004"), "3540"),
+        ("a thousand zeros before it", Json.Str("36" + zeros + "e-998"), "3540"),
+        ("the largest double", Json.Str("1.7976931348623157e308"), "1e30"),
+        ("past the largest double", Json.Str("1.7976931348623159e308"), "never"),
+        ("the least double", Json.Str("4.9e-324"), "1"),
+        ("below the least double", Json.Str("2e-324"), "never"),
+        ("a lone surrogate", Json.Str("3600\ud800"), "never"),
+      )
+
+      val apart = rows
+        .filterNot((_, value, lead) => agrees(lead, leadof(value)))
+        .map((label, value, lead) => s"$label: $lead, not ${leadof(value)}")
+      eq(List.empty[String], apart, "the rows apart from the canonical")
+
+    // An escape is four hex digits: a sign, a space, an underscore or a
+    // digit of another script is none.
+    testcase("an escape is four hex digits"):
+      val refused = List(
+        "\"\\u+041\"", "\"\\u-041\"", "\"\\u 041\"", "\"\\u00_1\"", "\"\\u0x41\"", "\"\\u004\"",
+        "\"\\u004\uff11\"", "\"\\u\u0660\u0660\u0664\u0661\"", "\"\\u004",
+      )
+      for text <- refused do eq(None, Json.parse(text), text)
+
+      val read = Json.parse("\"\\u0041\\u0061\\u005A\\u00fc\\uAbCd\"")
+      eq(Some(Json.Str("AaZ\u00fc\uabcd")), read, "hex in both cases")
 
     println(s"\n$passcount passed, $failcount failed")
 

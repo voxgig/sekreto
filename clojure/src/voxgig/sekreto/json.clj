@@ -142,10 +142,12 @@
             \n (recur (+ at 2) (.append out \newline))
             \r (recur (+ at 2) (.append out \return))
             \t (recur (+ at 2) (.append out \tab))
-            \u (if (< (.length text) (+ at 6))
-                 (bad "bad unicode escape")
-                 (recur (+ at 6)
-                        (.append out (char (Integer/parseInt (subs text (+ at 2) (+ at 6)) 16)))))
+            \u (let [digits (when (<= (+ at 6) (.length text)) (subs text (+ at 2) (+ at 6)))]
+                 ;; Integer/parseInt alone takes a sign, and the digits of
+                 ;; every script.
+                 (if-not (and digits (re-matches #"[0-9a-fA-F]{4}" digits))
+                   (bad "bad unicode escape")
+                   (recur (+ at 6) (.append out (char (Integer/parseInt digits 16))))))
             (bad (str "bad escape [" escape "] at " at))))))))
 
 ;; JSON's own grammar for a number. Double/parseDouble reads more: "+1",

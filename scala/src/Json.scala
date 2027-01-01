@@ -22,6 +22,14 @@ import scala.util.control.NonFatal
 /** Thrown while reading malformed JSON; never escapes `Json.parse`. */
 private class JsonError(message: String) extends RuntimeException(message)
 
+// Four hex digits and nothing else: Integer.parseInt takes a sign, and the
+// digits of every script.
+private def hex4(text: String, from: Int): Int =
+  (from until from + 4).foldLeft(0): (value, at) =>
+    val digit = if text(at) < 0x80 then Character.digit(text(at), 16) else -1
+    if digit < 0 then throw JsonError("sekreto: json: bad unicode escape")
+    value * 16 + digit
+
 enum Json:
 
   case Null
@@ -254,7 +262,7 @@ object Json:
             case 't'  => out.append('\t')
             case 'u' =>
               if at + 4 > text.length then throw JsonError("sekreto: json: bad unicode escape")
-              out.append(Integer.parseInt(text.substring(at, at + 4), 16).toChar)
+              out.append(hex4(text, at).toChar)
               at += 4
             case other => throw JsonError(s"sekreto: json: bad escape [$other] at $at")
 

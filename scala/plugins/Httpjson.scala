@@ -195,15 +195,87 @@ private[plugins] def first(candidates: Option[String]*): String =
 
 private[plugins] def trimslash(text: String): String = dropsuffix(text, "/")
 
+/** Internal: JavaScript's white space, which Number() trims. U+FEFF is in
+  * it, and U+0085 is not. The port's own tool reads VAULT_KV with it.
+  */
+def jsspace(ch: Char): Boolean =
+  (0x09 <= ch && ch <= 0x0D) || (0x2000 <= ch && ch <= 0x200A) ||
+    0 <= " \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\uFEFF".indexOf(ch)
+
+private def digitof(ch: Char): Int = if ch < 0x80 then Character.digit(ch, 16) else -1
+
+private def digitrun(text: String, from: Int): Int =
+  var at = from
+  while at < text.length && '0' <= text(at) && text(at) <= '9' do at += 1
+  at
+
+private def decimal(literal: String): Boolean =
+  var at = digitrun(literal, 0)
+  var digits = at
+
+  if at < literal.length && '.' == literal(at) then
+    val end = digitrun(literal, at + 1)
+    digits += end - (at + 1)
+    at = end
+
+  var sound = 0 < digits
+  if sound && at < literal.length && 0 <= "eE".indexOf(literal(at)) then
+    var from = at + 1
+    if from < literal.length && 0 <= "+-".indexOf(literal(from)) then from += 1
+    at = digitrun(literal, from)
+    sound = at != from
+
+  sound && at == literal.length
+
+private def radixof(kind: Char): Int = kind match
+  case 'x' | 'X' => 16
+  case 'o' | 'O' => 8
+  case 'b' | 'B' => 2
+  case _         => 0
+
+private def radixed(digits: String, radix: Int): Double =
+  val kept = digits.dropWhile('0' == _)
+
+  // A run this long is past a Double in any radix.
+  if digits.exists(ch => digitof(ch) < 0 || radix <= digitof(ch)) then Double.NaN
+  else if kept.isEmpty then 0.0
+  else if 1100 < kept.length then Double.PositiveInfinity
+  else BigInt(kept, radix).toDouble
+
+/** Text as the canonical's Number() reads it: NaN where it is no number
+  * there.
+  */
+private[plugins] def textnumber(text: String): Double =
+  val from = text.indexWhere(ch => !jsspace(ch))
+  val literal =
+    if from < 0 then "" else text.substring(from, text.lastIndexWhere(ch => !jsspace(ch)) + 1)
+
+  if literal.isEmpty then 0.0
+  else if 2 < literal.length && '0' == literal(0) && 0 != radixof(literal(1)) then
+    radixed(literal.substring(2), radixof(literal(1)))
+  else
+    val sign = if '-' == literal(0) then -1.0 else 1.0
+    val rest = if 0 <= "+-".indexOf(literal(0)) then literal.substring(1) else literal
+
+    if "Infinity" == rest then sign * Double.PositiveInfinity
+    else if decimal(rest) then sign * java.lang.Double.parseDouble(rest)
+    else Double.NaN
+
 /** When a logged-in token must be renewed, from its expiry in seconds (a
-  * JSON number, or a string as Azure IMDS sends it): now + max(seconds - 60,
-  * 1). A missing or zero expiry means never renew.
+  * JSON number, or a string as Azure IMDS sends it, read as the canonical's
+  * Number() reads it): now + max(seconds - 60, 1). A missing or zero expiry
+  * means never renew, and so does a time past the clock.
   */
 private[plugins] def renewtime(expires: Option[Json]): Long =
   val seconds = expires match
     case Some(Json.Num(value)) => value
-    case Some(Json.Str(value)) => value.toDoubleOption.getOrElse(0.0)
+    case Some(Json.Str(value)) => textnumber(value)
     case _                     => 0.0
 
-  if seconds.isNaN || 0 >= seconds then Long.MaxValue
-  else System.currentTimeMillis + (math.max(seconds - 60, 1.0) * 1000).toLong
+  if !(0 < seconds) then Long.MaxValue
+  else
+    // toLong holds a wait past a Long at the largest Long.
+    val now = System.currentTimeMillis
+    val wait = (math.max(seconds - 60, 1.0) * 1000).toLong
+
+    if Long.MaxValue - now < wait then Long.MaxValue else now + wait

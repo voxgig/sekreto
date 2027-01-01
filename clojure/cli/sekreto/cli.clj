@@ -30,7 +30,8 @@
             [voxgig.sekreto :as sekreto]
             [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json]
-            [voxgig.sekreto.plugins :as plugins])
+            [voxgig.sekreto.plugins :as plugins]
+            [voxgig.sekreto.plugins.httpjson :as httpjson])
   (:import [java.net URI]
            [java.net.http HttpClient HttpClient$Version
             HttpRequest HttpResponse HttpResponse$BodyHandlers])
@@ -53,17 +54,14 @@
   (let [value (handed name)]
     (if (or (nil? value) (= "" value)) fallback value)))
 
-(def ^:private kvshape
-  "A number after JavaScript's white space, which is not Unicode's."
-  (re-pattern (str "^[ \\t\\n\\x0B\\f\\r\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029"
-                   "\\u202F\\u205F\\u3000\\uFEFF]*([+-]?[0-9]+)")))
-
 (defn- kvof
   "VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it
-  holds no number."
+  holds no number. The white space before it is JavaScript's."
   [text]
-  (when-let [[_ digits] (re-find kvshape (or text ""))]
-    (long (max Long/MIN_VALUE (min Long/MAX_VALUE (bigint digits))))))
+  (let [text (or text "")
+        from (count (take-while httpjson/jsspace? text))]
+    (when-let [digits (re-find #"^[+-]?[0-9]+" (subs text from))]
+      (long (max Long/MIN_VALUE (min Long/MAX_VALUE (bigint digits)))))))
 
 (defn- chainfor [source]
   (let [envspec {:kind "env" :prefix (env "SEKRETO_PREFIX")}
