@@ -13,6 +13,7 @@ implementations.
 | `minivault-php.skmv` | php |
 | `minivault-java.skmv` | java |
 | `minivault-cs.skmv` | csharp |
+| `minivault-fs.skmv` | fsharp |
 | `minivault-ex.skmv` | elixir |
 | `minivault-kt.skmv` | kotlin |
 | `minivault-scala.skmv` | scala |
@@ -34,6 +35,7 @@ implementations.
 | `minivault-php-rekey.skmv` | php, by `rekey` |
 | `minivault-java-rekey.skmv` | java, by `rekey` |
 | `minivault-cs-rekey.skmv` | csharp, by `rekey` |
+| `minivault-fs-rekey.skmv` | fsharp, by `rekey` |
 | `minivault-ex-rekey.skmv` | elixir, by `rekey` |
 | `minivault-kt-rekey.skmv` | kotlin, by `rekey` |
 | `minivault-scala-rekey.skmv` | scala, by `rekey` |

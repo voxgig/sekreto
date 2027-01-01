@@ -343,8 +343,8 @@ and the three seam tests).
 ### `minivault`, separately
 
 typescript (canonical) ✅ → go ✅ → javascript ✅, ruby ✅, php ✅,
-java ✅, csharp ✅, elixir ✅, kotlin ✅, scala ✅, clojure ✅, zig ✅,
-c ✅, cpp ✅, ocaml ✅, haskell ✅, lua ✅, lean ✅, rust ✅, python ✅,
+java ✅, csharp ✅, fsharp ✅, elixir ✅, kotlin ✅, scala ✅, clojure ✅,
+zig ✅, c ✅, cpp ✅, ocaml ✅, haskell ✅, lua ✅, lean ✅, rust ✅, python ✅,
 perl ✅ → dart and swift.
 
 A port takes it when its language has AES-256-GCM and PBKDF2-HMAC-SHA256

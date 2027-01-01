@@ -221,6 +221,7 @@ HTTP, each at its first request.
 | rust | `Options::refuse` | `Rc<dyn Fn(&str, &str) -> Answer<()>>` | `Ok(())` | the `Err`, returned |
 | java | `Options.refuse(...)` | `Refuse`: `RuntimeException refuse(String method, String url)` | `null` | the exception, thrown |
 | csharp | `SekretoOptions.Refuse` | `delegate Exception Refuse(string method, string url)` | `null` | the exception, thrown |
+| fsharp | `SekretoOptions.Refuse` | `string -> string -> exn option` | `None` | the exception, raised |
 | kotlin | `refuse =` | `fun interface Refuse`: `refuse(method, url): Throwable?` | `null` | the `Throwable`, thrown |
 | scala | `refuse = Some(...)` | `trait Refuse`: `apply(method, url): Option[Throwable]` | `None` | the `Throwable`, thrown |
 | clojure | `:refuse` | `(fn [method url] ...)` | `nil` | the exception, thrown |
@@ -266,6 +267,7 @@ both pass a context pointer that comes back on every call.
 | haskell | `tryget` → `IO (Maybe String)` | `getfrom` / `tryfrom` | `redact` | |
 | lean | `tryget` → `IO (Option String)` | `getfrom` / `tryfrom` | `redact` | |
 | csharp | `TryGet` | `GetFrom` / `TryFrom` | `Redact` | |
+| fsharp | `TryGet` → `string option` | `GetFrom` / `TryFrom` | `Redact` | `Sekreto { SekretoOptions.Default with Plugins = …; Providers = … }` |
 
 C prefixes everything `sek_` and answers every call with a `sek_err`,
 writing the value through an out parameter, for the same reason Go
@@ -328,8 +330,8 @@ hands to `Sekreto` at construction.
 | `minivault` | `minivault` | AES-256-GCM, PBKDF2-HMAC-SHA256 | `…/plugins/minivault` → `minivault` |
 | *the full set* | every kind the port ships | everything | `@voxgig/sekreto/plugins` → `allplugins` |
 
-`minivault` ships in twenty-one ports so far — dart and swift are still
-to come; the other ten kinds are in all twenty-three.
+`minivault` ships in twenty-two ports so far — dart and swift are still
+to come; the other ten kinds are in all twenty-four.
 A `minivault` case cannot join the shared spec until the last port has
 the kind, so the ports that carry it pin the on-disk format against each
 other instead: each writes a vault file under `test/fixture/`, and every
@@ -456,6 +458,7 @@ byte for byte, because the spec pins those messages. Any other error a
 | rust | `rust/plugins/` | a checkout, a crate per plugin | `voxgig_sekreto_hashicorp::plugin()` | `voxgig_sekreto_plugins::all()` |
 | java | `java/plugins/` | a checkout | `Hashicorp.PLUGIN` | `SekretoPlugins.all()` |
 | csharp | `csharp/plugins/` | a checkout, its own assembly | `Hashicorp.Plugin` | `SekretoPlugins.All()` |
+| fsharp | `fsharp/plugins/` | a checkout, its own assembly | `Hashicorp.plugin` | `Plugins.all` |
 | kotlin | `kotlin/plugins/` | a checkout | `Hashicorp.plugin` | `allPlugins()` |
 | scala | `scala/plugins/` | a checkout | `Hashicorp.hashicorp` | `Plugins.ALL` |
 | clojure | `clojure/plugins/` | a checkout; the Makefile writes the classpaths | `voxgig.sekreto.plugins.hashicorp/hashicorp` | `voxgig.sekreto.plugins/ALL` |
@@ -990,7 +993,7 @@ across the whole read-modify-write of `set`, `remove`, `grant`, `revoke`,
 
 Where the language offers concurrent access to one handle, the port
 arranges that itself: a table of locks in go, python, rust, java, kotlin,
-scala, clojure, csharp, ruby, cpp, haskell, lean, zig and c, and
+scala, clojure, csharp, fsharp, ruby, cpp, haskell, lean, zig and c, and
 `:global.trans` in elixir, whose unit is a process rather than a thread.
 Python's GIL does not stand in for that table: it is released around
 every file read and write, which is exactly where two handles interleave.
@@ -1024,7 +1027,7 @@ process does not have. Re-grant afterwards.
 is what changes one: it re-seals the opening key's ring under the new
 passphrase with a fresh salt. The key keeps its id, its role, and its
 grants, and every other key and every secret stay as they were. `iterations` defaults to the key's
-current count, and 0 means the same. In C#, Java, Kotlin, Scala, C and C++
+current count, and 0 means the same. In C#, F#, Java, Kotlin, Scala, C and C++
 the count is a 32-bit signed integer, as it is in their `grant`, so 2147483647
 is the most those ports can ask for. It needs no root key, so a restricted
 key may call `rekey` on itself, read-only or not. The handle that called

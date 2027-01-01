@@ -1,11 +1,11 @@
 # Bringing sekreto to the languages struct already has
 
-[voxgig/struct](https://github.com/voxgig/struct) has twenty-three ports.
-**ALL OF THEM ARE DONE.** sekreto now has twenty-three ports, the same
+[voxgig/struct](https://github.com/voxgig/struct) had twenty-three ports
+when this was written. **ALL OF THEM ARE DONE**, and sekreto had the same
 set. **zig** and **kotlin** landed with this document; **scala**,
 **clojure**, **swift**, **dart**, **elixir**, **cpp**, **c**, **lua**,
 **ocaml**, **haskell** and **lean** landed after it. Nothing on the list
-below is outstanding.
+below is outstanding. **fsharp**, which is not on it, came later.
 
 Two things this document predicted, and one it did not.
 

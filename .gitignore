@@ -181,6 +181,8 @@ lua/**/*.so
 lua/**/*.[oa]
 csharp/**/bin/
 csharp/**/obj/
+fsharp/**/bin/
+fsharp/**/obj/
 **/__pycache__/
 
 # CI checkouts of sibling repos

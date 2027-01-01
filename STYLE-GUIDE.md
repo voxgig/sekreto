@@ -2,7 +2,7 @@
 
 How the Voxgig Sekreto documentation is written. This guide is normative
 for the root [`README.md`](./README.md) and [`DOCS.md`](./DOCS.md) and
-for every port's `README.md` — 25 pages, the ones a reader lands on from
+for every port's `README.md` — 26 pages, the ones a reader lands on from
 GitHub, npm, pkg.go.dev, PyPI and the rest. It exists so that a page
 written next year sounds like a page written this year, and so that a
 reviewer can point at a rule instead of arguing taste.
@@ -52,7 +52,7 @@ produced and why it was demoted.
 ## The structure: four parts, as sections rather than files
 
 The documentation is a four-part guide — a tutorial, how-to recipes, a
-reference, and an explanation — but this project has 23 ports and one
+reference, and an explanation — but this project has 24 ports and one
 `DOCS.md`, so the parts are **sections spread over three kinds of page**
 rather than four files, and the rules attach to the section:
 
@@ -82,7 +82,7 @@ question somebody is actually asking.
 
 ### The canonical page owns the behaviour
 
-This project has a second axis upstream does not: 23 ports of one
+This project has a second axis upstream does not: 24 ports of one
 library. The rule that falls out of it is the documentation half of the
 rule the code already follows.
 
@@ -91,7 +91,7 @@ documents that port: its spelling of the API (the `## API` table), its
 build and its toolchain, its layout, how its tests run, and any place it
 diverges. A port page that re-explains what `getfrom` does, or which
 `kv` version `hashicorp` assumes, has taken on a copy of a fact that
-goes stale the day the canonical changes, and there are 22 other copies
+goes stale the day the canonical changes, and there are 23 other copies
 of it that will not be updated in the same commit.
 
 **A divergence is stated where it happens, and pointed at the record.**
@@ -149,7 +149,7 @@ The rule behind the split: **a specification is citable, an argument is
 not.** A reader sent to `spec/def/` gets a case they can run. A reader
 sent to `review-2026-08.md` gets somebody's findings, mid-fix.
 
-`tools/check_prose.py` enforces this over the 25 reader-facing pages.
+`tools/check_prose.py` enforces this over the 26 reader-facing pages.
 Vale does not, because Vale cannot tell a working document from a page.
 
 ## The voice

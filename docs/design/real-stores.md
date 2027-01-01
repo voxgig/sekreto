@@ -1,7 +1,7 @@
 # Testing against the real secret stores
 
 When this note was written sekreto had twelve ports and fourteen provider
-kinds (it has twenty-three ports now), and every network provider was
+kinds (it has twenty-four ports now), and every network provider was
 tested against a mock: `test/mockhashicorp.js`, `test/mockaws.js` and
 their five siblings, each reimplementing a vendor's published wire
 protocol in a hundred lines of Node.
@@ -178,7 +178,7 @@ and there is no arrangement that satisfies all of them at once:
 | port | how |
 |---|---|
 | typescript, javascript | `NODE_EXTRA_CA_CERTS` |
-| python, ruby, php, go, csharp | `SSL_CERT_FILE` |
+| python, ruby, php, go, csharp, fsharp | `SSL_CERT_FILE` |
 | rust | `SEKRETO_CA_BUNDLE` — rustls carries a compiled-in root set, so this is the port's own documented way in |
 | java | a keystore via `-Djavax.net.ssl.trustStore` |
 | kotlin | the same keystore as java — one JVM, one mechanism |

@@ -108,6 +108,7 @@ CPython(?:'s)?
 csharp
 escript
 Fastify
+fsharp
 GHC's
 Gson
 Hackage

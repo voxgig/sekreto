@@ -341,6 +341,11 @@ PORTS = {
                             ('csharp/cli/SekretoCli.csproj', read_csproj)],
                        harness=['csharp/test/SekretoTest.csproj',
                                 'csharp/trim/TrimConsumer.csproj']),
+    'fsharp':     dict(lib=[('fsharp/src/Sekreto.fsproj', read_csproj),
+                            ('fsharp/plugins/SekretoPlugins.fsproj', read_csproj),
+                            ('fsharp/cli/SekretoCli.fsproj', read_csproj)],
+                       harness=['fsharp/test/SekretoTest.fsproj',
+                                'fsharp/trim/TrimConsumer.fsproj']),
     'clojure':    dict(lib=[('clojure/deps.edn', read_deps_edn)]),
     'dart':       dict(lib=[('dart/pubspec.yaml', read_pubspec)]),
     'typescript': dict(lib=[('typescript/package.json', read_package_json)]),
@@ -422,6 +427,10 @@ SOURCES = {
     'csharp':     dict(globs=['csharp/src/**/*.cs', 'csharp/cli/**/*.cs',
                               'csharp/plugins/**/*.cs'],
                        skip=[], outside=['csharp/test/', 'csharp/trim/'],
+                       pattern=SOURCE),
+    'fsharp':     dict(globs=['fsharp/src/**/*.fs', 'fsharp/cli/**/*.fs',
+                              'fsharp/plugins/**/*.fs'],
+                       skip=[], outside=['fsharp/test/', 'fsharp/trim/'],
                        pattern=SOURCE),
     'java':       dict(globs=['java/src/**/*.java', 'java/cli/**/*.java',
                               'java/plugins/**/*.java'],
@@ -588,7 +597,7 @@ def tracked_files():
     git rather than a walk of the filesystem: build output is gitignored, so
     asking git is what separates shipped source from a `target/` or a
     `.dart_tool/` without this file having to carry a list of every build
-    directory twenty-three toolchains produce.
+    directory twenty-four toolchains produce.
 
     `--others --exclude-standard` puts UNTRACKED files in too, which is the
     difference between catching a new tree and catching it a commit late. A

@@ -8,7 +8,7 @@ and it does not have to change when the answer changes. Moving from
 `.env` in development to a vault in production is a config change, not a
 code change.
 
-The same library is available in twenty-three languages, all behaving
+The same library is available in twenty-four languages, all behaving
 identically, because they all run the same shared test spec through
 [voxgig/omni](https://github.com/voxgig/omni).
 
@@ -89,10 +89,10 @@ plugin host they live on. The core imports no plugin in any form, and
 loading is explicit rather than a side effect of importing: a `Sekreto`
 can build only the kinds its constructor was handed.
 
-`minivault` is the newest and is not yet everywhere: twenty-one ports
+`minivault` is the newest and is not yet everywhere: twenty-two ports
 ship it, and dart and swift follow once each has a way to reach
 AES-256-GCM that its build can declare. Every kind preceding it is in all
-twenty-three. Because the shared spec runs against every
+twenty-four. Because the shared spec runs against every
 port, a `minivault` case cannot join it until the last port has the kind,
 so until then the ports that do carry it prove the format against each
 other: each writes a vault file into `test/fixture/`, and every one of
@@ -154,6 +154,7 @@ how the store clients are loaded differs.
 | [rust](rust/) | yes | `rust/plugins/` (a crate each) | a checkout, linked by `make deps` |
 | [java](java/) | yes | `java/plugins/` | a checkout, found or fetched by `make deps` |
 | [csharp](csharp/) | yes | `csharp/plugins/` (its own assembly) | a checkout, found or fetched by `make deps` |
+| [fsharp](fsharp/) | yes | `fsharp/plugins/` (its own assembly) | a checkout, found or fetched by `make deps` |
 | [kotlin](kotlin/) | yes | `kotlin/plugins/` | a checkout, found or fetched by `make deps` |
 | [scala](scala/) | yes | `scala/plugins/` | a checkout, found or fetched by `make deps` |
 | [clojure](clojure/) | yes | `clojure/plugins/` | a checkout, found by `make deps`; classpaths written by the Makefile (plugin's clojure port ships no `deps.edn`) |
@@ -290,6 +291,7 @@ joins the chain like any shipped plugin. See [DOCS.md](DOCS.md#plugins).
 | [rust](rust/) | yes | yes |
 | [java](java/) | yes | yes |
 | [csharp](csharp/) | yes | yes |
+| [fsharp](fsharp/) | yes | yes |
 | [zig](zig/) | yes | yes |
 | [kotlin](kotlin/) | yes | yes |
 | [scala](scala/) | yes | yes |

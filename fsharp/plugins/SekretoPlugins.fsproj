@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Voxgig.Sekreto.Plugins.FSharp</AssemblyName>
+    <RootNamespace>Voxgig.Sekreto.Plugins</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarnOn>1182;3390</WarnOn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Http.fs" />
+    <Compile Include="Child.fs" />
+    <Compile Include="Token.fs" />
+    <Compile Include="Hashicorp.fs" />
+    <Compile Include="Boru.fs" />
+    <Compile Include="Sigv4.fs" />
+    <Compile Include="Aws.fs" />
+    <Compile Include="Gcpsecrets.fs" />
+    <Compile Include="Azuresecrets.fs" />
+    <Compile Include="Onepassword.fs" />
+    <Compile Include="Doppler.fs" />
+    <Compile Include="Infisical.fs" />
+    <Compile Include="Secretspec.fs" />
+    <Compile Include="Skmv.fs" />
+    <Compile Include="MiniVault.fs" />
+    <Compile Include="Plugins.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="sekretotest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../src/Sekreto.fsproj" />
+  </ItemGroup>
+
+</Project>

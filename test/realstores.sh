@@ -336,7 +336,7 @@ tlsenv() {
   TRUST=()
   case $lang in
   typescript | javascript) TRUST=("NODE_EXTRA_CA_CERTS=$ca") ;;
-  python | ruby | php | go | csharp) TRUST=("SSL_CERT_FILE=$ca") ;;
+  python | ruby | php | go | csharp | fsharp) TRUST=("SSL_CERT_FILE=$ca") ;;
   rust) TRUST=("SEKRETO_CA_BUNDLE=$ca") ;;
   # Only if the keystore was actually built. keytool may be absent, or
   # may have refused the certificate; handing the JVM a trustStore path

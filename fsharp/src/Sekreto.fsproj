@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Voxgig.Sekreto.FSharp</AssemblyName>
+    <RootNamespace>Voxgig.Sekreto</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarnOn>1182;3390</WarnOn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Support.fs" />
+    <Compile Include="Names.fs" />
+    <Compile Include="Dotenv.fs" />
+    <Compile Include="Addr.fs" />
+    <Compile Include="Providers.fs" />
+    <Compile Include="Sekreto.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Voxgig.Sekreto.Plugins.FSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(PluginPath)" Condition="'$(PluginPath)' != ''" />
+  </ItemGroup>
+
+  <Target Name="CheckPluginPath" BeforeTargets="Restore;BeforeBuild" Condition="'$(PluginPath)' == ''">
+    <Error Text="sekreto: voxgig/plugin not found - build with `make`, which finds it, or pass -p:PluginPath=&lt;plugin&gt;/fsharp/src/Plugin.fsproj" />
+  </Target>
+
+</Project>

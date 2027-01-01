@@ -1,7 +1,7 @@
 # Working in this repository
 
-sekreto is one library written twenty-three times. The rules below exist
-so those twenty-three stay one.
+sekreto is one library written twenty-four times. The rules below exist
+so those twenty-four stay one.
 
 ## The three that matter
 
@@ -12,7 +12,7 @@ so those twenty-three stay one.
 
 2. **`spec/sekreto.aon` is the contract.** It runs against every port. A
    port that disagrees with the spec is the thing that is wrong — not the
-   spec. Changing the spec means changing twenty-three ports, so change it
+   spec. Changing the spec means changing twenty-four ports, so change it
    deliberately.
 
    The cases live in `spec/def/*.aon`; `spec/sekreto.json` is **generated**
@@ -26,14 +26,14 @@ so those twenty-three stay one.
    build machinery, not a port — it depends on `@voxgig/model`, and nothing
    at test time ever reaches it.) Where a
    standard library is missing something, the port carries a small one of
-   its own: JSON in Java and Rust (C# uses the BCL's), HTTP in Rust. That is
+   its own: JSON in Java and Rust (C# uses the BCL's, F# plugin's), HTTP in Rust. That is
    the cost of the rule and it is worth paying.
 
    The Voxgig dependency is [voxgig/plugin](https://github.com/voxgig/plugin),
    which itself takes nothing: a port that has adopted the plugin
    architecture (rule 4) depends on plugin's port of its language, the
    way that language takes a dependency — npm for typescript, the module
-   proxy for go, git for python until it is on PyPI. The other nineteen
+   proxy for go, git for python until it is on PyPI. The other twenty
    take a CHECKOUT, found where omni is found or fetched by `make deps`,
    because their language has no registry entry to resolve: zig names it
    on the command line as the module `plugin`, c, cpp, ocaml, haskell and
@@ -111,7 +111,7 @@ so those twenty-three stay one.
    mechanism follows the language.
 
    **`minivault` is the eleventh kind and the one exception to that,
-   deliberately.** Twenty-one ports ship it; dart and swift follow, and
+   deliberately.** Twenty-two ports ship it; dart and swift follow, and
    both are waiting on rule 3 — neither has a stdlib AEAD, nor one
    already linked, nor a manifest to declare a package in. **Dart**
    resolves nothing at all: `pubspec.yaml` declares no dependencies and
@@ -129,7 +129,7 @@ so those twenty-three stay one.
    means reproducing the `sekreto_error` bridge, and nothing else.
 
    A `minivault` case cannot go in `spec/sekreto.json` until the last
-   port has the kind — the spec runs against all twenty-three. Until
+   port has the kind — the spec runs against all twenty-four. Until
    then `test/fixture/` is what pins the on-disk format: ONE VAULT FILE
    PER WRITING PORT, and every port's suite reads ALL of them, by
    scanning the directory rather than by a list somebody has to edit. A
@@ -159,7 +159,7 @@ so those twenty-three stay one.
      raised in `define` as `plugin_define_failed`. `providerplugin` puts
      the code on; `Sekreto` takes it off. Do not catch and rewrap
      anywhere else.
-   - **All twenty-three ports have adopted it.** There is no `kind`
+   - **All twenty-four ports have adopted it.** There is no `kind`
      switch left anywhere, and a new port takes the architecture from
      its first commit rather than adding a switch to convert later.
      What each port owes, and how each language draws the boundary, is
@@ -337,7 +337,7 @@ Each port takes the runner the way omni publishes it for that language
 | typescript, javascript | npm: `@voxgig/omni`, `@voxgig/omni-js`, as a **devDependency** — omni's isolation device for Node, since npm never installs one transitively | `npm install`, nothing else |
 | go | the module proxy, by omni's `go/vX.Y.Z` release tag | `testutil/go.mod` requires the tag and replaces the library with `../`; no `go.work` |
 | rust | a git dependency pinned to omni's `rust/vX.Y.Z` tag, fetched by Cargo | `corpus/Cargo.toml`; no vendor link |
-| python, ruby, php, perl, java, csharp, zig, kotlin | a **checkout** — omni publishes nothing for these runners | `$OMNI_HOME`, then `../../omni`, `../../../omni`, `/workspace/omni`, `/home/user/omni`, the first with `spec/fib.json`; C# passes `-p:OmniPath=`, Java puts it on the classpath, both gitignored |
+| python, ruby, php, perl, java, csharp, fsharp, zig, kotlin | a **checkout** — omni publishes nothing for these runners | `$OMNI_HOME`, then `../../omni`, `../../../omni`, `/workspace/omni`, `/home/user/omni`, the first with `spec/fib.json`; C# and F# pass `-p:OmniPath=`, Java puts it on the classpath, both gitignored |
 
 Bumping omni is therefore three edits — the two npm ranges, the Go tag,
 the Rust tag — and, for the checkout ports, whatever CI checks out.
@@ -413,15 +413,15 @@ between the two.
 
 ## Release and publish
 
-Twenty-three ports, **two of which publish a package**:
+Twenty-four ports, **two of which publish a package**:
 
 | port | package | tag |
 | --- | --- | --- |
 | `typescript/` | npm `@voxgig/sekreto` | `typescript/v<version>` |
 | `javascript/` | npm `@voxgig/sekreto-js` | `javascript/v<version>` |
 
-The other twenty-one (python, ruby, php, perl, go, rust, java, csharp,
-zig, kotlin, scala, clojure, swift, dart, elixir, cpp, c, lua, ocaml,
+The other twenty-two (python, ruby, php, perl, go, rust, java, csharp,
+fsharp, zig, kotlin, scala, clojure, swift, dart, elixir, cpp, c, lua, ocaml,
 haskell, lean) ship no package and have no publish flow yet — they are
 consumed from this repository.
 
@@ -475,7 +475,7 @@ The fullest write-up of this design is `voxgig/apidef`'s
 ## Prose follows STYLE-GUIDE.md
 
 [`STYLE-GUIDE.md`](STYLE-GUIDE.md) is normative for the reader-facing pages:
-the root `README.md` and `DOCS.md`, and every port's `README.md` — 25 pages.
+the root `README.md` and `DOCS.md`, and every port's `README.md` — 26 pages.
 Two gates enforce it and both run in CI (`.github/workflows/docs.yml`) and
 under `make test`:
 

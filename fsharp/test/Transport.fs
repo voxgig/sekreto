@@ -1,0 +1,212 @@
+/// How a store is asked: over HTTP, or as a program.
+module Voxgig.Sekreto.Test.Transport
+
+open System
+open System.IO
+open System.Text
+open System.Threading
+open Voxgig.Plugin
+open Voxgig.Sekreto
+open Voxgig.Sekreto.Plugins
+open Voxgig.Sekreto.Test.Suite
+
+let private get (url: string) : Answer = Http.fetchjson "GET" url [] None None
+
+/// A server that says the same to every request.
+let private saying (bytes: byte[]) : Server =
+    new Server(fun _ stream -> stream.Write(ReadOnlySpan bytes))
+
+let private answers () : unit =
+    testcase "http: no redirect is followed" (fun () ->
+        use other = serving []
+
+        for status in [ 301; 302; 303; 307; 308 ] do
+            use server = saying (response status [ "location: " + other.Addr + "/a" ] "{}")
+
+            refused ("sekreto: cannot reach " + server.Addr + "/a: unexpected redirect") (fun () ->
+                get (server.Addr + "/a?token=x"))
+
+        equal [] other.Seen)
+
+    testcase "http: any other status is an answer, and its body may be no JSON" (fun () ->
+        for status, body, read in [ 300, "{}", "{}"; 404, "", "null"; 500, "oops", "null"; 503, "[1]", "[1]" ] do
+            use server = saying (response status [] body)
+            let answer = get server.Addr
+            equal (status, read) (answer.Status, Json.text answer.Body))
+
+    testcase "http: a 200 that is no JSON is an error" (fun () ->
+        for body in [ ""; "oops"; "{}x"; "{'a':1}"; "\ufeff\ufeff{}" ] do
+            use server = saying (response 200 [] body)
+
+            refused ("sekreto: malformed response from " + server.Addr + "/a") (fun () ->
+                get (server.Addr + "/a?token=x")))
+
+    testcase "http: a byte order mark is not of the JSON" (fun () ->
+        use server = saying (response 200 [] "\ufeff[1]")
+        equal "[1]" (Json.text (get server.Addr).Body))
+
+    testcase "http: a body of 8 MiB is read, and no more" (fun () ->
+        let most = 8 * 1024 * 1024
+        let text (size: int) = "\"" + String('a', size - 2) + "\""
+        let endless (body: string) = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n" + body)
+
+        for said in [ response 200 []; endless ] do
+            use server = saying (said (text most))
+            equal (most - 2) (string (get server.Addr).Body).Length
+            use server = saying (said (text (most + 1)))
+
+            refused ("sekreto: oversized response from " + server.Addr + "/a") (fun () ->
+                get (server.Addr + "/a?token=x")))
+
+    testcase "http: a store has so long for its whole answer" (fun () ->
+        let silent (_: Request) (_: Stream) = Thread.Sleep 2000
+
+        let dripping (_: Request) (stream: Stream) =
+            let drip (text: string) =
+                stream.Write(ReadOnlySpan(Encoding.ASCII.GetBytes text))
+                Thread.Sleep 20
+
+            drip "HTTP/1.1 200 OK\r\n\r\n"
+
+            for _ in 1..100 do
+                drip " "
+
+        for answer in [ silent; dripping ] do
+            use server = new Server(answer)
+
+            refused ("sekreto: cannot reach " + server.Addr + "/a: no answer in 0.2 seconds") (fun () ->
+                Http.fetchwithin 0.2 "GET" (server.Addr + "/a?token=x") [] None None))
+
+    testcase "http: a store that is not there" (fun () ->
+        let message = refusal (fun () -> get "http://127.0.0.1:1/a?token=x")
+        holds "sekreto: cannot reach http://127.0.0.1:1/a: " message
+        lacks "token" message)
+
+let private requests () : unit =
+    testcase "http: a header value that no header can hold is not sent, and not shown" (fun () ->
+        use server = serving []
+
+        for part in [ "\nx-other: 1"; "\r\n\r\n"; "\u0000"; "☃"; "\u007f" ] do
+            let call () =
+                Http.fetchjson "GET" server.Addr [ "x-vault-token", "hvs.SEC" + part + "RET" ] None None
+
+            refused
+                ("sekreto: cannot reach "
+                 + server.Addr
+                 + ": the header x-vault-token has a character that no header can hold")
+                call
+
+        equal [] server.Seen)
+
+    testcase "http: a header value is sent as a browser would" (fun () ->
+        use server = serving []
+        let token = "c \u0080~ÿé"
+        let headers = [ "x-vault-token", "\t " + token + "\r\n"; "content-type", "application/json" ]
+        equal 404 (Http.fetchjson "GET" server.Addr headers None None).Status
+        equal 404 (Http.fetchjson "POST" server.Addr headers (Some "é") None).Status
+
+        for request, body in List.zip server.Seen [ ""; "é" ] do
+            equal (token, body) (request.Headers["x-vault-token"], request.Body)
+            equal "application/json" request.Headers["content-type"])
+
+    testcase "http: no cookie is kept" (fun () ->
+        use server = saying (response 200 [ "set-cookie: a=b; path=/" ] "{}")
+        get server.Addr |> ignore
+        get server.Addr |> ignore
+        equal [ false; false ] [ for request in server.Seen -> request.Headers.ContainsKey "cookie" ])
+
+    testcase "http: encode is JavaScript's encodeURIComponent" (fun () ->
+        equal "a%20b%2Fc%3F%26%3D%2B%25%C3%A9%F0%9F%94%91-_.!~*'()" (Http.encode "a b/c?&=+%é🔑-_.!~*'()"))
+
+let private tokens () : unit =
+    testcase "token: it is used until a minute before its end, and for a second at least" (fun () ->
+        let now = double (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+
+        let leased: (obj * double) list =
+            [ 3600, 3540.0
+              "120", 60.0
+              "120.5", 60.5
+              61, 1.0
+              30, 1.0
+              0, infinity
+              -5, infinity
+              null, infinity
+              "soon", infinity ]
+
+        for lease, seconds in leased do
+            inculture "de-DE" (fun () ->
+                let token = Token.Leased "t" lease
+                let left = (token.Until - now) / 1000.0
+                equal true (left = seconds || (seconds <= left && left < seconds + 5.0))))
+
+    testcase "token: one that ran out is asked for again" (fun () ->
+        let mutable logins = 0
+
+        let source (until: double) =
+            logins <- 0
+
+            Token.Source(fun () ->
+                logins <- logins + 1
+                { Text = "t" + string logins; Until = until })
+
+        let lasting = source infinity
+        equal ("t1", "t1") (lasting (), lasting ())
+        let over = source 0.0
+        equal ("t1", "t2") (over (), over ()))
+
+let private children () : unit =
+    let ask (command: string) = Child.ask "store" command [] [] (fun _ -> false)
+    let run (lines: string list) = ask (script lines)
+
+    testcase "child: much on its standard error does not hold it up" (fun () ->
+        equal (Some "S") (run [ "head -c 300000 /dev/zero >&2"; "echo S" ]))
+
+    testcase "child: one that closes its standard error is not at its end" (fun () ->
+        equal (Some "S") (run [ "exec 2>&-"; "sleep 0.2"; "echo S" ]))
+
+    testcase "child: its standard input is at its end" (fun () -> equal (Some "S") (run [ "cat"; "echo S" ]))
+
+    testcase "child: one line break at the end is not the secret's" (fun () ->
+        for printed, secret in [ "S", "S"; "S\\n", "S"; "S\\n\\n", "S\n"; "S\\r\\n", "S\r"; "", "" ] do
+            equal (Some secret) (run [ "printf '" + printed + "'" ]))
+
+    testcase "child: one that is killed has not answered" (fun () ->
+        refused "sekreto: store error: exit 137" (fun () -> run [ "echo S"; "kill -9 $$" ]))
+
+    testcase "child: one that prints without end is stopped" (fun () ->
+        for lines in [ [ "yes" ]; [ "yes >&2" ] ] do
+            let command = script lines
+
+            refused ("sekreto: cannot run " + command + ": it wrote more than 1 MiB") (fun () -> ask command))
+
+    testcase "child: a bare name is looked for on PATH alone" (fun () ->
+        let command = script [ "echo S" ]
+        let name = Path.GetFileName command
+        let saved = Environment.CurrentDirectory
+        Environment.CurrentDirectory <- folder
+
+        try
+            refused ("sekreto: cannot run " + name + ": not found on PATH") (fun () -> ask name)
+            equal (Some "S") (ask ("./" + name))
+            let path = Environment.GetEnvironmentVariable "PATH"
+
+            // A file that cannot be run is passed over.
+            let other = Directory.CreateDirectory(newpath "").FullName
+            File.WriteAllText(Path.Combine(other, name), "")
+            withenv [ "PATH", other + "::" + folder + ":" + path ] (fun () -> equal (Some "S") (ask name))
+
+            // To a shell, an empty entry is the current folder.
+            withenv [ "PATH", other + "::" + path ] (fun () ->
+                refused ("sekreto: cannot run " + name + ": not found on PATH") (fun () -> ask name))
+        finally
+            Environment.CurrentDirectory <- saved)
+
+    testcase "child: a program that is not there" (fun () ->
+        let command = newpath ""
+        holds ("sekreto: cannot run " + command + ": ") (refusal (fun () -> ask command)))
+
+let run () : unit =
+    answers ()
+    requests ()
+    tokens ()
+    children ()

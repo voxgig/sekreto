@@ -109,7 +109,7 @@ waithttp() {
 # ------------------------------------------------------------------- ports
 
 # Every port, in the order the top-level Makefile lists them.
-ALL_LANGS="typescript javascript python ruby php perl go rust java csharp zig kotlin scala clojure swift dart elixir cpp c lua ocaml haskell lean"
+ALL_LANGS="typescript javascript python ruby php perl go rust java csharp fsharp zig kotlin scala clojure swift dart elixir cpp c lua ocaml haskell lean"
 
 # The ports that ship the `minivault` kind. It is the one kind not yet in
 # every port, so it is the one check that has to know which ports have it;
@@ -118,7 +118,7 @@ ALL_LANGS="typescript javascript python ruby php perl go rust java csharp zig ko
 #
 # Missing from it: dart and swift, which are waiting on an AEAD they can
 # reach within the dependency rule.
-MINIVAULT_LANGS="typescript javascript python ruby php perl go rust java csharp zig kotlin scala clojure elixir cpp c lua ocaml haskell lean"
+MINIVAULT_LANGS="typescript javascript python ruby php perl go rust java csharp fsharp zig kotlin scala clojure elixir cpp c lua ocaml haskell lean"
 
 # How to invoke each port's CLI.
 cli_cmd() {
@@ -133,6 +133,7 @@ cli_cmd() {
   rust) echo "$ROOT/rust/target/release/sekreto-cli" ;;
   java) echo "java -cp $ROOT/java/build/classes sekreto.Cli" ;;
   csharp) echo "dotnet $ROOT/csharp/cli/bin/Release/net8.0/SekretoCli.dll" ;;
+  fsharp) echo "dotnet $ROOT/fsharp/cli/bin/Release/net8.0/SekretoCli.dll" ;;
   zig) echo "$ROOT/zig/build/sekreto-cli" ;;
   kotlin) echo "java -cp $ROOT/kotlin/build/sekreto-cli.jar sekreto.Cli" ;;
   scala) echo "java -cp $ROOT/scala/build/sekreto-cli.jar sekreto.Cli" ;;
@@ -166,6 +167,7 @@ cli_ready() {
   rust) [ -x "$ROOT/rust/target/release/sekreto-cli" ] ;;
   java) [ -f "$ROOT/java/build/classes/sekreto/Cli.class" ] ;;
   csharp) [ -f "$ROOT/csharp/cli/bin/Release/net8.0/SekretoCli.dll" ] ;;
+  fsharp) [ -f "$ROOT/fsharp/cli/bin/Release/net8.0/SekretoCli.dll" ] ;;
   zig) [ -x "$ROOT/zig/build/sekreto-cli" ] ;;
   kotlin) [ -f "$ROOT/kotlin/build/sekreto-cli.jar" ] ;;
   scala) [ -f "$ROOT/scala/build/sekreto-cli.jar" ] ;;

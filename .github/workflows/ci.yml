@@ -109,6 +109,7 @@ jobs:
           - rust
           - java
           - csharp
+          - fsharp
           - zig
           - kotlin
           - scala
@@ -354,7 +355,7 @@ jobs:
 
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
-        if: matrix.lang == 'csharp'
+        if: matrix.lang == 'csharp' || matrix.lang == 'fsharp'
         with:
           dotnet-version: '8.0'
 

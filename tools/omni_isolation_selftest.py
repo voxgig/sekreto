@@ -76,6 +76,8 @@ MANIFEST = [
      '[project]\ndynamic = ["dependencies"]'),
     ('csharp', 'csharp/src/Sekreto.csproj', '</Project>',
      '<ItemGroup><PackageReference Include="Voxgig.Omni" Version="0.1.0" /></ItemGroup></Project>'),
+    ('fsharp', 'fsharp/plugins/SekretoPlugins.fsproj', '</Project>',
+     '<ItemGroup><PackageReference Include="Voxgig.Omni.FSharp" Version="0.1.0" /></ItemGroup></Project>'),
     # A clojure coordinate in :deps, which IS what a consumer resolves. The
     # exempt case below is the same declaration one line lower, in an alias,
     # which is not.

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>sekretotest</AssemblyName>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarnOn>1182;3390</WarnOn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Suite.fs" />
+    <Compile Include="Corpus.fs" />
+    <Compile Include="Core.fs" />
+    <Compile Include="Seam.fs" />
+    <Compile Include="Stores.fs" />
+    <Compile Include="Transport.fs" />
+    <Compile Include="Vault.fs" />
+    <Compile Include="Main.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../src/Sekreto.fsproj" />
+    <ProjectReference Include="../plugins/SekretoPlugins.fsproj" />
+    <ProjectReference Include="$(OmniPath)" Condition="'$(OmniPath)' != ''" />
+  </ItemGroup>
+
+  <Target Name="CheckOmniPath" BeforeTargets="Restore;BeforeBuild" Condition="'$(OmniPath)' == ''">
+    <Error Text="sekreto: voxgig/omni not found - test with `make`, which finds it, or pass -p:OmniPath=&lt;omni&gt;/fsharp/src/Omni.fsproj" />
+  </Target>
+
+</Project>
