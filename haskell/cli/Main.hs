@@ -22,6 +22,7 @@ import AllPlugins (allplugins)
 import Control.Exception (SomeException, displayException, toException, try)
 import Data.Char (isDigit)
 import qualified Http
+import Httpjson (jsspace)
 import qualified Json
 import Provider (Refuse, SekretoError (..))
 import Providers (AuthSpec (..), ProviderSpec (..), emptyauth, emptyspec, envtext, trim)
@@ -391,13 +392,6 @@ call secrets url source store token = do
             )
 
           pure ExitSuccess
-
--- | JavaScript's white space, which is not Unicode's.
-jsspace :: Char -> Bool
-jsspace ch =
-  ('\t' <= ch && ch <= '\r')
-    || ('\x2000' <= ch && ch <= '\x200A')
-    || ch `elem` [' ', '\xA0', '\x1680', '\x2028', '\x2029', '\x202F', '\x205F', '\x3000', '\xFEFF']
 
 -- | VAULT_KV as the canonical's parseInt(text, 10) reads it: Nothing when
 -- it holds no number.

@@ -14,10 +14,12 @@ module Httpjson
     currenttoken,
     fetchjson,
     fromenv,
+    jsspace,
     nakedurl,
     never,
     nowms,
     renewtime,
+    textnumber,
     uriescape,
     vaultrefof,
   )
@@ -25,7 +27,9 @@ where
 
 import Control.Exception (throwIO)
 import Control.Monad (when)
+import Data.Char (digitToInt, isDigit, isHexDigit, isOctDigit)
 import Data.IORef (IORef, readIORef, writeIORef)
+import Data.List (stripPrefix)
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Http (Response (..), nakedurl, uriescape)
@@ -33,6 +37,7 @@ import qualified Http
 import Json (Json (..))
 import qualified Json
 import Names (Name, VaultRef (..), vaultref)
+import Numeric (readInt)
 import Provider (Refuse, forced)
 import Providers (envtext, fail')
 
@@ -49,23 +54,79 @@ nowms = round . (1000 *) <$> getPOSIXTime
 never :: Integer
 never = 10 ^ (18 :: Int)
 
--- | When a logged-in token must be renewed, from its expiry in seconds -
--- a JSON number, or a string, as Azure IMDS sends it: now + max(seconds -
--- 60, 1). A missing or zero expiry means never renew.
-renewtime :: Maybe Json -> IO Integer
-renewtime expires =
-  case seconds of
-    value
-      | isNaN value || 0 >= value -> pure never
-      | otherwise -> do
-          at <- nowms
-          pure (at + round (1000 * max (value - 60) 1))
+-- | JavaScript's white space, which is not Unicode's: U+FEFF is in it, and
+-- U+0085 is not.
+--
+-- INTERNAL: the port's own tool reads VAULT_KV with it.
+jsspace :: Char -> Bool
+jsspace ch =
+  ('\t' <= ch && ch <= '\r')
+    || ('\x2000' <= ch && ch <= '\x200A')
+    || ch `elem` [' ', '\xA0', '\x1680', '\x2028', '\x2029', '\x202F', '\x205F', '\x3000', '\xFEFF']
+
+-- | Text as the canonical's Number() reads it: Nothing where it is no
+-- number there.
+textnumber :: String -> Maybe Double
+textnumber given = case dropWhile jsspace given of
+  "" -> Just 0
+  '0' : mark : text | Just (base, isbase) <- radixof mark ->
+    case readInt base isbase digitToInt text of
+      [(held, rest)] -> alone (fromRational (toRational held)) rest
+      _ -> Nothing
+  '-' : text -> negate <$> unsigned text
+  '+' : text -> unsigned text
+  text -> unsigned text
   where
+    alone value rest
+      | all jsspace rest = Just value
+      | otherwise = Nothing
+
+    unsigned text
+      | Just rest <- stripPrefix "Infinity" text = alone (1 / 0) rest
+      | null (whole ++ part) = Nothing
+      | otherwise = alone (read (whole ++ part ++ "e" ++ show (power - length part))) rest
+      where
+        (whole, pointed) = span isDigit text
+        (part, marked) = case pointed of
+          '.' : after -> span isDigit after
+          _ -> ("", pointed)
+        (power, rest) = exponentof marked
+
+-- | The base a literal's mark names, and the test for its digits.
+radixof :: Char -> Maybe (Integer, Char -> Bool)
+radixof mark
+  | elem mark "xX" = Just (16, isHexDigit)
+  | elem mark "oO" = Just (8, isOctDigit)
+  | elem mark "bB" = Just (2, (`elem` "01"))
+  | otherwise = Nothing
+
+-- | The exponent at the start of a text, 0 where there is none, and what
+-- follows it. It is held near a thousand million, since the language reads
+-- one past an Int as infinity whatever its sign.
+exponentof :: String -> (Int, String)
+exponentof text = case text of
+  mark : '-' : after | elem mark "eE" -> held negate after
+  mark : '+' : after | elem mark "eE" -> held id after
+  mark : after | elem mark "eE" -> held id after
+  _ -> (0, text)
+  where
+    held signed after = case span isDigit after of
+      ("", _) -> (0, text)
+      (digits, rest) -> (signed (fromInteger (min 1000000000 (read digits))), rest)
+
+-- | When a logged-in token must be renewed, from its expiry in seconds -
+-- a JSON number, or a string, as Azure IMDS sends it, read as the
+-- canonical's Number() reads it: now + max(seconds - 60, 1). A missing or
+-- zero expiry means never renew.
+renewtime :: Maybe Json -> IO Integer
+renewtime expires
+  | 0 < seconds && not (isInfinite wait) = (+ round wait) <$> nowms
+  | otherwise = pure never
+  where
+    wait = 1000 * max (seconds - 60) 1
     seconds = case expires of
       Just (JNum value) -> value
-      Just (JStr value) -> case reads value :: [(Double, String)] of
-        [(parsed, "")] -> parsed
-        _ -> 0
+      Just (JStr value) -> fromMaybe 0 (textnumber value)
       _ -> 0
 
 -- | One JSON round-trip's result: the status, and the parsed body.
