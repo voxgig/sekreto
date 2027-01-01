@@ -577,6 +577,11 @@ public final class Minivault {
     return null == value || value.isEmpty() ? MASTERKEY : value;
   }
 
+  /** A count of 0 is none given, as the canonical's {@code ||} reads it. */
+  private static int wantrounds(int asked, int otherwise) {
+    return 0 == asked ? otherwise : asked;
+  }
+
   /** How a vault handle is configured. */
   public static final class Options {
     String file;
@@ -780,7 +785,7 @@ public final class Minivault {
       this.file = opts.file;
       this.passphrase = opts.passphrase;
       this.keyid = checkid(wantkey(opts.key), "a vault needs a key id");
-      this.iterations = opts.iterations;
+      this.iterations = wantrounds(opts.iterations, ITERATIONS);
       this.create = opts.create;
     }
 
@@ -1019,7 +1024,7 @@ public final class Minivault {
                 root,
                 id,
                 want.passphrase,
-                null == want.iterations ? iterations : want.iterations,
+                null == want.iterations ? iterations : wantrounds(want.iterations, iterations),
                 ring,
                 meta));
 
@@ -1401,7 +1406,7 @@ public final class Minivault {
 
     // No existence check first: the check and the write would be two steps,
     // and `putnew` refuses an existing file in ONE.
-    putnew(opts.file, newvault(keyid, opts.passphrase, opts.iterations));
+    putnew(opts.file, newvault(keyid, opts.passphrase, wantrounds(opts.iterations, ITERATIONS)));
 
     return new Vault(opts);
   }

@@ -427,6 +427,9 @@ final case class GrantSpec(
 /** What a caller may ask of a `rekey`. */
 final case class RekeyOptions(iterations: Option[Int] = None)
 
+/** A count of 0 is none given, as the canonical's `||` reads it. */
+private def mvwantrounds(asked: Int, otherwise: Int): Int = if 0 == asked then otherwise else asked
+
 final case class VaultOptions(
     file: String,
     passphrase: String,
@@ -504,7 +507,7 @@ final class MiniVault private[plugins] (options: VaultOptions):
   private val thefile = options.file
   private val thekey = mvcheckid(Some(mvwantkey(options.key)), "a vault needs a key id")
   private var thephrase = options.passphrase
-  private val theiters = options.iterations
+  private val theiters = mvwantrounds(options.iterations, MINIVAULT_ITERATIONS)
   private val thecreate = options.create
 
   private var opened: Option[Opened] = None
@@ -661,7 +664,7 @@ final class MiniVault private[plugins] (options: VaultOptions):
         root,
         id,
         spec.passphrase,
-        spec.iterations.getOrElse(theiters),
+        mvwantrounds(spec.iterations.getOrElse(0), theiters),
         ListMap[String, Any]("v" -> FORMAT, "write" -> spec.write, "grants" -> grants),
         ListMap[String, Any](
           "v" -> FORMAT,
@@ -936,7 +939,8 @@ def createvault(options: VaultOptions): MiniVault =
 
   // No existence check first: the check and the write would be two steps,
   // and `mvputnew` refuses an existing file in ONE.
-  mvputnew(options.file, mvnewvault(keyid, options.passphrase, options.iterations))
+  val rounds = mvwantrounds(options.iterations, MINIVAULT_ITERATIONS)
+  mvputnew(options.file, mvnewvault(keyid, options.passphrase, rounds))
 
   MiniVault(options)
 

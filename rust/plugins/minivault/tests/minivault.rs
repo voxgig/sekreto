@@ -766,6 +766,35 @@ fn an_unusable_round_count_makes_no_vault() {
     );
 }
 
+// The count is read back off the file's bytes.
+#[test]
+fn a_count_of_zero_is_none_given() {
+    let made = vaultpath();
+    let asked = VaultOptions {
+        iterations: 0,
+        ..opts(&made, "", MASTER)
+    };
+    createvault(&asked).expect("createvault");
+    assert_eq!(210000, recordof(&made, "master").iters);
+
+    let opened = vaultpath();
+    let asked = VaultOptions {
+        iterations: 0,
+        create: true,
+        ..opts(&opened, "", MASTER)
+    };
+    openvault(&asked).expect("openvault").list().expect("list");
+    assert_eq!(210000, recordof(&opened, "master").iters);
+
+    let v = fresh();
+    let grant = GrantSpec {
+        iterations: 0,
+        ..grantof("ci", "ci-passphrase", &["api.token"], false)
+    };
+    v.grant(&grant).expect("grant");
+    assert_eq!(ROUNDS, recordof(v.file(), "ci").iters);
+}
+
 #[test]
 fn create_makes_the_file_only_when_asked() {
     let where_ = vaultpath();

@@ -950,6 +950,28 @@ void rekeykeepstheiterationcount() {
   same(recordof(file, "master").iters, 1500, "empty options");
 }
 
+// The count is read back off the file's bytes.
+void acountofzeroisnonegiven() {
+  const std::string made = vaultpath();
+  VaultOptions options = vaultopts(made, "", MASTER);
+  options.iterations = 0;
+  createvault(options);
+  same(recordof(made, "master").iters, 210000, "create");
+
+  const std::string opened = vaultpath();
+  options = vaultopts(opened, "", MASTER);
+  options.iterations = 0;
+  options.create = true;
+  openvault(options)->list();
+  same(recordof(opened, "master").iters, 210000, "a store that creates");
+
+  auto vault = fresh();
+  GrantSpec grant = grantof("ci", "ci-passphrase", {"api.token"}, false);
+  grant.iterations = 0;
+  vault->grant(grant);
+  same(recordof(vault->file(), "ci").iters, ROUNDS, "grant");
+}
+
 void rekeyrefusesbadarguments() {
   auto vault = fresh();
   vault->set("api.token", "tok01");
@@ -1225,6 +1247,7 @@ int main(int argc, char** argv) {
   testcase("emptykey", anemptykeymeansthemasterkey);
   testcase("createflag", createmakesthefileonlywhenasked);
   testcase("roundcount", anunusableroundcountmakesnovault);
+  testcase("zerocount", acountofzeroisnonegiven);
   testcase("longkeyid", akeyidlongerthantheformatallows);
   testcase("infocopy", theinfoacallergetscannotchangewhatthekeymaydo);
   testcase("revokedcached", arevokedkeystopsreading);

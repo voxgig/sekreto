@@ -647,6 +647,15 @@ class TestMiniVault(MiniVaultCase):
             createvault(asked(path, iterations))
             self.assertEqual(210000, keyrecords(path)[0]['iters'], repr(iterations))
 
+        opened = self.vaultpath()
+        openvault(asked(opened, 0, create=True)).list()
+        self.assertEqual(210000, keyrecords(opened)[0]['iters'], 'a store that creates')
+
+        granted = self.fresh()
+        granted.grant({'key': 'zero', 'passphrase': 'zero-pass', 'names': ['api.token'],
+                       'iterations': 0})
+        self.assertEqual(ROUNDS, recordof(granted.file, 'zero')['iters'], 'grant')
+
         for iterations, rounds in [(1, 1), (2, 2), (1000, 1000), (1000.0, 1000)]:
             path = self.vaultpath()
             createvault(asked(path, iterations))

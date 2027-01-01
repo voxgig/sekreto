@@ -864,6 +864,57 @@ internal static class MiniVaultSeam
                 "sekreto: minivault: unusable round count: -1", "grant");
         });
 
+        // The count is read back off the file's bytes.
+        Case("a typed count of zero is none given", () =>
+        {
+            string made = VaultPath();
+            MiniVault.CreateVault(new MiniVault.Options
+            {
+                File = made, Passphrase = MASTER, Iterations = 0,
+            });
+            Eq(RecordOf(made, "master")[2], "210000", "create");
+
+            string opened = VaultPath();
+            MiniVault.OpenVault(new MiniVault.Options
+            {
+                File = opened, Passphrase = MASTER, Iterations = 0, Create = true,
+            }).List();
+            Eq(RecordOf(opened, "master")[2], "210000", "a store that creates");
+
+            var vault = Fresh();
+            vault.Grant(new MiniVault.Grant
+            {
+                Key = "ci", Passphrase = "ci-phrase",
+                Names = new List<string> { "api.token" }, Iterations = 0,
+            });
+            Eq(RecordOf(vault.File(), "ci")[2], "1000", "grant");
+            Eq(RecordOf(vault.File(), "master")[2], "1000", "the handle's own");
+
+            foreach (var below in new[] { -1, int.MinValue })
+            {
+                var want = "sekreto: minivault: unusable round count: "
+                    + below.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string path = VaultPath();
+                var options = new MiniVault.Options
+                {
+                    File = path, Passphrase = MASTER, Iterations = below, Create = true,
+                };
+
+                Eq(Threw(() => MiniVault.CreateVault(options)), want, "create: " + below);
+                Eq(Threw(() => MiniVault.OpenVault(options).List()), want, "a store: " + below);
+                True(!File.Exists(path), "no file of " + below);
+                Eq(
+                    Threw(() => vault.Grant(new MiniVault.Grant
+                    {
+                        Key = "low", Passphrase = "low-phrase", Iterations = below,
+                    })),
+                    want, "grant: " + below);
+            }
+
+            Eq(KeyRecords(vault.File()).Select(record => record[0]), new[] { "master", "ci" },
+                "no key below zero");
+        });
+
         Case("create makes the file only when asked", () =>
         {
             string path = VaultPath();

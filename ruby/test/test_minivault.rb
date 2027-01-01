@@ -654,6 +654,15 @@ class TestMiniVault < Minitest::Test
       assert_equal 210_000, keyrecords(path)[0]['iters'], iterations.inspect
     end
 
+    opened = vaultpath
+    VoxgigSekreto.openvault(asked.call(opened, 0).merge('create' => true)).list
+    assert_equal 210_000, keyrecords(opened)[0]['iters'], 'a store that creates'
+
+    granted = fresh
+    granted.grant('key' => 'zero', 'passphrase' => 'zero-pass', 'names' => ['api.token'],
+                  'iterations' => 0)
+    assert_equal ROUNDS, recordof(granted.file, 'zero')['iters'], 'grant'
+
     [[1, 1], [2, 2], [1000, 1000], [1000.0, 1000]].each do |iterations, rounds|
       path = vaultpath
       VoxgigSekreto.createvault(asked.call(path, iterations))

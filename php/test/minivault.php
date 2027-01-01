@@ -718,6 +718,15 @@ testcase('aroundcountisawholenumberornonegiven', function (): void {
         same(210000, keyrecords($path)[0]['iters'], var_export($iterations, true));
     }
 
+    $opened = vaultpath();
+    openvault($asked($opened, 0) + ['create' => true])->list();
+    same(210000, keyrecords($opened)[0]['iters'], 'a store that creates');
+
+    $granted = fresh();
+    $granted->grant(['key' => 'zero', 'passphrase' => 'zero-pass', 'names' => ['api.token'],
+                     'iterations' => 0]);
+    same(ROUNDS, recordof($granted->file(), 'zero')['iters'], 'grant');
+
     foreach ([[1, 1], [2, 2], [1000, 1000], [1000.0, 1000]] as [$iterations, $rounds]) {
         $path = vaultpath();
         createvault($asked($path, $iterations));

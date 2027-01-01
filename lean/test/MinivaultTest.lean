@@ -661,6 +661,21 @@ def anunusableroundcountmakesnovault : IO Unit := do
   same "grant" "sekreto: minivault: unusable round count: 4294967295"
     (← refusal "grant" (vaultgrant v grant))
 
+-- The count is read back off the file's bytes.
+def acountofzeroisnonegiven : IO Unit := do
+  let made ← vaultpath
+  let _ ← createvault { vaultopts made "" master with iterations := 0 }
+  same "create" "210000" (toString (← recordof made "master").iters)
+
+  let opened ← vaultpath
+  let creates ← openvault { vaultopts opened "" master with iterations := 0, create := true }
+  let _ ← vaultlist creates
+  same "a store that creates" "210000" (toString (← recordof opened "master").iters)
+
+  let v ← fresh
+  vaultgrant v { grantof "ci" "ci-passphrase" ["api.token"] false with iterations := 0 }
+  same "grant" (toString rounds) (toString (← recordof v.file "ci").iters)
+
 def createmakesthefileonlywhenasked : IO Unit := do
   let where' ← vaultpath
 
@@ -935,6 +950,7 @@ def main (args : List String) : IO UInt32 := do
   testcase "emptykey" anemptykeymeansthemasterkey
   testcase "createflag" createmakesthefileonlywhenasked
   testcase "roundcount" anunusableroundcountmakesnovault
+  testcase "zerocount" acountofzeroisnonegiven
   testcase "longkeyid" akeyidlongerthantheformatallows
   testcase "infocopy" theinfoacallergetscannotchangewhatthekeymaydo
   testcase "revokedcached" arevokedkeystopsreading
