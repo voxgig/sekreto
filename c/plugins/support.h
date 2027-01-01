@@ -148,6 +148,16 @@ sek_err sek_runcmd(sek_pool *pool, char *const argv[], const char *command, cons
 #define SEK_NEVER 0x7fffffffffffffffll
 
 long long sek_renewtime(const sek_json *expires);
+
+/* Text as the canonical's Number() reads it: NaN where it is no number
+ * there. */
+double sek_textnumber(const char *text);
+
+/* INTERNAL: past the white space Number() trims, as the bytes of its UTF-8
+ * form. U+FEFF is in the set, and U+0085 is not. The port's own tool reads
+ * VAULT_KV with it. */
+const char *sek_pastspace(const char *text);
+
 long long sek_nowms(void);
 
 /* The `YYYYMMDDTHHMMSSZ` timestamp SigV4 wants, for now. */

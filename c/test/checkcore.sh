@@ -181,7 +181,7 @@ HMAC SHA256 PKCS5_PBKDF2_HMAC RAND_bytes"
 # called any of these would be a core that had a plugin linked into it.
 OURS="sek_http sek_fetch sek_fetchjson sek_uriescape sek_unbase64
 sek_sha256 sek_hmac_sha256 sek_sha256hex sek_hex sek_sigv4
-sek_runcmd sek_nowms sek_renewtime sek_awsnow
+sek_runcmd sek_nowms sek_renewtime sek_textnumber sek_pastspace sek_awsnow
 sek_tls_open sek_tls_read sek_tls_write sek_tls_close sek_tls_available
 sek_allplugins
 sek_plugin_hashicorp sek_plugin_boru sek_plugin_awssecrets sek_plugin_awsparams

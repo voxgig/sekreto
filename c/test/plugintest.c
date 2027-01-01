@@ -28,7 +28,9 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <float.h>
 #include <locale.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1125,6 +1127,7 @@ static const char *thecorearchiveneedsnoplugin(void) {
       "sek_http",     "sek_fetch",    "sek_fetchjson", "sek_sha256", "sek_hmac_sha256",
       "sek_sha256hex", "sek_hex",     "sek_sigv4",   "sek_uriescape", "sek_unbase64",
       "sek_runcmd",   "sek_nowms",    "sek_renewtime", "sek_awsnow",
+      "sek_textnumber", "sek_pastspace",
       "sek_tls_open", "sek_tls_read", "sek_tls_write", "sek_tls_close", "sek_tls_available",
       "sek_allplugins", "sek_plugin_hashicorp", "sek_plugin_doppler", NULL};
 
@@ -1403,6 +1406,218 @@ static const char *atextexpiryisawholenumberornone(void) {
   return NULL;
 }
 
+/* The seconds from now to a renew time: never, past, a count, or 1e30 for
+ * a time past any process. */
+static const char *leadof(const sek_json *value) {
+  long long at = sek_renewtime(value);
+  long long now = sek_nowms();
+
+  if (SEK_NEVER == at) {
+    return "never";
+  }
+  if (at <= now) {
+    return "past";
+  }
+
+  return 1000000000000ll <= at - now ? "1e30" : sek_fmt(POOL, "%lld", (at - now + 500) / 1000);
+}
+
+/* One row of a table, added to `apart` where the port parts from the
+ * canonical. A clock of whole milliseconds holds 1e30 as never. */
+static const char *rowapart(const char *apart, const char *label, const sek_json *value,
+                            const char *wanted) {
+  const char *got = leadof(value);
+
+  if (0 == strcmp(wanted, got) || (0 == strcmp("1e30", wanted) && 0 == strcmp("never", got))) {
+    return apart;
+  }
+
+  return sek_fmt(POOL, "%s%s%s: %s, not %s", apart, '\0' == *apart ? "" : "\n       ", label,
+                 wanted, got);
+}
+
+static const char *many(const char *before, char ch, int count, const char *after) {
+  char *run = (char *)malloc((size_t)count + 1);
+  const char *text;
+
+  if (NULL == run) {
+    return before;
+  }
+
+  memset(run, ch, (size_t)count);
+  run[count] = '\0';
+  text = sek_fmt(POOL, "%s%s%s", before, run, after);
+  free(run);
+
+  return text;
+}
+
+/* An expiry is read as the canonical's Number() reads it. Each row is a
+ * text and the seconds from now to its renew time there. */
+static const char *anexpiryisreadasnumberreadsit(void) {
+  static const char *EXPIRIES[][3] = {
+      {"plain", "3600", "3540"},
+      {"spaces", " 3600 ", "3540"},
+      {"tabnl", "\t3600\n", "3540"},
+      {"lead-nbsp", "\xc2\xa0" "3600", "3540"},
+      {"trail-ideosp", "3600\xe3\x80\x80", "3540"},
+      {"lead-feff", "\xef\xbb\xbf" "3600", "3540"},
+      {"lead-ls", "\xe2\x80\xa8" "3600", "3540"},
+      {"lead-nel", "\xc2\x85" "3600", "never"},
+      {"trail-nel", "3600\xc2\x85", "never"},
+      {"lead-zwsp", "\xe2\x80\x8b" "3600", "never"},
+      {"hex", "0x10", "1"},
+      {"hex-upper", "0X1F4", "440"},
+      {"hex-spaces", " 0x1F4 ", "440"},
+      {"octal", "0o1750", "940"},
+      {"binary", "0b1111101000", "940"},
+      {"hex-neg", "-0x10", "never"},
+      {"hex-plus", "+0x10", "never"},
+      {"hex-empty", "0x", "never"},
+      {"hex-float", "0x1p10", "never"},
+      {"octal-bad", "0o8", "never"},
+      {"binary-bad", "0b2", "never"},
+      {"exp", "1e3", "940"},
+      {"exp-upper", "1E3", "940"},
+      {"exp-plus", "1e+3", "940"},
+      {"exp-neg", "1e-3", "1"},
+      {"exp-empty", "1e", "never"},
+      {"exp-only", "e3", "never"},
+      {"point-lead", ".5e4", "4940"},
+      {"point-trail", "5000.", "4940"},
+      {"point-trail-exp", "5.e3", "4940"},
+      {"point-only", ".", "never"},
+      {"half", "0.5", "1"},
+      {"plus", "+3600", "3540"},
+      {"minus", "-3600", "never"},
+      {"plus-only", "+", "never"},
+      {"plus-space", "+ 3600", "never"},
+      {"two-signs", "--3600", "never"},
+      {"infinity", "Infinity", "never"},
+      {"plus-infinity", "+Infinity", "never"},
+      {"minus-infinity", "-Infinity", "never"},
+      {"infinity-lower", "infinity", "never"},
+      {"inf", "inf", "never"},
+      {"nan-lower", "nan", "never"},
+      {"nan", "NaN", "never"},
+      {"underscore", "1_000", "never"},
+      {"suffix-d", "1000d", "never"},
+      {"suffix-f", "1000f", "never"},
+      {"suffix-n", "1000n", "never"},
+      {"suffix-l", "1000L", "never"},
+      {"arabic-digits", "\xd9\xa1\xd9\xa0\xd9\xa0\xd9\xa0", "never"},
+      {"fullwidth-digits", "\xef\xbc\x91\xef\xbc\x90\xef\xbc\x90\xef\xbc\x90", "never"},
+      {"empty", "", "never"},
+      {"blank", "   ", "never"},
+      {"comma-group", "1,000", "never"},
+      {"comma-point", "1000,5", "never"},
+      {"trailing-text", "3600abc", "never"},
+      {"inner-space", "36 00", "never"},
+      {"huge-exp", "1e400", "never"},
+      {"big", "1e30", "1e30"},
+      {"big-digits", "1000000000000000000000000000000", "1e30"},
+      {"lead-zeros", "00500", "440"},
+      {"zero", "0", "never"},
+      {"neg-zero", "-0", "never"},
+      {"true-text", "true", "never"},
+      {"null-text", "null", "never"},
+  };
+  static const struct {
+    const char *label;
+    double seconds;
+    const char *wanted;
+  } NUMBERS[] = {
+      {"num-3600", 3600, "3540"},     {"num-1.5", 1.5, "1"},
+      {"num-60.25", 60.25, "1"},      {"num-1e30", 1e30, "1e30"},
+      {"num-0", 0, "never"},          {"num-negzero", -0.0, "never"},
+      {"num-neg", -5, "never"},       {"num-inf", HUGE_VAL, "never"},
+      {"num-neginf", -HUGE_VAL, "never"}, {"num-nan", NAN, "never"},
+      {"num-max", DBL_MAX, "1e30"},   {"num-least", 4.9e-324, "1"},
+      {"num-llong", 9223372036854775807.0, "1e30"},
+      {"num-llong-ms", 9223372036854775.0, "1e30"},
+      {"num-past-llong-ms", 9223372036854776.0, "1e30"},
+  };
+  const char *texts[][3] = {
+      {"a thousand digits", many("", '9', 1000, ""), "never"},
+      {"a thousand digits below zero", many("-", '9', 1000, ""), "never"},
+      {"a thousand hex digits", many("0x", 'f', 1000, ""), "never"},
+      {"256 hex digits", many("0x", 'f', 256, ""), "never"},
+      {"255 hex digits", many("0x", 'f', 255, ""), "1e30"},
+      {"a thousand zeros in hex", many("0x", '0', 1000, "1f4"), "440"},
+      {"an exponent of a thousand digits", many("1e", '9', 1000, ""), "never"},
+      {"an exponent of a thousand digits below zero", many("1e-", '9', 1000, ""), "never"},
+      {"a thousand zeros after the point", many("0.", '0', 1000, "36e1004"), "3540"},
+      {"a thousand zeros before it", many("36", '0', 1000, "e-998"), "3540"},
+      {"the largest double", "1.7976931348623157e308", "1e30"},
+      {"past the largest double", "1.7976931348623159e308", "never"},
+      {"the least double", "4.9e-324", "1"},
+      {"below the least double", "2e-324", "never"},
+      {"the largest long long", "9223372036854775807", "1e30"},
+      {"past the largest long long", "9223372036854775808", "1e30"},
+      {"a byte that is not UTF-8", "3600\xff", "never"},
+      {"a cut character", "3600\xe3\x80", "never"},
+  };
+  const char *apart = "";
+  size_t index;
+
+  for (index = 0; index < sizeof(EXPIRIES) / sizeof(EXPIRIES[0]); index++) {
+    apart = rowapart(apart, EXPIRIES[index][0], sek_json_str(POOL, EXPIRIES[index][1]),
+                     EXPIRIES[index][2]);
+  }
+  for (index = 0; index < sizeof(texts) / sizeof(texts[0]); index++) {
+    apart = rowapart(apart, texts[index][0], sek_json_str(POOL, texts[index][1]), texts[index][2]);
+  }
+  for (index = 0; index < sizeof(NUMBERS) / sizeof(NUMBERS[0]); index++) {
+    sek_json *value = sek_json_num(POOL, NUMBERS[index].seconds);
+    apart = rowapart(apart, NUMBERS[index].label, value, NUMBERS[index].wanted);
+  }
+
+  return '\0' == *apart ? NULL : apart;
+}
+
+/* The language has no whole number of any size, so the port rounds a
+ * literal in another radix itself: once, half to even. */
+static const char *aliteralinanotherradixisroundedonce(void) {
+  const struct {
+    const char *text;
+    double value;
+  } ROWS[] = {
+      {"0x1fffffffffffff", 9007199254740991.0},
+      {"0x20000000000001", 9007199254740992.0},
+      {"0x20000000000003", 9007199254740996.0},
+      {"0x3fffffffffffff", 18014398509481984.0},
+      {"0x8000000000000400", 9223372036854775808.0},
+      {"0x8000000000000401", 9223372036854777856.0},
+      {"0x800000000000040000000000", 39614081257132168796771975168.0},
+      {"0x800000000000040000000001", 39614081257132177592864997376.0},
+      {"0o400000000000000001", 9007199254740992.0},
+      {"0o400000000000000003", 9007199254740996.0},
+      {many("0xfffffffffffff8", '0', 242, ""), DBL_MAX},
+      {many("0xfffffffffffffc", '0', 242, ""), HUGE_VAL},
+      {many("0b", '1', 1024, ""), HUGE_VAL},
+  };
+  static const char *NONE[] = {
+      "0x", "0x-1", "-0x10", "+0x10", "0x1g", "0b102", "0o8", "0x\xef\xbc\x91",
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(ROWS) / sizeof(ROWS[0]); index++) {
+    double got = sek_textnumber(ROWS[index].text);
+    if (ROWS[index].value != got) {
+      return sek_fmt(POOL, "%s: wanted %.17g, got %.17g", ROWS[index].text, ROWS[index].value, got);
+    }
+  }
+
+  for (index = 0; index < sizeof(NONE) / sizeof(NONE[0]); index++) {
+    double got = sek_textnumber(NONE[index]);
+    if (got == got) {
+      return sek_fmt(POOL, "%s was read as %.17g", NONE[index], got);
+    }
+  }
+
+  return NULL;
+}
+
 /* The reader takes JSON's numbers and no others: what JSON.parse refuses
  * is refused here, alone and inside a store's answer. */
 static const char *anumberthatisnotjsonsisrefused(void) {
@@ -1503,6 +1718,8 @@ int main(int argc, char **argv) {
   runcase("numbers", anumberisjsonsinanylocale);
   runcase("grammar", anumberthatisnotjsonsisrefused);
   runcase("textexpiry", atextexpiryisawholenumberornone);
+  runcase("numberexpiry", anexpiryisreadasnumberreadsit);
+  runcase("radixrounding", aliteralinanotherradixisroundedonce);
   runcase("roundsread", adocumentsroundcountisacountornone);
 
   printf("\n%d passed, %d failed\n", PASSCOUNT, FAILCOUNT);
