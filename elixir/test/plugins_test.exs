@@ -889,7 +889,12 @@ numberexpiry = fn ->
     {"num-1.5", {:num, 1.5}, "1"},
     {"num-1e30", {:num, 1.0e30}, "1e30"},
     {"num-0", {:num, 0}, "never"},
-    {"num-neg", {:num, -5}, "never"}
+    {"num-neg", {:num, -5}, "never"},
+    {"num-max", {:num, 1.7976931348623157e308}, "1e30"},
+    {"num-least", {:num, 5.0e-324}, "1"},
+    {"num-1e16", {:num, 1.0e16}, "1e30"},
+    {"num-whole", {:num, 9_007_199_254_740_993}, "1e30"},
+    {"num-negzero", {:num, -0.0}, "never"}
   ]
 
   lead = fn value ->
@@ -928,6 +933,14 @@ numberexpiry = fn ->
   tiny = lead.({:str, "1e-" <> nines})
   PluginsTest.same("never", tiny, "an exponent of a thousand digits below zero")
   PluginsTest.same("never", lead.({:str, "3600" <> <<0xFF>>}), "a byte that is not UTF-8")
+  PluginsTest.same("never", lead.({:str, "1.7976931348623159e308"}), "past the largest float")
+  PluginsTest.same("never", lead.({:str, "0x" <> String.duplicate("f", 256)}), "256 hex digits")
+
+  # In milliseconds these are past a float in the canonical, which is
+  # never there.
+  for text <- ["1.7976931348623157e308", "0x" <> String.duplicate("f", 255)] do
+    PluginsTest.same(true, lead.({:str, text}) in ["1e30", "never"], "near the largest float")
+  end
   PluginsTest.same("1e30", lead.({:num, Integer.pow(10, 400)}), "a whole number of 400 digits")
 end
 

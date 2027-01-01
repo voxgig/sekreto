@@ -735,6 +735,17 @@ testcase('an expiry is read as Number() reads it', function()
   end
   same(lead('-' .. string.rep('9', 1000)), 'never', 'a thousand digits below zero')
   same(lead('0.' .. string.rep('0', 1000) .. '36e1004'), '3540', 'a thousand zeros after the point')
+  same(lead('36' .. string.rep('0', 1000) .. 'e-998'), '3540', 'a thousand zeros before it')
+  same(lead('1e-' .. string.rep('9', 1000)), 'never', 'an exponent of a thousand digits below zero')
+  same(lead('1.7976931348623159e308'), 'never', 'past the largest float')
+  same(lead('0x' .. string.rep('f', 256)), 'never', '256 hex digits')
+
+  -- In milliseconds these are past a float in the canonical, which is
+  -- never there.
+  for _, text in ipairs({ '1.7976931348623157e308', '0x' .. string.rep('f', 255) }) do
+    local got = lead(text)
+    same('1e30' == got or 'never' == got, true, 'a lifetime near the largest float')
+  end
   same(lead('3600\xFF'), 'never', 'a byte that is not UTF-8')
 end)
 

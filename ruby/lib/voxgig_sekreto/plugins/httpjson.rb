@@ -46,9 +46,14 @@ module VoxgigSekreto
     "\u202F", "\u205F", "\u3000", "\uFEFF"
   ].map(&:b).freeze
 
-  DECIMAL = /\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/n
+  DECIMAL = /\A([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?)([0-9]+))?\z/n
   RADIXED = /\A0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)\z/n
   RADIXES = { 'x' => 16, 'o' => 8, 'b' => 2 }.freeze
+
+  # From PASTFLOAT on a number rounds to no Float, and down to LEASTHALF
+  # it rounds to zero.
+  PASTFLOAT = (2**1024) - (2**970)
+  LEASTHALF = Rational(1, 2**1075)
 
   module_function
 
@@ -77,7 +82,36 @@ module VoxgigSekreto
   end
 
   def wholefloat(whole)
-    1024 < whole.bit_length ? Float::INFINITY : whole.to_f
+    return whole.to_f if whole.abs < PASTFLOAT
+
+    whole.negative? ? -Float::INFINITY : Float::INFINITY
+  end
+
+  # A decimal's digits as a Float. `to_f` warns of a number past a Float
+  # or below the least one, so it is handed neither. The digits go to it
+  # as a digit, a point, the digits that can move the rounding and a power
+  # of ten, and one last digit stands for the rest.
+  def decimalfloat(whole, part, exponent)
+    digits = whole + part
+    mantissa = digits.sub(/\A0+/n, '')
+    return 0.0 if mantissa.empty?
+
+    lead = exponent + whole.bytesize - (digits.bytesize - mantissa.bytesize) - 1
+    return Float::INFINITY if 308 < lead
+    return 0.0 if lead < -324
+
+    rest = mantissa.byteslice(1..)
+    if 800 < rest.bytesize
+      rest = rest.byteslice(0, 800) + (rest.byteslice(800..).match?(/[1-9]/n) ? '1' : '0')
+    end
+
+    if 308 == lead || -324 == lead
+      value = Rational((mantissa[0] + rest).to_i, 10**rest.bytesize) * (10**lead)
+      return Float::INFINITY if PASTFLOAT <= value
+      return 0.0 if value <= LEASTHALF
+    end
+
+    "#{mantissa[0]}.#{rest}0e#{lead}".to_f
   end
 
   # Text as the canonical's Number() reads it: NaN where it is no number
@@ -87,6 +121,7 @@ module VoxgigSekreto
     from = spaceend(bytes)
     literal = bytes.byteslice(from, spacestart(bytes, from) - from)
     return 0.0 if literal.empty?
+
     if RADIXED.match?(literal)
       return wholefloat(literal.byteslice(2..).to_i(RADIXES[literal[1].downcase]))
     end
@@ -94,10 +129,16 @@ module VoxgigSekreto
     sign = literal.start_with?('-') ? -1.0 : 1.0
     literal = literal.byteslice(1..) if literal.start_with?('+', '-')
     return sign * Float::INFINITY if 'Infinity' == literal
-    return Float::NAN unless DECIMAL.match?(literal)
 
-    # `to_f` stops at a point that no digit follows.
-    sign * literal.sub(/\.(?=[eE]|\z)/n, '').to_f
+    whole, part, powersign, power = DECIMAL.match(literal)&.captures
+    part ||= ''
+    return Float::NAN if whole.nil? || (whole.empty? && part.empty?)
+
+    # An exponent this long is past a Float's range, whatever it holds.
+    power = (power || '0').sub(/\A0+/n, '')
+    exponent = 9 < power.bytesize ? 999_999_999 : power.to_i
+
+    sign * decimalfloat(whole, part, '-' == powersign ? -exponent : exponent)
   end
 
   # An expiry in seconds, as the canonical's Number() reads it. NaN is no

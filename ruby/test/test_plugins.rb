@@ -435,10 +435,28 @@ class TestPlugins < Minitest::Test
       ['num-0', 0, 'never'], ['num-neg', -5, 'never'], ['num-inf', Float::INFINITY, 'never']
     ]
     apart = (EXPIRIES + numbers).reject { |_label, value, wanted| wanted == lead.call(value) }
-    assert_equal [], apart.map { |label, value, wanted| "#{label}: #{wanted}, not #{lead.call(value)}" }
+    apart = apart.map { |label, value, wanted| "#{label}: #{wanted}, not #{lead.call(value)}" }
+    assert_equal [], apart
 
     ['9' * 1000, '0x' + ('f' * 1000), '1e' + ('9' * 1000), '-' + ('9' * 1000)].each do |text|
       refute_equal 'past', lead.call(text), 'a text of a thousand characters'
+    end
+    zeros = '0' * 1000
+    assert_equal '3540', lead.call("0.#{zeros}36e1004"), 'a thousand zeros after the point'
+    assert_equal '3540', lead.call("36#{zeros}e-998"), 'a thousand zeros before it'
+    assert_equal 'never', lead.call('1e-' + ('9' * 1000))
+    assert_equal 'never', lead.call('1.7976931348623159e308'), 'past the largest float'
+    assert_equal 'never', lead.call('0x' + ('f' * 256))
+    assert_equal '1', lead.call('4.9e-324'), 'the least float'
+    assert_equal '1', lead.call('2.5e-324'), 'what rounds up to the least float'
+    assert_equal 'never', lead.call('2.4e-324'), 'what rounds down to zero'
+    assert_equal 'never', lead.call('2e-324'), 'below the least float'
+    assert_equal 'never', lead.call('1e-400'), 'far below it'
+
+    # In milliseconds these are past a float in the canonical, which is
+    # never there.
+    ['1.7976931348623157e308', '0x' + ('f' * 255)].each do |text|
+      assert_includes %w[1e30 never], lead.call(text)
     end
     assert_equal 'never', lead.call(10**400)
     assert_equal 'never', lead.call(-(10**400))

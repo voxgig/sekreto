@@ -113,7 +113,7 @@ function M.decimal(whole, part, power)
   local exponent = 0
 
   if nil ~= digits then
-    -- Past nine digits every exponent is past a double's range.
+    -- An exponent this long is past a double's range, whatever it holds.
     exponent = 9 < #digits and 999999999 or (tonumber(digits) or 0)
     exponent = '-' == sign and -exponent or exponent
   end

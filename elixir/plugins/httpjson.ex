@@ -127,7 +127,7 @@ defmodule Sekreto.Plugins.Httpjson do
     cond do
       not Enum.all?(:binary.bin_to_list(digits), &radixdigit?(&1, base)) -> :nan
       "" == kept -> 0
-      # More digits than any float has bits.
+      # A run this long is past a float in any radix.
       1100 < byte_size(kept) -> :infinity
       true -> bounded(String.to_integer(kept, base))
     end
@@ -186,15 +186,14 @@ defmodule Sekreto.Plugins.Httpjson do
 
   defp exponent(_other), do: :nan
 
-  # Past eighteen digits every exponent is past a float's range.
+  # An exponent this long is past a float's range, whatever it holds.
   defp exponentsize(""), do: 0
   defp exponentsize(kept) when 18 < byte_size(kept), do: 1_000_000_000_000_000_000
   defp exponentsize(kept), do: String.to_integer(kept)
 
-  # The digits as one digit, a point, the rest and a power of ten, which
-  # is the one form :erlang.binary_to_float reads. Past 800 digits a
-  # single digit stands for all that follow: none of them can move the
-  # rounding further than that.
+  # The digits as a digit, a point, the digits that can move the rounding
+  # and a power of ten, which is the one form :erlang.binary_to_float
+  # reads. One last digit stands for the rest.
   defp scaled(sign, whole, part, power) do
     digits = whole <> part
     mantissa = String.trim_leading(digits, "0")
@@ -248,9 +247,15 @@ defmodule Sekreto.Plugins.Httpjson do
     if not is_number(seconds) or 0 >= seconds do
       never()
     else
-      System.system_time(:millisecond) + trunc(max(seconds - 60, 1.0) * 1000)
+      System.system_time(:millisecond) + waitms(seconds)
     end
   end
+
+  # The VM raises past a float's range, which a long lifetime times 1000
+  # is, so a long one is counted in whole numbers.
+  defp waitms(seconds) when is_integer(seconds), do: max(seconds - 60, 1) * 1000
+  defp waitms(seconds) when 1.0e15 < seconds, do: (trunc(seconds) - 60) * 1000
+  defp waitms(seconds), do: trunc(max(seconds - 60, 1.0) * 1000)
 
   @doc """
   Is this token cell due for renewal? A cell holding no token has never

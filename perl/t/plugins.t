@@ -450,7 +450,7 @@ subtest 'a text expiry is a whole number or none' => sub {
 subtest 'an expiry is read as Number() reads it' => sub {
     require Voxgig::Sekreto::Plugins::Httpjson;
 
-    plan tests => 6;
+    plan tests => 13;
 
     my $inf  = 9**9**9;
     my $lead = sub {
@@ -546,6 +546,19 @@ subtest 'an expiry is read as Number() reads it' => sub {
         isnt( $lead->($text), 'past', 'a text of a thousand characters' );
     }
     is( $lead->( '-' . ( '9' x 1000 ) ), 'never', 'a thousand digits below zero' );
+
+    my $zeros = '0' x 1000;
+    is( $lead->( '0.' . $zeros . '36e1004' ), '3540',  'a thousand zeros after the point' );
+    is( $lead->( '36' . $zeros . 'e-998' ),   '3540',  'a thousand zeros before it' );
+    is( $lead->( '1e-' . ( '9' x 1000 ) ),    'never', 'an exponent of a thousand digits below zero' );
+    is( $lead->('1.7976931348623159e308'),    'never', 'past the largest float' );
+    is( $lead->( '0x' . ( 'f' x 256 ) ),      'never', '256 hex digits' );
+
+    # In milliseconds these are past a float in the canonical, which is
+    # never there.
+    for my $text ( '1.7976931348623157e308', '0x' . ( 'f' x 255 ) ) {
+        like( $lead->($text), qr/\A(?:1e30|never)\z/, 'a lifetime near the largest float' );
+    }
     is( $lead->("3600\xFF"),             'never', 'a byte that is not UTF-8' );
 };
 

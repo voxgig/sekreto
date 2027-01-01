@@ -566,6 +566,19 @@ testcase('anexpiryisreadasnumberreadsit', function (): void {
         same(true, 'past' !== $lead($text), 'a text of a thousand characters');
     }
     same('never', $lead('-' . str_repeat('9', 1000)), 'a thousand digits below zero');
+
+    $zeros = str_repeat('0', 1000);
+    same('3540', $lead('0.' . $zeros . '36e1004'), 'a thousand zeros after the point');
+    same('3540', $lead('36' . $zeros . 'e-998'), 'a thousand zeros before it');
+    same('never', $lead('1e-' . str_repeat('9', 1000)), 'an exponent of a thousand digits below zero');
+    same('never', $lead('1.7976931348623159e308'), 'past the largest float');
+    same('never', $lead('0x' . str_repeat('f', 256)), '256 hex digits');
+
+    // In milliseconds these are past a float in the canonical, which is
+    // never there.
+    foreach (['1.7976931348623157e308', '0x' . str_repeat('f', 255)] as $text) {
+        same(true, in_array($lead($text), ['1e30', 'never'], true), 'a lifetime near the largest float');
+    }
     same('never', $lead("3600\xFF"), 'a byte that is not UTF-8');
 });
 

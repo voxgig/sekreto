@@ -383,6 +383,18 @@ class TestPlugins(unittest.TestCase):
         for text in ('9' * 1000, '0x' + 'f' * 1000, '1e' + '9' * 1000, '-' + '9' * 1000):
             self.assertNotEqual('past', lead(text), 'a text of a thousand characters')
 
+        zeros = '0' * 1000
+        self.assertEqual('3540', lead('0.' + zeros + '36e1004'), 'a thousand zeros after the point')
+        self.assertEqual('3540', lead('36' + zeros + 'e-998'), 'a thousand zeros before it')
+        self.assertEqual('never', lead('1e-' + '9' * 1000))
+        self.assertEqual('never', lead('1.7976931348623159e308'), 'past the largest float')
+        self.assertEqual('never', lead('0x' + 'f' * 256))
+
+        # In milliseconds these are past a float in the canonical, which is
+        # never there.
+        for text in ('1.7976931348623157e308', '0x' + 'f' * 255):
+            self.assertIn(lead(text), ('1e30', 'never'))
+
         # json.loads reads a whole number of any length as an int.
         self.assertEqual('never', lead(10 ** 400))
         self.assertEqual('never', lead(-10 ** 400))
