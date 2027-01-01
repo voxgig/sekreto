@@ -47,6 +47,23 @@ ROWS = [
     ('badlone', '', 'bad.lone', 'FFFD FFFD FFFD 7A'),
 ]
 
+# A label of the child's own rows, and the answer's code points. Each puts
+# a mapping in place of `os.environ`, or a value into it, as a program's
+# tests do, and API_TOKEN and API are really set.
+PATCHED = [
+    ('held', '62 79 20 70 61 74 63 68'),
+    ('held, past ASCII', '74 6F 6B 2D E9'),
+    ('held under a name past ASCII', '62 79 20 70 61 74 63 68'),
+    ('held, the same as the variable', '73 68 6F 72 74'),
+    ('held, empty', ''),
+    ('not held', 'miss'),
+    ('a number', '35'),
+    ('bytes', '62 27 73 68 6F 72 74 27'),
+    ('a copy', '74 6F 6B 2D E9 2603 1F600'),
+    ('put in', '70 75 74 2D E9'),
+    ('taken out', 'miss'),
+]
+
 # Names no variable has. The reader answers them as `os.environ` does.
 ODD = ['', 'EQ_TOKEN=a', 'API_TOKEN=', 'API_TOKEN\x00', 'API_TOKEN\ud800', '=', 'API_TOKE']
 
@@ -66,6 +83,7 @@ OTHERS = ['en_US.ISO-8859-1', 'de_DE.ISO-8859-1', 'en_US.iso88591', 'fr_FR.ISO-8
 
 CHILD = r'''
 import json, os, sys
+from unittest import mock
 from voxgig_sekreto import Sekreto
 from voxgig_sekreto.providers import _environ
 
@@ -84,6 +102,14 @@ def answer(read, name):
     except Exception as err:
         return 'raised ' + type(err).__name__
 
+def patched(mapping, name, prefix=''):
+    with mock.patch('os.environ', mapping):
+        return ask(prefix, name)
+
+def put(mapping, name, **kept):
+    with mock.patch.dict(os.environ, mapping, **kept):
+        return ask('', name)
+
 out = ['encoding\t' + sys.getfilesystemencoding()]
 for label, prefix, name, _ in json.loads(sys.argv[1]):
     try:
@@ -97,6 +123,20 @@ out.append('big\tmiss' if big is None else
 out.append('odd\t%d' % sum(
     1 for odd in json.loads(sys.argv[2])
     if answer(_environ.get, odd) != answer(os.environ.get, odd)))
+for label, given in [
+    ('held', patched({'API_TOKEN': 'by patch'}, 'api.token')),
+    ('held, past ASCII', patched({'API_TOKEN': 'tok-\u00e9'}, 'api.token')),
+    ('held under a name past ASCII', patched({'\u00c9_API': 'by patch'}, 'api', '\u00c9_')),
+    ('held, the same as the variable', patched({'API': 'short'}, 'api')),
+    ('held, empty', patched({'API_TOKEN': ''}, 'api.token')),
+    ('not held', patched({'OTHER': 'by patch'}, 'api.token')),
+    ('a number', patched({'API_TOKEN': 5}, 'api.token')),
+    ('bytes', patched({'API': b'short'}, 'api')),
+    ('a copy', patched(dict(os.environ), 'api.token')),
+    ('put in', put({'API_TOKEN': os.fsdecode('put-\u00e9'.encode('utf-8'))}, 'api.token')),
+    ('taken out', put({'OTHER': 'by patch'}, 'api.token', clear=True)),
+]:
+    out.append(label + '\t' + points(given))
 sys.stdout.buffer.write(('\n'.join(out) + '\n').encode('ascii'))
 '''
 
@@ -137,6 +177,7 @@ class TestEnv(unittest.TestCase):
             self.assertEqual(lines.get(label), want, label)
         self.assertEqual(lines.get('big'), 'n=%d x=%d last=E9' % (bigsize + 1, bigsize), 'big')
         self.assertEqual(lines.get('odd'), '0', 'odd')
+        self.assertEqual([(label, lines.get(label)) for label, _ in PATCHED], PATCHED)
 
     def test_every_setting_reads_the_same(self):
         for name, setting in SETTINGS:

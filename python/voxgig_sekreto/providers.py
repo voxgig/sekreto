@@ -46,19 +46,23 @@ class _Environ:
 
     Python decodes the environment by the locale, and turns a byte that is
     no text there into a lone surrogate. This reads the bytes where the
-    platform keeps them, and replaces such a byte as the canonical does."""
+    platform keeps them, and replaces such a byte as the canonical does.
+    The bytes stand only for what `os.environ` itself read from them: a
+    mapping that a program puts in its place answers for itself."""
 
     def get(self, name, default=None):
-        if not os.supports_bytes_environ or not isinstance(name, str):
-            return os.environ.get(name, default)
+        if os.supports_bytes_environ and isinstance(name, str):
+            try:
+                key = name.encode('utf-8')
+                held = os.environ.get(os.fsdecode(key))
+                value = os.environb.get(key)
+                if isinstance(held, str) and os.fsencode(held) == value:
+                    return value.decode('utf-8', 'replace')
+            except UnicodeError:
+                # A name or a value that no variable here can have.
+                pass
 
-        try:
-            key = name.encode('utf-8')
-        except UnicodeEncodeError:
-            return os.environ.get(name, default)
-
-        value = os.environb.get(key)
-        return default if value is None else value.decode('utf-8', 'replace')
+        return os.environ.get(name, default)
 
 
 _environ = _Environ()
