@@ -36,6 +36,7 @@ defmodule Sekreto.Plugins.Http do
   """
 
   alias Sekreto.Error
+  alias Sekreto.Providers
 
   # How long any single vault round-trip may take before the store is
   # treated as unreachable. Ports carry the same bound, and it covers the
@@ -90,23 +91,22 @@ defmodule Sekreto.Plugins.Http do
   end
 
   @doc "Percent-decode, and nothing else: `+` stays `+`, as on the wire."
-  def uridecode(text), do: uridecode(text, [])
+  def uridecode(text) do
+    decoded = if not (text =~ ~r/%(?![0-9A-Fa-f]{2})/), do: uridecode(text, [])
+
+    if nil == decoded or not String.valid?(decoded) do
+      raise Error, message: "sekreto: sigv4: malformed escape in the query"
+    end
+
+    decoded
+  end
 
   defp uridecode(<<>>, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
 
-  defp uridecode(<<?%, hi, lo, rest::binary>> = text, acc) do
-    case Integer.parse(<<hi, lo>>, 16) do
-      {code, ""} ->
-        uridecode(rest, [<<code>> | acc])
+  defp uridecode(<<?%, digits::binary-size(2), rest::binary>>, acc),
+    do: uridecode(rest, [String.to_integer(digits, 16) | acc])
 
-      # A stray % is kept as-is, the way a browser would.
-      _other ->
-        <<head, more::binary>> = text
-        uridecode(more, [<<head>> | acc])
-    end
-  end
-
-  defp uridecode(<<head, rest::binary>>, acc), do: uridecode(rest, [<<head>> | acc])
+  defp uridecode(<<head, rest::binary>>, acc), do: uridecode(rest, [head | acc])
 
   @doc """
   The `host` header value for a URL: the WHATWG `URL.host` - hostname
@@ -212,10 +212,13 @@ defmodule Sekreto.Plugins.Http do
   def fetch(method, url, headers \\ [], body \\ nil) do
     deadline = now() + @timeout
 
-    {scheme, authority, rawpath, rawquery} = urlparts(url)
+    {scheme, _authority, rawpath, rawquery} = urlparts(url)
     tls = "https://" == scheme
 
-    {host, port} = hostport(authority, tls)
+    # The bare host - brackets stripped - is what is dialled and what the
+    # certificate is checked against.
+    {host, port} = Providers.splitaddr(bare(url))
+    host = host |> String.trim_leading("[") |> String.trim_trailing("]")
 
     path = if "" == rawpath, do: "/", else: rawpath
     target = if "" == rawquery, do: path, else: path <> "?" <> rawquery
@@ -232,7 +235,9 @@ defmodule Sekreto.Plugins.Http do
       "\r\n",
       "Accept: application/json\r\n",
       "Connection: close\r\n",
-      Enum.map(headers, fn {key, value} -> [key, ": ", value, "\r\n"] end),
+      Enum.map(headers, fn {key, value} ->
+        [key, ": ", headervalue(key, to_string(value), url), "\r\n"]
+      end),
       if(nil == body, do: [], else: ["Content-Length: ", Integer.to_string(byte_size(body)), "\r\n"]),
       "\r\n",
       body || ""
@@ -251,6 +256,38 @@ defmodule Sekreto.Plugins.Http do
 
   # ------------------------------------------------------------- the wire
 
+  defguardp blank(char) when char in [?\t, ?\n, ?\r, ?\s]
+
+  # A header's value as it is sent, without the blanks at its ends. Refused
+  # where it is not printable ASCII.
+  defp headervalue(key, <<char, rest::binary>>, url) when blank(char),
+    do: headervalue(key, rest, url)
+
+  defp headervalue(key, value, url) do
+    sent = binary_part(value, 0, solid(value, byte_size(value)))
+
+    if not printable?(sent) do
+      raise Error,
+        message:
+          "sekreto: cannot send the #{key} header to #{bare(url)}: " <>
+            "it holds a character that no header can carry"
+    end
+
+    sent
+  end
+
+  # How much of the value stands before the blanks at its end.
+  defp solid(_value, 0), do: 0
+
+  defp solid(value, size) do
+    if blank(:binary.at(value, size - 1)), do: solid(value, size - 1), else: size
+  end
+
+  defp printable?(<<char, rest::binary>>) when char in ?\s..?~ or ?\t == char,
+    do: printable?(rest)
+
+  defp printable?(rest), do: "" == rest
+
   defp now, do: System.monotonic_time(:millisecond)
 
   defp left(url, deadline) do
@@ -265,54 +302,8 @@ defmodule Sekreto.Plugins.Http do
 
   defp reason(why) when is_binary(why), do: why
   defp reason(why) when is_atom(why), do: to_string(:inet.format_error(why))
+  defp reason({:tls_alert, {name, _text}}), do: "TLS alert: " <> to_string(name)
   defp reason(why), do: inspect(why)
-
-  # The authority, split by hand. The port is found by a REVERSE search for
-  # `:` so that an IPv6 literal's own colons are not read as one; the bare
-  # host - brackets stripped - is what is dialled and what the certificate
-  # is checked against.
-  defp hostport(authority, tls) do
-    authority =
-      case String.split(authority, "@") do
-        [only] -> only
-        many -> List.last(many)
-      end
-
-    {host, port} =
-      if String.starts_with?(authority, "[") do
-        case :binary.match(authority, "]") do
-          {at, _len} ->
-            {binary_part(authority, 1, at - 1),
-             binary_part(authority, at + 1, byte_size(authority) - at - 1)}
-
-          :nomatch ->
-            {authority, ""}
-        end
-      else
-        case :binary.matches(authority, ":") do
-          [] ->
-            {authority, ""}
-
-          found ->
-            {at, _len} = List.last(found)
-            {binary_part(authority, 0, at), binary_part(authority, at, byte_size(authority) - at)}
-        end
-      end
-
-    number =
-      case port do
-        ":" <> digits ->
-          case Integer.parse(digits) do
-            {value, ""} -> value
-            _other -> if tls, do: 443, else: 80
-          end
-
-        _other ->
-          if tls, do: 443, else: 80
-      end
-
-    {host, number}
-  end
 
   defp connect(url, host, port, false, deadline) do
     opts = [:binary, active: false, packet: :raw, nodelay: true]
@@ -407,7 +398,7 @@ defmodule Sekreto.Plugins.Http do
   """
   def roots do
     system = platformroots()
-    system ++ pemcerts(System.get_env("SEKRETO_CA_BUNDLE"))
+    system ++ pemcerts(Sekreto.Providers.envtext("SEKRETO_CA_BUNDLE"))
   end
 
   defp platformroots do
@@ -470,18 +461,37 @@ defmodule Sekreto.Plugins.Http do
   defp close(:tcp, sock), do: :gen_tcp.close(sock)
   defp close(:tls, sock), do: :ssl.close(sock)
 
-  # The status line and the headers, decoded by OTP's own HTTP packet mode.
+  # The headers are decoded by OTP's own HTTP packet mode. The status line is
+  # not: that mode lets a status wrap around at 32 bits.
   defp readhead(url, kind, sock, deadline) do
-    tsetopts(kind, sock, packet: :http_bin)
+    tsetopts(kind, sock, packet: :line)
+    line = readline(url, kind, sock, deadline, "")
+    tsetopts(kind, sock, packet: :httph_bin)
 
-    status =
-      case trecv(kind, sock, 0, left(url, deadline)) do
-        {:ok, {:http_response, _version, code, _phrase}} -> code
-        {:ok, other} -> unreachable(url, "not an http response: " <> inspect(other))
-        {:error, why} -> unreachable(url, reason(why))
-      end
+    case Regex.run(~r"\AHTTP/1\.[01] ([0-9]{3})(?: .*)?\r\n\z"s, line) do
+      [_all, code] ->
+        {String.to_integer(code), readheaders(url, kind, sock, deadline, [], 0)}
 
-    {status, readheaders(url, kind, sock, deadline, [], 0)}
+      nil ->
+        raise Error, message: "sekreto: malformed response from " <> bare(url)
+    end
+  end
+
+  # A line longer than the socket's buffer comes in pieces.
+  defp readline(url, kind, sock, deadline, taken) do
+    if @maxhead < byte_size(taken) do
+      raise Error, message: "sekreto: oversized response from " <> bare(url)
+    end
+
+    case trecv(kind, sock, 0, left(url, deadline)) do
+      {:ok, piece} ->
+        if String.ends_with?(piece, "\n"),
+          do: taken <> piece,
+          else: readline(url, kind, sock, deadline, taken <> piece)
+
+      {:error, why} ->
+        unreachable(url, reason(why))
+    end
   end
 
   defp readheaders(url, kind, sock, deadline, acc, taken) do
@@ -515,33 +525,37 @@ defmodule Sekreto.Plugins.Http do
         nil -> false
       end
 
-    length =
-      case List.keyfind(resheaders, "content-length", 0) do
-        {_key, value} ->
-          case Integer.parse(String.trim(value)) do
-            {count, ""} -> count
-            _other -> nil
-          end
-
-        nil ->
-          nil
-      end
-
-    cond do
-      chunked ->
+    case for {"content-length", value} <- resheaders, do: value do
+      [] when chunked ->
         unchunk(url, drain(url, kind, sock, deadline, nil))
 
-      nil != length ->
-        if @maxbody < length do
-          raise Error, message: "sekreto: oversized response from " <> bare(url)
-        end
-
-        drain(url, kind, sock, deadline, length)
-
-      true ->
+      [] ->
         # `Connection: close` was sent, so the server ends the body by
         # ending the connection.
         drain(url, kind, sock, deadline, nil)
+
+      lengths ->
+        coded = List.keymember?(resheaders, "transfer-encoding", 0)
+        size = if 1 == length(lengths) and not coded, do: bodylength(hd(lengths))
+
+        if nil == size do
+          raise Error, message: "sekreto: malformed response from " <> bare(url)
+        end
+
+        if @maxbody < size do
+          raise Error, message: "sekreto: oversized response from " <> bare(url)
+        end
+
+        drain(url, kind, sock, deadline, size)
+    end
+  end
+
+  # Digits and nothing else: `Integer.parse/2` takes a sign. A length of more
+  # than fifteen digits is past the bound.
+  defp bodylength(value) do
+    with [_all, digits] <- Regex.run(~r/\A[ \t]*([0-9]+)[ \t]*\z/, value) do
+      digits = String.trim_leading(digits, "0")
+      if 15 < byte_size(digits), do: @maxbody + 1, else: String.to_integer("0" <> digits)
     end
   end
 
@@ -582,37 +596,32 @@ defmodule Sekreto.Plugins.Http do
   defp unchunk(url, body), do: unchunk(url, body, [])
 
   defp unchunk(url, body, acc) do
-    case :binary.split(body, "\r\n") do
-      [head, rest] ->
-        size =
-          head
-          |> :binary.split(";")
-          |> hd()
-          |> String.trim()
-          |> Integer.parse(16)
+    with [head, rest] <- :binary.split(body, "\r\n"),
+         count when is_integer(count) <- chunksize(head) do
+      case rest do
+        _any when 0 == count ->
+          acc |> Enum.reverse() |> IO.iodata_to_binary()
 
-        case size do
-          {0, ""} ->
-            acc |> Enum.reverse() |> IO.iodata_to_binary()
+        <<piece::binary-size(count), "\r\n", tail::binary>> ->
+          unchunk(url, tail, [piece | acc])
 
-          {count, ""} when byte_size(rest) >= count ->
-            piece = binary_part(rest, 0, count)
-            tail = binary_part(rest, count, byte_size(rest) - count)
+        _short ->
+          raise Error, message: "sekreto: malformed response from " <> bare(url)
+      end
+    else
+      _other -> raise Error, message: "sekreto: malformed response from " <> bare(url)
+    end
+  end
 
-            tail =
-              case tail do
-                "\r\n" <> more -> more
-                _other -> tail
-              end
+  # Hex digits and nothing else: `Integer.parse/2` takes a sign, and a
+  # negative size would raise out of `binary_part/3`. No body holds a size
+  # of more than fifteen digits.
+  defp chunksize(head) do
+    text = head |> :binary.split(";") |> hd() |> String.trim()
 
-            unchunk(url, tail, [piece | acc])
-
-          _other ->
-            raise Error, message: "sekreto: malformed response from " <> bare(url)
-        end
-
-      [_only] ->
-        raise Error, message: "sekreto: malformed response from " <> bare(url)
+    case Regex.run(~r/\A0*([0-9A-Fa-f]{1,15})\z/, text) do
+      [_all, digits] -> String.to_integer(digits, 16)
+      nil -> nil
     end
   end
 

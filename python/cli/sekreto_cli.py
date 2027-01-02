@@ -38,7 +38,7 @@ from voxgig_sekreto.providers import _environ  # noqa: E402
 # on the command line, so it is the one consumer that legitimately wants
 # all eleven plugins; an app passes the one or two it configures.
 from voxgig_sekreto.plugins import ALL  # noqa: E402
-from voxgig_sekreto.plugins.httpjson import JSSPACE  # noqa: E402
+from voxgig_sekreto.plugins.httpjson import JSSPACE, headervalue  # noqa: E402
 
 LANG = 'python'
 
@@ -52,14 +52,9 @@ def kvof(text):
 def chainfor(source):
     env = _environ
 
-    # A variable that goes back to the system, as a path, a program or a
-    # child's argument, is read as Python reads it: Python writes it back
-    # the same way, so its bytes arrive as they were.
-    handed = os.environ
-
     envspec = {'kind': 'env', 'prefix': env.get('SEKRETO_PREFIX')}
-    dotenvspec = {'kind': 'dotenv', 'file': handed.get('SEKRETO_DOTENV') or '.env'}
-    filespec = {'kind': 'file', 'dir': handed.get('SEKRETO_FILEDIR') or '/run/secrets'}
+    dotenvspec = {'kind': 'dotenv', 'file': env.get('SEKRETO_DOTENV') or '.env'}
+    filespec = {'kind': 'file', 'dir': env.get('SEKRETO_FILEDIR') or '/run/secrets'}
 
     hashicorpspec = {
         'kind': 'hashicorp',
@@ -71,7 +66,7 @@ def chainfor(source):
         'auth': {
             'method': env.get('VAULT_AUTH'),
             'role': env.get('VAULT_ROLE'),
-            'jwtfile': handed.get('VAULT_JWT_FILE'),
+            'jwtfile': env.get('VAULT_JWT_FILE'),
             'roleid': env.get('VAULT_ROLE_ID'),
             'secretid': env.get('VAULT_SECRET_ID'),
         } if env.get('VAULT_AUTH') else None,
@@ -79,9 +74,9 @@ def chainfor(source):
 
     boruspec = {
         'kind': 'boru',
-        'command': handed.get('BORU_COMMAND') or 'boru',
-        'namespace': handed.get('BORU_NAMESPACE'),
-        'home': handed.get('BORU_HOME'),
+        'command': env.get('BORU_COMMAND') or 'boru',
+        'namespace': env.get('BORU_NAMESPACE'),
+        'home': env.get('BORU_HOME'),
     }
 
     # The same vault over its wire protocol (`boru vault serve`) instead
@@ -143,18 +138,18 @@ def chainfor(source):
     # shell already set up for secretspec needs nothing further.
     secretspecspec = {
         'kind': 'secretspec',
-        'command': handed.get('SECRETSPEC_COMMAND') or 'secretspec',
-        'file': handed.get('SECRETSPEC_FILE'),
-        'profile': handed.get('SECRETSPEC_PROFILE'),
-        'backend': handed.get('SECRETSPEC_PROVIDER'),
-        'reason': handed.get('SECRETSPEC_REASON'),
+        'command': env.get('SECRETSPEC_COMMAND') or 'secretspec',
+        'file': env.get('SECRETSPEC_FILE'),
+        'profile': env.get('SECRETSPEC_PROFILE'),
+        'backend': env.get('SECRETSPEC_PROVIDER'),
+        'reason': env.get('SECRETSPEC_REASON'),
     }
 
     # The mini vault, read-only here: the CLI is an app that needs a
     # secret, and writing one is a separate act with its own API.
     minivaultspec = {
         'kind': 'minivault',
-        'file': handed.get('SEKRETO_VAULT_FILE') or '',
+        'file': env.get('SEKRETO_VAULT_FILE') or '',
         'vaultkey': env.get('SEKRETO_VAULT_KEY'),
         'passphrase': env.get('SEKRETO_VAULT_PASSPHRASE') or '',
     }
@@ -237,9 +232,15 @@ def main():
         print('sekreto-cli: ' + str(err), file=sys.stderr)
         return 2
 
+    try:
+        bearer = headervalue('Authorization', 'Bearer ' + token, url)
+    except Exception as err:
+        print('sekreto-cli: ' + str(err), file=sys.stderr)
+        return 1
+
     request = urllib.request.Request(
         url,
-        headers={'Authorization': 'Bearer ' + token, 'X-Sekreto-Lang': LANG},
+        headers={'Authorization': bearer, 'X-Sekreto-Lang': LANG},
         method='GET',
     )
 

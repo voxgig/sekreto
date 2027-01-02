@@ -6,9 +6,12 @@
 package com.voxgig.sekreto.plugins;
 
 import com.voxgig.sekreto.Sekreto.SekretoError;
+import com.voxgig.sekreto.Support;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 public final class Proc {
 
@@ -25,6 +28,33 @@ public final class Proc {
       this.why = why;
       this.status = status;
     }
+  }
+
+  /**
+   * An argument or a variable of a child, as the text whose bytes the JVM
+   * writes as the UTF-8 of `text`. Written by the locale it would hold `?`
+   * for a character, and so ask for another secret.
+   */
+  static String childtext(String text, String command) {
+    return shaped(text.getBytes(StandardCharsets.UTF_8), command);
+  }
+
+  /** A path for a child, by the rule of {@link Support#pathof}. */
+  static String childpath(String text, String command) {
+    Charset named = Support.ownname(text) ? Support.written() : StandardCharsets.UTF_8;
+    return shaped(text.getBytes(named), command);
+  }
+
+  private static String shaped(byte[] raw, String command) {
+    // An older JVM writes a child's text in the default encoding.
+    boolean older = '/' == java.io.File.separatorChar && 19 > Runtime.version().feature();
+    Charset written = older ? Charset.defaultCharset() : Support.written();
+    String text = new String(raw, written);
+    if (!Arrays.equals(raw, text.getBytes(written))) {
+      throw new SekretoError("sekreto: cannot run " + command
+          + ": the JVM hands over no text past ASCII in this locale (use a UTF-8 one)");
+    }
+    return text;
   }
 
   /**

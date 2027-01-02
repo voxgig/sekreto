@@ -215,7 +215,7 @@ make build
   so `plugins/Crypto.swift` carries both — on the plugin side of the line,
   because the core of no port imports a hash function. The rule that permits a TLS binding covers cryptographic
   *transport*; a SigV4 signature is not transport. Correctness is not
-  asserted in comments — it is proved by the five known-answer signing
+  asserted in comments — it is proved by the known-answer signing
   vectors in the shared spec, since a signature is a chain of these two
   functions and one wrong bit anywhere fails there.
 - **Redirects are refused, not followed.** `URLSession` follows them by

@@ -401,6 +401,7 @@ static omni_result subject_sigv4(omni_subject *self, omni_json **args, size_t na
   omni_json *headers = omni_map_get(entry, "headers");
   sek_signing input;
   sek_map *signed_;
+  sek_err err;
 
   (void)self;
   (void)nargs;
@@ -425,9 +426,9 @@ static omni_result subject_sigv4(omni_subject *self, omni_json **args, size_t na
     }
   }
 
-  signed_ = sek_sigv4(SEK, &input);
+  err = sek_sigv4(SEK, &input, &signed_);
 
-  return ok(textmap(signed_));
+  return NULL != err ? bad(err) : ok(textmap(signed_));
 }
 
 static omni_result subject_redact(omni_subject *self, omni_json **args, size_t nargs) {

@@ -343,6 +343,30 @@ func akvthatisnoversionisrefused() throws {
   }
 }
 
+private final class Odd {}
+
+// Options can hold a number that JSON has no text for. An infinite kv is no
+// version, and NaN is none given, as the address asked shows.
+func aninfinitekvisnoversion() throws {
+  let unsupported = "sekreto: hashicorp: unsupported kv version: "
+  let cases: [(Value, String)] = [
+    (.num(.infinity), unsupported + "Infinity"), (.num(-.infinity), unsupported + "-Infinity"),
+    (.num(.nan), "asked http://127.0.0.1:1/v1/secret/data/api"),
+    (.opaque(Odd()), unsupported + "Odd"),
+  ]
+
+  for (kv, want) in cases {
+    var spec = ProviderSpec(kind: "hashicorp", addr: "http://127.0.0.1:1", token: "t")
+    spec.kv = kv
+    let got = try refusal("kv: \(want)") {
+      _ = try makesekreto(
+        [spec], plugins: [hashicorp], refuse: { _, url in SekretoError("asked " + url) }
+      ).get("api.token")
+    }
+    try same(got, want, "kv: \(want)")
+  }
+}
+
 // A null among a memory store's values is a miss. Read as an empty text,
 // it answered ahead of the next store, with an empty credential.
 func anullvalueinadocumentisamiss() throws {
@@ -638,6 +662,42 @@ func thereadertakesjsonsgrammar() throws {
   }
 }
 
+// Texts that JSON.parse refuses, and texts that it reads, each with what it
+// holds under `a`.
+func atextisreadasjsonparsereadsit() throws {
+  let refused = [
+    "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+    "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+    "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+    "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+    "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+    "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\u{1}y\"", "\"x\ty\"", "\"x\ny\"",
+    "\"x\ry\"", "\"x\u{1f}y\"", "\"x\u{0}y\"", "{\"x\ty\":1}", "[\u{c}1]", "[\u{b}1]", "[\u{0}1]",
+    "[\u{1c}1]", "[\u{85}1]", "[\u{a0}1]", "[\u{1680}1]", "[\u{2000}1]", "[\u{2028}1]",
+    "[\u{202f}1]", "[\u{205f}1]", "[\u{3000}1]", "\u{c}1", "1\u{c}", "1\u{0}", "{\"a\":\"b",
+    "{\"a\":\"b\"", "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "",
+    " ",
+  ]
+  let read = [
+    (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+    ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+    ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\u{8}\u{c}\n\r\tA\u{e9}\u{20ac}"),
+    ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+    ("{\"a\":\"\u{7f}\u{85}\u{2028}\"}", "\u{7f}\u{85}\u{2028}"),
+    ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+    ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+    ("{\"\":\"x\",\"a\":\"y\"}", "y"),
+  ]
+
+  for text in refused {
+    try truth(nil == Json.parse(text), "read, where JSON.parse refuses it: \(text.debugDescription)")
+  }
+
+  for (text, want) in read {
+    try same(Json.parse(text).dig("a").asstr, want, text)
+  }
+}
+
 // ------------------------------------------------------ the file stores
 
 // A `file` store drops one line end from its secret, of either kind.
@@ -894,6 +954,7 @@ func main() -> Int32 {
   testcase("storename", astorenamemustbeavalidtag)
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself)
   testcase("kvasgiven", akvthatisnoversionisrefused)
+  testcase("kvinfinite", aninfinitekvisnoversion)
   testcase("nullvalue", anullvalueinadocumentisamiss)
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit)
   testcase("customkind", acustomkindisoneproviderplugincall)
@@ -906,6 +967,7 @@ func main() -> Int32 {
   testcase("surrogates", asurrogatepairisonecharacter)
   testcase("readerscalars", thereadergoesbyscalar)
   testcase("readergrammar", thereadertakesjsonsgrammar)
+  testcase("readertexts", atextisreadasjsonparsereadsit)
   testcase("lineend", afilestoredropsonelineend)
   testcase("unreachedstore", astorethatcannotbereachedfails)
   testcase("corebuild", thecoreisbuiltfromsrcalone)

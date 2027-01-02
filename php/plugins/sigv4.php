@@ -24,6 +24,13 @@ declare(strict_types=1);
 
 namespace Voxgig\Sekreto\Plugins;
 
+require_once __DIR__ . '/../src/Sekreto.php';
+require_once __DIR__ . '/../src/Addr.php';
+
+use Voxgig\Sekreto\SekretoError;
+
+use function Voxgig\Sekreto\splitaddr;
+
 /**
  * RFC 3986 escaping, which is stricter than PHP's urlencode: AWS wants
  * `!`, `'`, `(`, `)` and `*` escaped too - which is exactly what
@@ -32,6 +39,20 @@ namespace Voxgig\Sekreto\Plugins;
 function uriescape(string $text): string
 {
     return rawurlencode($text);
+}
+
+/**
+ * Percent-decode, and nothing else: `+` stays `+`, as on the wire.
+ * `rawurldecode` by itself keeps a malformed escape.
+ */
+function uridecode(string $text): string
+{
+    $decoded = rawurldecode($text);
+    if (1 === preg_match('/%(?![0-9A-Fa-f]{2})/', $text) || 1 !== preg_match('//u', $decoded)) {
+        throw new SekretoError('sekreto: sigv4: malformed escape in the query');
+    }
+
+    return $decoded;
 }
 
 /**
@@ -50,7 +71,7 @@ function canonicalquery(string $query): string
         $eq = strpos($pair, '=');
         $key = false === $eq ? $pair : substr($pair, 0, $eq);
         $value = false === $eq ? '' : substr($pair, $eq + 1);
-        $pairs[] = [uriescape(rawurldecode($key)), uriescape(rawurldecode($value))];
+        $pairs[] = [uriescape(uridecode($key)), uriescape(uridecode($value))];
     }
 
     usort($pairs, function (array $left, array $right) {
@@ -61,6 +82,22 @@ function canonicalquery(string $query): string
     });
 
     return implode('&', array_map(fn(array $pair) => $pair[0] . '=' . $pair[1], $pairs));
+}
+
+/**
+ * The address with its host as it is signed: in lower case, the port a
+ * plain number, and the scheme's own left out.
+ */
+function plainaddr(string $addr): string
+{
+    preg_match('~\A([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)\z~s', $addr, $parts);
+    [, $scheme, $authority, $rest] = $parts;
+    $scheme = strtolower($scheme);
+
+    [$host, $port] = splitaddr($scheme . $authority . explode('?', $rest)[0]);
+    $own = 'https://' === $scheme ? 443 : 80;
+
+    return $scheme . $host . ($own === $port ? '' : ':' . $port) . $rest;
 }
 
 /**
@@ -75,23 +112,14 @@ function canonicalquery(string $query): string
  */
 function sigv4(array $input): array
 {
-    $url = parse_url((string) $input['url']) ?: [];
+    $addr = plainaddr((string) $input['url']);
+    $url = parse_url($addr);
+    if (false === $url) {
+        throw new SekretoError('sekreto: not a valid http(s) address: ' . explode('?', $addr)[0]);
+    }
 
     $date = substr((string) $input['datetime'], 0, 8);
     $body = (string) ($input['body'] ?? '');
-
-    // The host as a URL object reports it: including the port only when it
-    // is not the scheme's default.
-    $scheme = strtolower((string) ($url['scheme'] ?? ''));
-    $host = (string) ($url['host'] ?? '');
-    $port = $url['port'] ?? null;
-    if (
-        null !== $port &&
-        !('https' === $scheme && 443 === $port) &&
-        !('http' === $scheme && 80 === $port)
-    ) {
-        $host .= ':' . $port;
-    }
 
     // Every header that will be signed: the caller's extras, plus host and
     // x-amz-date (and the session token when present), lower-cased and
@@ -103,7 +131,7 @@ function sigv4(array $input): array
     foreach ($input['headers'] ?? [] as $key => $value) {
         $headers[strtolower((string) $key)] = preg_replace('/\s+/', ' ', trim((string) $value));
     }
-    $headers['host'] = $host;
+    $headers['host'] = ($url['host'] ?? '') . (isset($url['port']) ? ':' . $url['port'] : '');
     $headers['x-amz-date'] = (string) $input['datetime'];
     if (!empty($input['session'])) {
         $headers['x-amz-security-token'] = (string) $input['session'];

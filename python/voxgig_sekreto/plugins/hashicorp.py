@@ -5,8 +5,8 @@ import time
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, vaultref, writejson
-from ..providers import Provider, providerplugin
-from .httpjson import fetchjson, tonumber
+from ..providers import Provider, filetext, providerplugin
+from .httpjson import dig, fetchjson, tonumber
 
 
 def kvof(given):
@@ -14,8 +14,9 @@ def kvof(given):
     other falsy values, and of the rest the numbers 1 and 2 alone are
     versions: True is not 1 here, and '1' is a text."""
     isnum = isinstance(given, (int, float)) and not isinstance(given, bool)
+    isnan = isnum and given != given
 
-    if given is None or given is False or '' == given or (isnum and 0 == given):
+    if given is None or given is False or '' == given or isnan or (isnum and 0 == given):
         return 2
 
     if isnum and given in (1, 2):
@@ -28,7 +29,11 @@ def kvof(given):
     elif isinstance(given, float) and given.is_integer():
         text = str(int(given))
     else:
-        text = writejson(given)
+        try:
+            text = writejson(given)
+        except (TypeError, ValueError, RecursionError):
+            # JSON has no text for it, so its type is named.
+            text = type(given).__name__
 
     raise SekretoError('sekreto: hashicorp: unsupported kv version: ' + text)
 
@@ -88,8 +93,7 @@ class HashicorpProvider(Provider):
                     or '/var/run/secrets/kubernetes.io/serviceaccount/token'
                 )
                 try:
-                    with open(file, 'r', encoding='utf8') as handle:
-                        jwt = handle.read().strip()
+                    jwt = filetext(file).strip()
                 except OSError:
                     raise SekretoError('sekreto: hashicorp: cannot read jwt file ' + file)
             body = {'role': auth.get('role') or '', 'jwt': jwt}
@@ -107,13 +111,13 @@ class HashicorpProvider(Provider):
             'POST', url, self.baseheaders(), writejson(body), self.refuse
         )
 
-        got = ((resbody or {}).get('auth') or {}).get('client_token')
+        got = dig(resbody, 'auth', 'client_token')
         if 200 != status or not got:
             raise SekretoError(
                 'sekreto: hashicorp login failed: ' + str(status) + ': ' + url
             )
 
-        lease = tonumber(((resbody or {}).get('auth') or {}).get('lease_duration'))
+        lease = tonumber(dig(resbody, 'auth', 'lease_duration'))
         self.renewat = time.time() + max(lease - 60, 1) if 0 < lease else float('inf')
 
         return str(got)
@@ -139,12 +143,8 @@ class HashicorpProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: hashicorp error: ' + str(status) + ': ' + url)
 
-        if 1 == self.kv:
-            data = (body or {}).get('data')
-        else:
-            data = ((body or {}).get('data') or {}).get('data')
-
-        value = data.get(ref['field']) if isinstance(data, dict) else None
+        data = dig(body, 'data') if 1 == self.kv else dig(body, 'data', 'data')
+        value = dig(data, ref['field'])
 
         return None if value is None else str(value)
 

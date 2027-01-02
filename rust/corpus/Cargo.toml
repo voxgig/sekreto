@@ -33,4 +33,4 @@ voxgig_sekreto_aws = { path = "../plugins/aws" }
 # omni, by its release tag (omni DOCS.md 8.3): a git dependency Cargo
 # fetches itself, so no checkout, link or $OMNI_HOME is needed. The tag is
 # the whole repository, and `rust/` inside it is the crate.
-voxgig_omni = { git = "https://github.com/voxgig/omni", tag = "rust/v0.1.0" }
+voxgig_omni = { git = "https://github.com/voxgig/omni", tag = "rust/v0.2.0" }

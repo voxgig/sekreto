@@ -80,8 +80,8 @@ impl HashicorpProvider {
                         } else {
                             &auth.jwtfile
                         };
-                        fs::read_to_string(file)
-                            .map(|text| text.trim().to_string())
+                        fs::read(file)
+                            .map(|raw| String::from_utf8_lossy(&raw).trim().to_string())
                             .map_err(|_| {
                                 SekretoError::new(format!(
                                     "sekreto: hashicorp: cannot read jwt file {}",

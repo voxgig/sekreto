@@ -73,6 +73,14 @@ file to `minivault-<port>-rekey.skmv` and rekey `master`, `reader` and
 `writer`, in that order, each to its own passphrase with
 `iterations: 1000`.
 
+### A vault that is not UTF-8
+
+`not-utf8/minivault-php.skmv` holds one secret, `api.token`, whose value is
+the bytes `tok-`, `0xFF` and `-end`. A port whose text is bytes can write
+such a value, and php did. It has one key, `master`, with the passphrase
+below. It is in a folder of its own because the suites expect the secrets
+below in every vault of this one.
+
 ## What is in it
 
 Every file holds the same keys and the same secrets, so a suite asserts

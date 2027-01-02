@@ -84,13 +84,13 @@ func awscall(
   let useaddr = first(addr, "https://\(service).\(auth.region)\(suffix)")
   try checkaddr(useaddr)
 
-  let url = trimslash(useaddr) + "/"
+  let url = try plainaddr(trimslash(useaddr) + "/")
 
   var extras = Ordered<String>()
   extras["content-type"] = "application/x-amz-json-1.1"
   extras["x-amz-target"] = target
 
-  let signed = sigv4(
+  let signed = try sigv4(
     Signing(
       method: "POST",
       url: url,

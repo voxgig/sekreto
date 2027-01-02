@@ -18,13 +18,20 @@
 --
 -- A port of typescript/plugins/sigv4.ts, which is canonical.
 
+local addr = require('sekreto.addr')
 local crypto = require('sekreto.plugins.crypto')
+local err = require('sekreto.err')
 local support = require('sekreto.plugins.support')
 
 local M = {}
 
-local uriescape = support.uriescape
-local uridecode = support.uridecode
+local function reescape(text)
+  local decoded = support.uridecode(text)
+  if nil == decoded then
+    err.fail('sekreto: sigv4: malformed escape in the query')
+  end
+  return support.uriescape(decoded)
+end
 
 -- ASCII case folding, spelled out. `string.upper` and `string.lower` go
 -- through the C library's toupper/tolower, which follow the machine's
@@ -55,10 +62,7 @@ function M.canonicalquery(query)
     local key = eq and piece:sub(1, eq - 1) or piece
     local value = eq and piece:sub(eq + 1) or ''
 
-    pairlist[#pairlist + 1] = {
-      uriescape(uridecode(key)),
-      uriescape(uridecode(value)),
-    }
+    pairlist[#pairlist + 1] = { reescape(key), reescape(value) }
 
     if not stop then
       break
@@ -81,52 +85,34 @@ function M.canonicalquery(query)
   return table.concat(parts, '&')
 end
 
---- Split a URL the way the WHATWG `host` property does, by hand.
+--- Cut a URL where its authority begins and where it ends.
+local function cuturl(url)
+  local _, mark = url:find('://', 1, true)
+  mark = mark or 0
+  local stop = url:find('[/?#]', mark + 1) or #url + 1
+  return url:sub(1, mark), url:sub(mark + 1, stop - 1), url:sub(stop)
+end
+
+--- The address with its host as it is signed: in lower case, the port a
+--- plain number, and the scheme's own left out.
 ---
 --- No platform URL type is trusted here: the signature covers `host`, and
 --- a parser that keeps an explicitly written `:443`, or that leaves
 --- userinfo in, signs something the server will not agree with.
+function M.plainaddr(url)
+  local scheme, authority, rest = cuturl(url)
+  scheme = lowerascii(scheme)
+  authority = authority:match('[^@]*$')
+
+  local host, port = addr.splitaddr(scheme .. authority .. addr.bare(rest))
+  local own = 'https://' == scheme and 443 or 80
+
+  return scheme .. host .. (own == port and '' or ':' .. port) .. rest
+end
+
+--- The parts of a `plainaddr`.
 local function spliturl(url)
-  local mark = url:find('://', 1, true)
-  local scheme = mark and lowerascii(url:sub(1, mark - 1)) or ''
-  local rest = mark and url:sub(mark + 3) or url
-
-  local stop = rest:find('[/?#]')
-  local authority = stop and rest:sub(1, stop - 1) or rest
-  local tail = stop and rest:sub(stop) or ''
-
-  -- Userinfo is stripped: it is never part of the signed host.
-  local at = authority:find('@[^@]*$')
-  if at then
-    authority = authority:sub(at + 1)
-  end
-
-  local host = authority
-  local port = ''
-
-  if '[' == host:sub(1, 1) then
-    local close = host:find(']', 1, true)
-    if close then
-      local after = host:sub(close + 1)
-      host = host:sub(1, close)
-      if ':' == after:sub(1, 1) then
-        port = after:sub(2)
-      end
-    end
-  else
-    local colon = host:find(':', 1, true)
-    if colon then
-      port = host:sub(colon + 1)
-      host = host:sub(1, colon - 1)
-    end
-  end
-
-  host = lowerascii(host)
-
-  -- A default port is not written: `Host: x:443` is not what was signed.
-  if ('https' == scheme and '443' == port) or ('http' == scheme and '80' == port) then
-    port = ''
-  end
+  local _, host, tail = cuturl(url)
 
   local path = tail
   local query = ''
@@ -150,17 +136,8 @@ local function spliturl(url)
     path = '/'
   end
 
-  return {
-    scheme = scheme,
-    host = host,
-    port = port,
-    hostheader = ('' == port) and host or (host .. ':' .. port),
-    path = path,
-    query = query,
-  }
+  return { host = host, path = path, query = query }
 end
-
-M.spliturl = spliturl
 
 --- Trim, then collapse every internal run of spaces and tabs to one
 --- space: AWS folds sequential whitespace before signing, so a header
@@ -180,7 +157,7 @@ end
 --- x-amz-date, and x-amz-security-token only when a session was given.
 --- The order is contract - callers print it field by field.
 function M.sigv4(input)
-  local url = spliturl(input.url or '')
+  local url = spliturl(M.plainaddr(input.url or ''))
 
   local datetime = input.datetime or ''
   local date = datetime:sub(1, 8)
@@ -205,7 +182,7 @@ function M.sigv4(input)
     put(lowerascii(pair[1]), foldvalue(pair[2]))
   end
 
-  put('host', url.hostheader)
+  put('host', url.host)
   put('x-amz-date', datetime)
   if nil ~= session then
     put('x-amz-security-token', session)

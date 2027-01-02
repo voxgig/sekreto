@@ -6,8 +6,8 @@ import subprocess
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, checkname
-from ..providers import Provider, providerplugin
-from .httpjson import fetchjson
+from ..providers import Provider, pathof, providerplugin, systembytes, textof
+from .httpjson import dig, fetchjson
 
 
 class BoruProvider(Provider):
@@ -57,13 +57,12 @@ class BoruProvider(Provider):
 
         env = dict(os.environ)
         if self.home:
-            env['BORU_HOME'] = self.home
+            env['BORU_HOME'] = pathof(self.home)
 
         try:
             run = subprocess.run(
-                [self.command, 'vault', 'get', '--reveal', alias],
+                [pathof(self.command), 'vault', 'get', '--reveal', systembytes(alias)],
                 capture_output=True,
-                text=True,
                 env=env,
                 # Not inherited: a CLI that reads stdin - one prompting for a
                 # passphrase when its environment variable is absent - would
@@ -77,9 +76,10 @@ class BoruProvider(Provider):
 
         if 0 == run.returncode:
             # boru prints the value and one newline, and nothing else.
-            return run.stdout[:-1] if run.stdout.endswith('\n') else run.stdout
+            out = textof(run.stdout)
+            return out[:-1] if out.endswith('\n') else out
 
-        why = (run.stderr or '').strip()
+        why = textof(run.stderr).strip()
 
         # "no alias named" is boru saying it does not hold this secret, which
         # is a miss: the chain carries on to the next provider. A locked vault
@@ -108,9 +108,7 @@ class BoruProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: boru serve error: ' + str(status) + ': ' + url)
 
-        data = ((body or {}).get('data') or {}).get('data')
-        value = data.get('value') if isinstance(data, dict) else None
-
+        value = dig(body, 'data', 'data', 'value')
         return None if value is None else str(value)
 
     def describe(self):

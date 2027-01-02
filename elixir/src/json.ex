@@ -171,6 +171,9 @@ defmodule Sekreto.Json do
     escape(rest, [piece | acc])
   end
 
+  # A byte that is not UTF-8, as a file may hold.
+  defp escape(<<_, rest::binary>>, acc), do: escape(rest, [<<0xFFFD::utf8>> | acc])
+
   @doc """
   Render a number the way every other port does: a whole number has no
   fractional tail, so a JSON `1` read back and printed stays `1`.
@@ -250,9 +253,18 @@ defmodule Sekreto.Json do
 
     case skip(rest) do
       <<?,, more::binary>> -> pobj(skip(more), depth, acc)
-      <<?}, more::binary>> -> {{:obj, Enum.reverse(acc)}, more}
+      <<?}, more::binary>> -> {{:obj, settled(Enum.reverse(acc))}, more}
       _other -> throw(:badjson)
     end
+  end
+
+  # A name given twice keeps its first place and takes its last value.
+  defp settled(pairs) do
+    last = Map.new(pairs)
+
+    pairs
+    |> Enum.uniq_by(fn {key, _value} -> key end)
+    |> Enum.map(fn {key, _value} -> {key, Map.fetch!(last, key)} end)
   end
 
   defp parr(<<?], rest::binary>>, _depth, []), do: {{:arr, []}, rest}
@@ -288,6 +300,8 @@ defmodule Sekreto.Json do
   end
 
   defp pstr(<<>>, _acc), do: throw(:badjson)
+
+  defp pstr(<<ch, _rest::binary>>, _acc) when ch < 0x20, do: throw(:badjson)
 
   defp pstr(<<ch::utf8, rest::binary>>, acc), do: pstr(rest, [<<ch::utf8>> | acc])
 

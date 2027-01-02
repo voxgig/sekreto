@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use voxgig_sekreto::addr::splitaddr;
 
 pub const CABUNDLE: &str = "SEKRETO_CA_BUNDLE";
 
@@ -85,29 +86,14 @@ fn nakedurl(url: &str) -> &str {
 }
 
 fn split(url: &str) -> Result<Target, String> {
-    let (rest, tls, defaultport) = match url.strip_prefix("http://") {
-        Some(rest) => (rest, false, 80u16),
-        None => match url.strip_prefix("https://") {
-            Some(rest) => (rest, true, 443u16),
-            None => return Err(format!("sekreto: not an http url: {}", nakedurl(url))),
-        },
-    };
+    let (host, port) = splitaddr(nakedurl(url)).map_err(|err| err.to_string())?;
 
-    let (authority, path) = match rest.find('/') {
-        Some(at) => (&rest[..at], &rest[at..]),
-        None => (rest, "/"),
-    };
-
-    // rfind, so that an IPv6 literal's own colons are not mistaken for a
-    // port separator when one is present.
-    let (host, port) = match authority.rfind(':') {
-        Some(at) if !authority[at + 1..].is_empty() && !authority.ends_with(']') => (
-            &authority[..at],
-            authority[at + 1..]
-                .parse::<u16>()
-                .map_err(|_| format!("sekreto: bad port: {}", nakedurl(url)))?,
-        ),
-        _ => (authority, defaultport),
+    let tls = url.starts_with("https://");
+    let rest = url[if tls { 8 } else { 7 }..].split('#').next().unwrap_or("");
+    let path = match rest.find(['/', '?']) {
+        Some(at) if rest[at..].starts_with('/') => rest[at..].to_string(),
+        Some(at) => format!("/{}", &rest[at..]),
+        None => "/".to_string(),
     };
 
     let bare = host
@@ -127,7 +113,7 @@ fn split(url: &str) -> Result<Target, String> {
         host: bare,
         authority: hostheader,
         port,
-        path: path.to_string(),
+        path,
         tls,
     })
 }
@@ -223,6 +209,10 @@ pub fn request(
     body: Option<&str>,
 ) -> Result<Response, String> {
     let target = split(url)?;
+    let sent = headers
+        .iter()
+        .map(|(name, value)| Ok((*name, headervalue(name, value, url)?)))
+        .collect::<Result<Vec<_>, String>>()?;
 
     let mut stream = connect(&target.host, target.port, url)?;
 
@@ -253,13 +243,29 @@ pub fn request(
             &mut StreamOwned::new(connection, stream),
             method,
             &target,
-            headers,
+            &sent,
             body,
             url,
         );
     }
 
-    exchange(&mut stream, method, &target, headers, body, url)
+    exchange(&mut stream, method, &target, &sent, body, url)
+}
+
+/// A header's value as it is sent, without the blanks at its ends, or an
+/// error where it is not printable ASCII.
+fn headervalue<'sent>(name: &str, value: &'sent str, url: &str) -> Result<&'sent str, String> {
+    let sent = value.trim_matches(|ch| matches!(ch, '\t' | '\n' | '\r' | ' '));
+
+    if sent.bytes().all(|byte| matches!(byte, b'\t' | b' '..=b'~')) {
+        return Ok(sent);
+    }
+
+    Err(format!(
+        "sekreto: cannot send the {} header to {}: it holds a character that no header can carry",
+        name,
+        nakedurl(url)
+    ))
 }
 
 fn exchange(
@@ -326,32 +332,67 @@ fn exchange(
     let rawbody = &raw[split_at + 4..];
 
     let status = head
-        .lines()
+        .split("\r\n")
         .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
+        .and_then(statusof)
         .ok_or_else(|| format!("sekreto: no status from {}", nakedurl(url)))?;
 
     // A server that does not know the body length up front sends it in
     // chunks - which is what a vault answering from a store usually does.
-    let chunked = head
-        .lines()
-        .skip(1)
-        .filter_map(|line| line.split_once(':'))
-        .any(|(name, value)| {
-            name.eq_ignore_ascii_case("transfer-encoding")
-                && value.to_ascii_lowercase().contains("chunked")
-        });
+    let encodings = valuesof(&head, "transfer-encoding");
+    let lengths = valuesof(&head, "content-length");
+    let chunked = encodings
+        .iter()
+        .any(|value| value.to_ascii_lowercase().contains("chunked"));
 
-    let bodybytes = if chunked {
-        dechunk(rawbody).ok_or_else(|| format!("sekreto: malformed chunks from {}", nakedurl(url)))?
-    } else {
-        rawbody.to_vec()
+    let bodybytes = match lengths.as_slice() {
+        [] if chunked => dechunk(rawbody)
+            .ok_or_else(|| format!("sekreto: malformed chunks from {}", nakedurl(url)))?,
+        [] => rawbody.to_vec(),
+        [length] if encodings.is_empty() => sized(rawbody, length)
+            .ok_or_else(|| format!("sekreto: malformed response from {}", nakedurl(url)))?,
+        _ => return Err(format!("sekreto: malformed response from {}", nakedurl(url))),
     };
 
     let body = String::from_utf8_lossy(&bodybytes).to_string();
 
     Ok(Response { status, body })
+}
+
+/// The status of `HTTP/1.1 200 OK`. `parse` alone would take a plus sign.
+fn statusof(line: &str) -> Option<u16> {
+    let rest = line
+        .strip_prefix("HTTP/1.1 ")
+        .or_else(|| line.strip_prefix("HTTP/1.0 "))?;
+    let code = rest.split(' ').next()?;
+
+    if 3 != code.len() || !code.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    code.parse().ok()
+}
+
+fn valuesof<'head>(head: &'head str, name: &str) -> Vec<&'head str> {
+    head.lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(held, _)| held.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value)
+        .collect()
+}
+
+/// The body up to its length, or None where that is not digits alone, or is
+/// more than has come.
+fn sized(raw: &[u8], length: &str) -> Option<Vec<u8>> {
+    let digits = length.trim_matches(|ch| ' ' == ch || '\t' == ch);
+
+    // parse takes a plus sign.
+    if !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    Some(raw.get(..digits.parse().ok()?)?.to_vec())
 }
 
 fn findbytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -367,7 +408,12 @@ fn dechunk(raw: &[u8]) -> Option<Vec<u8>> {
         let at = findbytes(rest, b"\r\n")?;
 
         let header = std::str::from_utf8(&rest[..at]).ok()?;
-        let size = usize::from_str_radix(header.split(';').next()?.trim(), 16).ok()?;
+        let digits = header.split(';').next()?.trim();
+        // from_str_radix takes a plus sign.
+        if digits.starts_with('+') {
+            return None;
+        }
+        let size = usize::from_str_radix(digits, 16).ok()?;
 
         let body = rest.get(at + 2..)?;
 

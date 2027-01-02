@@ -65,50 +65,19 @@ typedef struct {
 } target;
 
 static sek_err split(sek_pool *pool, const char *url, target *out) {
-  const char *rest;
-  const char *slash;
+  const char *path;
   char *authority;
-  const char *colon;
-  int defaultport;
+  sek_err err = sek_splitaddr(pool, sek_bareurl(pool, url), &authority, &out->port);
 
-  if (sek_has_prefix(url, "https://")) {
-    rest = url + 8;
-    out->tls = 1;
-    defaultport = 443;
-  } else if (sek_has_prefix(url, "http://")) {
-    rest = url + 7;
-    out->tls = 0;
-    defaultport = 80;
-  } else {
-    return sek_fmt(pool, "sekreto: not an http url: %s", sek_bareurl(pool, url));
+  if (NULL != err) {
+    return err;
   }
 
-  slash = strchr(rest, '/');
-  if (NULL == slash) {
-    authority = sek_strdup(pool, rest);
-    out->path = sek_strdup(pool, "/");
-  } else {
-    authority = sek_strndup(pool, rest, (size_t)(slash - rest));
-    out->path = sek_strdup(pool, slash);
-  }
+  out->tls = sek_has_prefix(url, "https://");
 
-  out->port = defaultport;
-
-  /* Searched from the RIGHT, so an IPv6 literal's own colons are not read
-   * as a port separator. */
-  colon = strrchr(authority, ':');
-  if (NULL != colon && '\0' != colon[1] && '\0' != authority[0] &&
-      ']' != authority[strlen(authority) - 1]) {
-    char *stop = NULL;
-    long port = strtol(colon + 1, &stop, 10);
-
-    if (NULL == stop || '\0' != *stop || 0 >= port || 65535 < port) {
-      return sek_fmt(pool, "sekreto: bad port: %s", sek_bareurl(pool, url));
-    }
-
-    out->port = (int)port;
-    authority = sek_strndup(pool, authority, (size_t)(colon - authority));
-  }
+  path = url + (out->tls ? 8 : 7);
+  path += strcspn(path, "/?#");
+  out->path = sek_fmt(pool, "%s%.*s", '/' == path[0] ? "" : "/", (int)strcspn(path, "#"), path);
 
   {
     size_t len = strlen(authority);
@@ -314,9 +283,9 @@ static int dechunk(sek_pool *pool, const char *raw, size_t len, sek_buf *out) {
   for (;;) {
     const char *crlf = findbytes(rest, left, "\r\n", 2);
     char *header;
-    char *stop = NULL;
     unsigned long size;
     size_t headlen;
+    size_t digits;
 
     if (NULL == crlf) {
       return 0;
@@ -331,10 +300,14 @@ static int dechunk(sek_pool *pool, const char *raw, size_t len, sek_buf *out) {
       }
     }
 
-    size = strtoul(header, &stop, 16);
-    if (stop == header) {
+    /* strtoul also takes a sign and a 0x, and stops at the first byte that
+     * is no digit. */
+    header += strspn(header, " \t");
+    digits = strspn(header, "0123456789abcdefABCDEF");
+    if (0 == digits || '\0' != header[digits + strspn(header + digits, " \t")]) {
       return 0;
     }
+    size = strtoul(header, NULL, 16);
 
     left -= headlen + 2;
     rest = crlf + 2;
@@ -358,6 +331,70 @@ static int dechunk(sek_pool *pool, const char *raw, size_t len, sek_buf *out) {
   }
 }
 
+/* The status of "HTTP/1.1 200 OK", or -1 where the line is none: atoi
+ * alone would take a sign, and stop at the first byte that is no digit. */
+static int statusof(const char *line) {
+  const char *code = line + strlen("HTTP/1.1 ");
+
+  if ((!sek_has_prefix(line, "HTTP/1.1 ") && !sek_has_prefix(line, "HTTP/1.0 ")) ||
+      3 != strspn(code, "0123456789") ||
+      (' ' != code[3] && !sek_has_prefix(code + 3, "\r\n"))) {
+    return -1;
+  }
+
+  return atoi(code);
+}
+
+/* Cut a body to the length that its head, in lower case, names. 0 where the
+ * head names two, or one beside a transfer-encoding, or one that is not
+ * digits alone, or more than has come. */
+static int cutbody(const char *head, size_t *len) {
+  static const char NAME[] = "\ncontent-length:";
+  const char *value = strstr(head, NAME);
+  const char *stop;
+  unsigned long size;
+
+  if (NULL == value) {
+    return 1;
+  }
+
+  value += strlen(NAME);
+  value += strspn(value, " \t");
+  stop = value + strspn(value, "0123456789");
+
+  /* strtoul answers its largest number where the text is past it. */
+  size = strtoul(value, NULL, 10);
+
+  if (stop == value || *len < size || NULL != strstr(stop, NAME) ||
+      NULL != strstr(head, "\ntransfer-encoding:")) {
+    return 0;
+  }
+
+  stop += strspn(stop, " \t");
+  *len = size;
+  return '\0' == *stop || sek_has_prefix(stop, "\r\n");
+}
+
+/* A header's value as it is sent, without the blanks at its ends, or NULL
+ * where it is not printable ASCII. */
+static const char *headervalue(sek_pool *pool, const char *value) {
+  static const char BLANKS[] = "\t\n\r ";
+  size_t len;
+  size_t at;
+
+  value += strspn(value, BLANKS);
+  len = strlen(value);
+  while (0 < len && NULL != strchr(BLANKS, value[len - 1])) len--;
+
+  for (at = 0; at < len; at++) {
+    if ('\t' != value[at] && (' ' > value[at] || '~' < value[at])) {
+      return NULL;
+    }
+  }
+
+  return sek_strndup(pool, value, len);
+}
+
 sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_map *headers,
                  const char *body, sek_response *out) {
   target to;
@@ -372,6 +409,7 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   size_t index;
   int chunked = 0;
   const char *bare = sek_bareurl(pool, url);
+  sek_buf lines;
 
   memset(&to, 0, sizeof(to));
   memset(&ch, 0, sizeof(ch));
@@ -382,6 +420,18 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   err = split(pool, url, &to);
   if (NULL != err) {
     return err;
+  }
+
+  sek_buf_init(&lines, pool);
+  for (index = 0; NULL != headers && index < headers->len; index++) {
+    const char *value = headervalue(pool, headers->vals[index]);
+    if (NULL == value) {
+      return sek_fmt(pool,
+                     "sekreto: cannot send the %s header to %s: "
+                     "it holds a character that no header can carry",
+                     headers->keys[index], bare);
+    }
+    sek_buf_addfmt(&lines, "%s: %s\r\n", headers->keys[index], value);
   }
 
   err = dial(pool, &to, url, deadline, &fd);
@@ -430,10 +480,8 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   sek_buf_add(&request, "Accept: application/json\r\n");
   sek_buf_add(&request, "Connection: close\r\n");
 
-  if (NULL != headers) {
-    for (index = 0; index < headers->len; index++) {
-      sek_buf_addfmt(&request, "%s: %s\r\n", headers->keys[index], headers->vals[index]);
-    }
+  if (0 < lines.len) {
+    sek_buf_addn(&request, lines.data, lines.len);
   }
 
   if (NULL != body) {
@@ -501,26 +549,18 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
 
   /* Headers are ASCII; the body is not necessarily, so it stays bytes
    * until every length-counted slice has been taken. */
-  head = sek_strndup(pool, raw.data, (size_t)(split_at - raw.data));
+  head = sek_lowercase(pool, sek_strndup(pool, raw.data, (size_t)(split_at - raw.data)));
 
-  {
-    /* "HTTP/1.1 200 OK" - the status is the second whitespace-separated
-     * field of the first line. */
-    const char *space = strchr(head, ' ');
-    if (NULL == space) {
-      return sek_fmt(pool, "sekreto: malformed response from %s", bare);
-    }
-    out->status = (int)strtol(space + 1, NULL, 10);
-    if (0 == out->status) {
-      return sek_fmt(pool, "sekreto: malformed response from %s", bare);
-    }
+  /* A NUL would hide the headers behind it. */
+  out->status = statusof(raw.data);
+  if (0 > out->status || raw.data + strlen(head) != split_at) {
+    return sek_fmt(pool, "sekreto: malformed response from %s", bare);
   }
 
   {
     /* transfer-encoding, matched case-insensitively on both halves: a
      * vault answering from a store usually chunks. */
-    char *lowered = sek_lowercase(pool, head);
-    char *line = strstr(lowered, "\ntransfer-encoding:");
+    char *line = strstr(head, "\ntransfer-encoding:");
     if (NULL != line && NULL != strstr(line, "chunked")) {
       const char *stop = strchr(line + 1, '\n');
       char *value = NULL == stop ? sek_strdup(pool, line + 1)
@@ -532,6 +572,10 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   {
     const char *rawbody = split_at + 4;
     size_t bodylen = raw.len - (size_t)(rawbody - raw.data);
+
+    if (!cutbody(head, &bodylen)) {
+      return sek_fmt(pool, "sekreto: malformed response from %s", bare);
+    }
 
     if (chunked) {
       sek_buf joined;
@@ -570,7 +614,8 @@ sek_err sek_fetchjson(sek_pool *pool, const char *method, const char *url, const
   }
 
   out->status = res.status;
-  out->body = sek_json_parse(pool, res.body);
+  /* No JSON holds a byte 00, and the reader sees nothing behind one. */
+  out->body = res.bodylen == strlen(res.body) ? sek_json_parse(pool, res.body) : NULL;
 
   /* A success status promised JSON. A body that does not parse means the
    * store could not answer coherently, and treating that as a miss would

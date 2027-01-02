@@ -177,6 +177,22 @@
                    {:plugins [hashicorp]}))
         "a provider refusing its own configuration"))
 
+;; Options can hold a number that JSON has no text for. An infinite kv is no
+;; version, and NaN is none given, as the address asked shows.
+(defn aninfinitekvisnoversion []
+  (doseq [[held want] [[##Inf "sekreto: hashicorp: unsupported kv version: Infinity"]
+                       [##-Inf "sekreto: hashicorp: unsupported kv version: -Infinity"]
+                       [##NaN "asked http://127.0.0.1:1/v1/secret/data/api"]]
+          kv [held (Float/valueOf (str held))]]
+    (same want
+          (refused #(sekreto/get
+                     (sekreto/sekreto
+                      [{:kind "hashicorp" :addr "http://127.0.0.1:1" :token "t" :kv kv}]
+                      {:plugins [hashicorp]
+                       :refuse (fn [_method url] (sekreto/sekretoerror (str "asked " url)))})
+                     "api.token"))
+          (str "a kv of " kv))))
+
 ;; ...and any other error is not sekreto's to rewrite: it surfaces as the
 ;; host reports it, naming the instance and the cause.
 (defn anyothererrorraisedindefineisthehostsreportofit []
@@ -401,6 +417,46 @@
 
   (same [0.0 10.0 0.5] (json/parse "[0,10,0.5]") "[0,10,0.5]"))
 
+;; Texts that JSON.parse refuses, and texts that it reads, each with what it
+;; holds under `a`.
+(def NOTJSON
+  [
+    "{\"a\":1} x" "{\"a\":1}{\"a\":2}" "{\"a\":1}}" "{\"a\":1}," "1 2" "[1]]" "truex" "nullx"
+    "{\"a\":1 \"b\":2}" "[1 2]" "{\"a\":1]" "[1}" "{\"a\":1,}" "[1,]" "{,\"a\":1}" "[,1]"
+    "{\"a\":1,,\"b\":2}" "[1,,2]" "{\"a\"}" "{\"a\" 1}" "{\"a\"=1}" "{\"a\":}" "{\"a\"::1}" "{a:1}"
+    "{'a':1}" "'a'" "tru" "True" "undefined" "\"\\q\"" "\"\\'\"" "\"\\x41\"" "\"\\U0041\"" "\"\\0\""
+    "\"\\\n\"" "/* c */{\"a\":1}" "{\"a\":1/* c */}" "{\"a\":1}//c" "{\"a\":1//c\n}" "#c\n{\"a\":1}"
+    "\"x\u0001y\"" "\"x\ty\"" "\"x\ny\"" "\"x\ry\"" "\"x\u001fy\"" "\"x\u0000y\"" "{\"x\ty\":1}"
+    "[\f1]" "[\u000b1]" "[\u00001]" "[\u001c1]" "[\u00851]" "[\u00a01]" "[\u16801]" "[\u20001]"
+    "[\u20281]" "[\u202f1]" "[\u205f1]" "[\u30001]" "\f1" "1\f" "1\u0000" "{\"a\":\"b"
+    "{\"a\":\"b\"" "{\"a\":" "{\"a\"" "{\"a" "{" "[1" "[" "\"a" "\"a\\" "\"a\\u00" "" " "])
+
+(def ISJSON
+  [
+    [" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n" "x"]
+    ["{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}" "x"]
+    ["{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}" "\"\\/\b\f\n\r\tA\u00e9\u20ac"]
+    ["{\"a\":\"\\\\q\"}" "\\q"] ["{\"a\":\"// \\\"/* \\\\\"}" "// \"/* \\"]
+    ["{\"a\":\"\u007f\u0085\u2028\"}" "\u007f\u0085\u2028"] ["{\"a\":\"x\",\"a\":\"y\"}" "y"]
+    ["{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}" "y"] ["{\"\":\"x\",\"a\":\"y\"}" "y"]])
+
+(defn atextisreadasjsonparsereadsit []
+  (doseq [text NOTJSON]
+    (same true (json/none? (json/parse text)) text))
+
+  (doseq [[text want] ISJSON]
+    (same want (json/dig (json/parse text) "a") text)))
+
+;; A store's answer arrives before any trust check, so one without end must
+;; not overflow the stack.
+(defn nestinghasalimit []
+  (doseq [[open held close] [["[" "" "]"] ["{\"a\":" "1" "}"]]
+          depth [1 128 129 100000]
+          :let [many (fn [text] (apply str (repeat depth text)))]]
+    (same (>= 128 depth) (not (json/none? (json/parse (str (many open) held (many close)))))
+          (str depth " levels of " open))
+    (same true (json/none? (json/parse (many open))) (str depth " levels cut off"))))
+
 ;; An expiry is read as the canonical's Number() reads it. Each row is a
 ;; text and the seconds from now to its renew time there: never, a count,
 ;; or 1e30 for a time past any process, which a clock of whole milliseconds
@@ -599,6 +655,7 @@
   (testcase "repeatedstore" arepeatedstorenamekeepsthestoreandnumberstheinstance)
   (testcase "storenametag" astorenamemustbeavalidtag)
   (testcase "sekretoerror" asekretoerrorraisedindefinecomesbackoutasitself)
+  (testcase "kvinfinite" aninfinitekvisnoversion)
   (testcase "othererror" anyothererrorraisedindefineisthehostsreportofit)
   (testcase "customkind" acustomkindisoneproviderplugincall)
   (testcase "replacebuiltin" apluginmayreplaceabuiltinkind)
@@ -609,6 +666,8 @@
   (testcase "namespaceasplugin" anamespacepassedasapluginisrefused)
   (testcase "unreachedstore" astorethatcannotbereachedfails)
   (testcase "jsonnumber" anumberthatisnotjsonsisrefused)
+  (testcase "jsontext" atextisreadasjsonparsereadsit)
+  (testcase "nesting" nestinghasalimit)
   (testcase "numberexpiry" anexpiryisreadasnumberreadsit)
   (testcase "escapedigits" anescapeisfourhexdigits)
 

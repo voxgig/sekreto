@@ -58,21 +58,10 @@ defmodule Sekreto.Cli do
     end
   end
 
-  # A variable that goes back to the system, as a path, a program or a
-  # child's argument, keeps the VM's own reading.
-  defp handed(name), do: System.get_env(name) || ""
-
-  defp handedor(name, fallback) do
-    case handed(name) do
-      "" -> fallback
-      value -> value
-    end
-  end
-
   defp chainfor(source) do
     envspec = %ProviderSpec{kind: "env", prefix: env("SEKRETO_PREFIX")}
-    dotenvspec = %ProviderSpec{kind: "dotenv", file: handedor("SEKRETO_DOTENV", ".env")}
-    filespec = %ProviderSpec{kind: "file", dir: handedor("SEKRETO_FILEDIR", "/run/secrets")}
+    dotenvspec = %ProviderSpec{kind: "dotenv", file: envor("SEKRETO_DOTENV", ".env")}
+    filespec = %ProviderSpec{kind: "file", dir: envor("SEKRETO_FILEDIR", "/run/secrets")}
 
     hashicorpspec = %ProviderSpec{
       kind: "hashicorp",
@@ -96,7 +85,7 @@ defmodule Sekreto.Cli do
             %AuthSpec{
               method: method,
               role: env("VAULT_ROLE"),
-              jwtfile: handed("VAULT_JWT_FILE"),
+              jwtfile: env("VAULT_JWT_FILE"),
               roleid: env("VAULT_ROLE_ID"),
               secretid: env("VAULT_SECRET_ID")
             }
@@ -105,9 +94,9 @@ defmodule Sekreto.Cli do
 
     boruspec = %ProviderSpec{
       kind: "boru",
-      command: handedor("BORU_COMMAND", "boru"),
-      namespace: handed("BORU_NAMESPACE"),
-      home: handed("BORU_HOME")
+      command: envor("BORU_COMMAND", "boru"),
+      namespace: env("BORU_NAMESPACE"),
+      home: env("BORU_HOME")
     }
 
     # The same vault over its wire protocol (`boru vault serve`) instead of
@@ -171,18 +160,18 @@ defmodule Sekreto.Cli do
     # nothing further.
     secretspecspec = %ProviderSpec{
       kind: "secretspec",
-      command: handedor("SECRETSPEC_COMMAND", "secretspec"),
-      file: handed("SECRETSPEC_FILE"),
-      profile: handed("SECRETSPEC_PROFILE"),
-      backend: handed("SECRETSPEC_PROVIDER"),
-      reason: handed("SECRETSPEC_REASON")
+      command: envor("SECRETSPEC_COMMAND", "secretspec"),
+      file: env("SECRETSPEC_FILE"),
+      profile: env("SECRETSPEC_PROFILE"),
+      backend: env("SECRETSPEC_PROVIDER"),
+      reason: env("SECRETSPEC_REASON")
     }
 
     # The mini vault, read-only here: the CLI is an app that needs a
     # secret, and writing one is a separate act with its own API.
     minivaultspec = %ProviderSpec{
       kind: "minivault",
-      file: handedor("SEKRETO_VAULT_FILE", ""),
+      file: envor("SEKRETO_VAULT_FILE", ""),
       vaultkey: envor("SEKRETO_VAULT_KEY", ""),
       passphrase: envor("SEKRETO_VAULT_PASSPHRASE", "")
     }

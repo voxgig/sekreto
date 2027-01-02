@@ -25,7 +25,7 @@ import Httpjson (Answer (..), fetchjson, fromenv, vaultrefof)
 import Json (Json (..))
 import qualified Json
 import Names (VaultRef (..), awsparam)
-import Provider (Provider (..), forced)
+import Provider (Provider (..), forceall, forced)
 import Providers
   ( ProviderSpec (..),
     checkaddr,
@@ -34,7 +34,7 @@ import Providers
     providerplugin,
     trimslash,
   )
-import Sigv4 (Signing (..), emptysigning, sigv4)
+import Sigv4 (Signing (..), emptysigning, plainaddr, sigv4)
 
 
 -- | The @YYYYMMDDTHHMMSSZ@ timestamp SigV4 wants, for now.
@@ -72,7 +72,7 @@ awscall spec service target payload = do
 
   checkaddr useaddr
 
-  let url = trimslash useaddr ++ "/"
+  let url = plainaddr (trimslash useaddr ++ "/")
       extras =
         [ ("content-type", "application/x-amz-json-1.1"),
           ("x-amz-target", target)
@@ -80,20 +80,21 @@ awscall spec service target payload = do
 
   datetime <- awsnow
 
-  let signed =
-        sigv4
-          emptysigning
-            { signmethod = "POST",
-              signurl = url,
-              signservice = service,
-              signregion = region,
-              signkeyid = keyid,
-              signsecret = secret,
-              signdatetime = datetime,
-              signheaders = extras,
-              signbody = payload,
-              signsession = session
-            }
+  signed <-
+    forceall $
+      sigv4
+        emptysigning
+          { signmethod = "POST",
+            signurl = url,
+            signservice = service,
+            signregion = region,
+            signkeyid = keyid,
+            signsecret = secret,
+            signdatetime = datetime,
+            signheaders = extras,
+            signbody = payload,
+            signsession = session
+          }
 
   fetchjson "POST" url (extras ++ signed) (Just payload) (specrefuse spec)
 

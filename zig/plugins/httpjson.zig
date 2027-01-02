@@ -74,6 +74,9 @@ pub const CONNECT_TIMEOUT_MS = 10_000;
 /// bounds the time, not the allocation.
 const MAXBODY: u64 = 8 * 1024 * 1024;
 
+/// A name given twice is its last value, as JSON.parse has it.
+pub const JSONREAD: std.json.ParseOptions = .{ .duplicate_field_behavior = .use_last };
+
 /// Bounds one request by shutting its socket down if it outlasts
 /// CONNECT_TIMEOUT_MS.
 ///
@@ -85,6 +88,7 @@ const Watchdog = struct {
     stream: std.Io.net.Stream,
     io: std.Io,
     done: std.atomic.Value(bool) = .init(false),
+    fired: std.atomic.Value(bool) = .init(false),
 
     const STEP_MS = 50;
 
@@ -100,6 +104,7 @@ const Watchdog = struct {
         // Ends the pending read the way a closed connection does. Errors are
         // ignored: the socket may already have closed under us, which is the
         // case this is racing and the harmless outcome.
+        self.fired.store(true, .release);
         self.stream.shutdown(self.io, .both) catch {};
     }
 };
@@ -237,20 +242,51 @@ pub fn fetchjson(
         }
     }
 
+    const place = switch (try sekreto.addr.splitaddr(alloc, nakedurl(url))) {
+        .ok => |place| place,
+        .err => |message| return .{ .err = message },
+    };
+
     var client: std.http.Client = .{ .allocator = alloc, .io = io };
     defer client.deinit();
 
-    const uri = std.Uri.parse(url) catch {
+    // Parsed without its port, which std.Uri reads by a rule of its own.
+    const secure = std.mem.startsWith(u8, url, "https://");
+    const hostend = @as(usize, if (secure) 8 else 7) + place.host.len;
+    const pathstart = std.mem.indexOfAnyPos(u8, url, hostend, "/?#") orelse url.len;
+    const portless = try std.mem.concat(alloc, u8, &.{ url[0..hostend], url[pathstart..] });
+    defer alloc.free(portless);
+
+    var uri = std.Uri.parse(portless) catch {
         return .{ .err = try std.fmt.allocPrint(
             alloc,
-            "sekreto: cannot reach {s}: not a valid url",
+            "sekreto: not a valid http(s) address: {s}",
             .{nakedurl(url)},
         ) };
     };
+    uri.port = if (place.port == @as(u16, if (secure) 443 else 80)) null else place.port;
+
+    // Without the blanks at its ends a value is printable ASCII, or refused.
+    // std asserts that it holds no line break.
+    const sent = try alloc.alloc(Header, headers.len);
+    defer alloc.free(sent);
+    for (headers, sent) |header, *out| {
+        const value = std.mem.trim(u8, header.value, "\t\n\r ");
+        for (value) |char| {
+            if ('\t' == char or std.ascii.isPrint(char)) continue;
+            return .{ .err = try std.fmt.allocPrint(
+                alloc,
+                "sekreto: cannot send the {s} header to {s}: " ++
+                    "it holds a character that no header can carry",
+                .{ header.name, nakedurl(url) },
+            ) };
+        }
+        out.* = .{ .name = header.name, .value = value };
+    }
 
     var text: std.Io.Writer.Allocating = .init(alloc);
 
-    const status = roundtrip(&client, io, method, uri, headers, body, &text) catch |err| {
+    const status = roundtrip(&client, io, method, uri, sent, body, &text) catch |err| {
         // An endless body has its own message: "cannot reach" would be
         // wrong, since the store was reached and answered - just not with
         // anything this library will hold in memory.
@@ -271,7 +307,7 @@ pub fn fetchjson(
 
     const raw = text.writer.buffered();
 
-    const parsed = std.json.parseFromSlice(std.json.Value, alloc, raw, .{}) catch {
+    const parsed = std.json.parseFromSlice(std.json.Value, alloc, raw, JSONREAD) catch {
         // A success status promised JSON; a body that does not parse means
         // the store could not answer coherently.
         if (200 == status) {
@@ -286,6 +322,70 @@ pub fn fetchjson(
 
     return .{ .ok = .{ .status = status, .body = parsed.value } };
 }
+
+// The body of an answer that comes in chunks. std reads one too, but takes
+// any letter for a digit of a chunk's size, and adds two to the size
+// unchecked, so that a size near 2^64 ends the process.
+const Chunked = struct {
+    in: *std.Io.Reader,
+    left: u64 = 0,
+    state: enum { first, next, done } = .first,
+    err: ?anyerror = null,
+    interface: std.Io.Reader,
+
+    fn init(in: *std.Io.Reader, buffer: []u8) Chunked {
+        return .{ .in = in, .interface = .{
+            .vtable = &.{ .stream = stream },
+            .buffer = buffer,
+            .seek = 0,
+            .end = 0,
+        } };
+    }
+
+    fn stream(
+        interface: *std.Io.Reader,
+        out: *std.Io.Writer,
+        limit: std.Io.Limit,
+    ) std.Io.Reader.StreamError!usize {
+        const body: *Chunked = @alignCast(@fieldParentPtr("interface", interface));
+
+        return body.piece(out, limit) catch |err| {
+            if (.done == body.state) return error.EndOfStream;
+            if (error.WriteFailed == err) return error.WriteFailed;
+            body.err = if (error.EndOfStream == err) error.HttpChunkTruncated else err;
+            return error.ReadFailed;
+        };
+    }
+
+    fn piece(body: *Chunked, out: *std.Io.Writer, limit: std.Io.Limit) !usize {
+        if (0 == body.left) try body.next();
+        if (.done == body.state) return error.EndOfStream;
+
+        const got = try body.in.stream(out, limit.min(.limited64(body.left)));
+        body.left -= got;
+        return got;
+    }
+
+    fn next(body: *Chunked) !void {
+        if (.next == body.state and !std.mem.eql(u8, "\r\n", try body.in.take(2))) {
+            return error.HttpChunkInvalid;
+        }
+
+        const line = try body.in.takeDelimiterInclusive('\n');
+        const size = std.mem.trim(u8, std.mem.sliceTo(line, ';'), " \t\r\n");
+        for (size) |digit| {
+            // parseInt takes a sign and underscores.
+            if (!std.ascii.isHex(digit)) return error.HttpChunkInvalid;
+        }
+        body.left = std.fmt.parseInt(u64, size, 16) catch return error.HttpChunkInvalid;
+        body.state = .next;
+
+        if (0 == body.left) {
+            while (2 < (try body.in.takeDelimiterInclusive('\n')).len) {}
+            body.state = .done;
+        }
+    }
+};
 
 // The request itself. Separated so that every way it can fail collapses
 // into one "cannot reach" message, the way `fetch`'s error union would.
@@ -363,13 +463,40 @@ fn roundtrip(
 
     var response = try req.receiveHead(&.{});
 
+    // std has checked the version and the space, and takes any three bytes
+    // behind them for the status.
+    const line = response.head.bytes;
+    for (line[9..12]) |digit| {
+        if (!std.ascii.isDigit(digit)) return error.HttpHeadersInvalid;
+    }
+    if (' ' != line[12] and '\r' != line[12]) return error.HttpHeadersInvalid;
+
+    // std reads a length with parseInt, which takes a sign and underscores,
+    // and takes two that agree, and one beside a transfer-encoding.
+    var lengths: usize = 0;
+    var encoded = false;
+    var fields = response.head.iterateHeaders();
+    while (fields.next()) |field| {
+        if (std.ascii.eqlIgnoreCase("transfer-encoding", field.name)) encoded = true;
+        if (!std.ascii.eqlIgnoreCase("content-length", field.name)) continue;
+        lengths += 1;
+        for (field.value) |digit| {
+            if (!std.ascii.isDigit(digit)) return error.InvalidContentLength;
+        }
+    }
+    if (1 < lengths or (1 == lengths and encoded)) return error.InvalidContentLength;
+
     var transfer: [1024]u8 = undefined;
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var decompress: std.http.Decompress = undefined;
 
     // The client advertises gzip and deflate, so a server is entitled to
     // use them; decoding is not optional.
-    const reader = response.readerDecompressing(&transfer, &decompress, &window);
+    var chunked: Chunked = .init(req.reader.in, &transfer);
+    const reader = if (.chunked == response.head.transfer_encoding)
+        decompress.init(&chunked.interface, &window, response.head.content_encoding)
+    else
+        response.readerDecompressing(&transfer, &decompress, &window);
 
     // Bounded, not streamRemaining: an endless body would otherwise be
     // accumulated until the watchdog fires, and a decompressing reader turns
@@ -379,7 +506,8 @@ fn roundtrip(
     while (true) {
         const got = reader.stream(&text.writer, .limited(64 * 1024)) catch |err| switch (err) {
             error.EndOfStream => break,
-            error.ReadFailed => return response.bodyErr().?,
+            // Neither is set where the connection or the decoding failed.
+            error.ReadFailed => return chunked.err orelse (response.bodyErr() orelse err),
             else => |rest| return rest,
         };
 
@@ -388,6 +516,11 @@ fn roundtrip(
             return error.OversizedResponse;
         }
     }
+
+    // std ends a body where the connection ends, whatever its length, and
+    // the watchdog ends the connection.
+    if (watch.fired.load(.acquire)) return error.Timeout;
+    if (.body_remaining_content_length == req.reader.state) return error.HttpBodyTruncated;
 
     return @intFromEnum(response.head.status);
 }

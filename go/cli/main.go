@@ -13,6 +13,7 @@ import (
 
 	"github.com/voxgig/sekreto/go/internal/jstext"
 	"github.com/voxgig/sekreto/go/plugins"
+	"github.com/voxgig/sekreto/go/plugins/httpjson"
 	"github.com/voxgig/sekreto/go/sekreto"
 )
 
@@ -255,7 +256,13 @@ func run() int {
 		return 2
 	}
 
-	request.Header.Set("Authorization", "Bearer "+token)
+	bearer, err := httpjson.HeaderValue("Authorization", "Bearer "+token, url)
+	if nil != err {
+		fmt.Fprintln(os.Stderr, "sekreto-cli: "+err.Error())
+		return 1
+	}
+
+	request.Header.Set("Authorization", bearer)
 	request.Header.Set("X-Sekreto-Lang", lang)
 
 	response, err := http.DefaultClient.Do(request)

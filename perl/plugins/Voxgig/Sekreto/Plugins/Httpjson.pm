@@ -23,6 +23,8 @@ use HTTP::Tiny   ();
 use JSON::PP     ();
 use MIME::Base64 ();
 
+use Voxgig::Sekreto::Addr ();
+
 our @EXPORT_OK = qw(fetchjson renewafter renewdue stringof unbase64 urlenc);
 
 # Voxgig::Sekreto is loaded by every consumer of this module, and the
@@ -75,6 +77,31 @@ sub unbase64 {
 }
 
 
+# A header's value as it is sent, without the blanks at its ends. Refused
+# where it is not printable ASCII: HTTP::Tiny's own refusal quotes the value.
+#
+# Internal: the port's own tool sends its token so.
+sub headervalue {
+    my ( $name, $value, $url ) = @_;
+
+    my ($sent) = ( defined $value ? $value : q{} ) =~ /\A[\t\n\r ]*+(.*[^\t\n\r ])?/s;
+    $sent = q{} if !defined $sent;
+    return $sent if $sent !~ /[^\t -~]/;
+
+    ( my $plain = $url ) =~ s/\?.*//s;
+    fail( 'sekreto: cannot send the ' . $name . ' header to ' . $plain
+          . ': it holds a character that no header can carry' );
+}
+
+
+# HTTP::Tiny's failures have a text and no type, and where an answer had
+# begun the text repeats it. This is how the others begin.
+my $UNANSWERED = qr{\A(?:
+    Could\ not\ (?:connect\ to|read\ from|write\ to)\ |
+    Timed\ out\ while\ | Socket\ closed\ by\ |
+    SSL\ connection\ failed\ for\ | SSL_ca_file\ | Couldn't\ find\ a\ CA\ bundle\ |
+    IO::Socket::SSL\ | Net::SSLeay\ )}x;
+
 # One JSON round-trip, returning (status, decoded-json-or-undef). A 404 is
 # a normal answer here, not a failure: it means the store has no such
 # secret. Network failure is always an error - an unreachable store is a
@@ -88,8 +115,19 @@ sub fetchjson {
         die $refused if defined $refused;
     }
 
-    my $options = { headers => $headers || {} };
+    ( my $plain = $url ) =~ s/\?.*//s;
+    Voxgig::Sekreto::Addr::splitaddr($plain);
+
+    my %sent;
+    for my $name ( sort keys %{ $headers || {} } ) {
+        $sent{$name} = headervalue( $name, $headers->{$name}, $plain );
+    }
+
+    my $options = { headers => \%sent };
     $options->{content} = $body if defined $body;
+
+    # HTTP::Tiny warns with the text of a length or a size that is no number.
+    local $SIG{__WARN__} = sub { };
 
     # A secrets client dials the address it was configured with and nowhere
     # else. HTTP::Tiny's constructor calls _set_proxies, which reads
@@ -115,21 +153,26 @@ sub fetchjson {
         https_proxy  => undef,
     )->request( $method, $url, $options );
 
-    # HTTP::Tiny reports an over-size body as a 599 with this text. An
-    # endless body is a store that could not answer, so it must raise
-    # rather than become a miss - the latter would fall through to a
-    # weaker store on an attacker's cue.
-    if ( 599 == $response->{status}
-        && -1 != index( $response->{content} || '', 'Size of response body exceeds' ) )
-    {
-        ( my $plain = $url ) =~ s/\?.*//s;
-        fail( 'sekreto: oversized response from ' . $plain );
+    # HTTP::Tiny reports its own failures as a 599 without a protocol. A 599
+    # with one came from the store, and is a status like another.
+    if ( 599 == $response->{status} && !defined $response->{protocol} ) {
+        my $why = $response->{content} || '';
+
+        # An endless body is a store that could not answer, so it must raise
+        # rather than become a miss - the latter would fall through to a
+        # weaker store on an attacker's cue.
+        fail( 'sekreto: oversized response from ' . $plain )
+            if 0 == index( $why, 'Size of response body exceeds' );
+
+        fail( 'sekreto: cannot reach ' . $plain . ': ' . $why ) if $why =~ $UNANSWERED;
+        fail( 'sekreto: malformed response from ' . $plain );
     }
 
-    # HTTP::Tiny reports transport failures as a synthetic 599.
-    if ( 599 == $response->{status} ) {
-        ( my $plain = $url ) =~ s/\?.*//s;
-        fail( 'sekreto: cannot reach ' . $plain . ': ' . ( $response->{content} || '' ) );
+    # HTTP::Tiny takes a sign, a fraction and letters in a length, and
+    # passes over one beside a transfer-encoding. It hands over two in a list.
+    my ( $length, $encoding ) = @{ $response->{headers} }{qw(content-length transfer-encoding)};
+    if ( defined $length && ( defined $encoding || $length !~ /\A[0-9]+[ \t]*\z/ ) ) {
+        fail( 'sekreto: malformed response from ' . $plain );
     }
 
     my $parsed = eval { JSON::PP->new->decode( $response->{content} ) };
@@ -139,7 +182,6 @@ sub fetchjson {
     # would fall through to a weaker store. Error statuses may carry
     # any body - they are decided on status alone.
     if ( $@ && 200 == $response->{status} ) {
-        ( my $plain = $url ) =~ s/\?.*//s;
         fail( 'sekreto: malformed response from ' . $plain );
     }
 

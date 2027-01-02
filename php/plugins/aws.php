@@ -80,7 +80,7 @@ function awscall(array $opts, string $service, string $target, array $payload): 
         ?: 'https://' . $service . '.' . $auth['region'] . $suffix;
     checkaddr($addr);
 
-    $url = preg_replace('#/$#', '', $addr) . '/';
+    $url = plainaddr(preg_replace('#/$#', '', $addr) . '/');
     // writejson, so the body signed here is byte-identical to the canonical
     // port's JSON.stringify output: unescaped slashes AND unescaped unicode.
     // With only the slashes turned off, a non-ASCII secret path still signed
@@ -187,12 +187,12 @@ class AwsSecretsProvider implements Provider
             return null;
         }
 
-        // Decoded without assoc, so a JSON object is distinguishable from a
-        // JSON array: only an object carries named fields.
-        $parsed = json_decode($text);
+        // Only a JSON object carries named fields, and PHP reads a JSON
+        // array as an array too.
+        $parsed = json_decode($text, true);
 
-        if ($parsed instanceof \stdClass) {
-            $value = $parsed->{$ref['field']} ?? null;
+        if (is_array($parsed) && str_starts_with(ltrim($text), '{')) {
+            $value = $parsed[$ref['field']] ?? null;
             return null === $value ? null : (string) $value;
         }
 

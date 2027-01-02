@@ -74,7 +74,7 @@ export function onepasswordprovider(options?: {
 
       const item = await fetchjson(
         'GET',
-        addr + '/v1/vaults/' + vaultid + '/items/' + found.body[0].id,
+        addr + '/v1/vaults/' + vaultid + '/items/' + found.body[0]?.id,
         auth(),
         undefined,
         opts.refuse,
@@ -84,7 +84,7 @@ export function onepasswordprovider(options?: {
         throw new SekretoError('sekreto: onepassword error: ' + item.status + ': reading ' + name)
       }
 
-      const fields = (item.body && item.body.fields) || []
+      const fields = item.body && Array.isArray(item.body.fields) ? item.body.fields : []
 
       for (const field of fields) {
         if (field && 'PASSWORD' === field.purpose) {

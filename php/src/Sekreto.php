@@ -182,7 +182,8 @@ final class Name
  * secret's accented or non-Latin characters as the UTF-8 they already are,
  * and a slash as a slash. The writer's output is part of what the ports
  * agree on - the CLI line is compared byte for byte across all of them -
- * so php matches the rest.
+ * so php matches the rest. A byte that is not UTF-8, as a jwt file may
+ * hold, goes out as U+FFFD: JSON holds no other text.
  *
  * Use this for a request body, a returned secret, the CLI's line. A
  * `json_encode` whose text is decoded again without ever being emitted
@@ -190,7 +191,10 @@ final class Name
  */
 function writejson($value): string
 {
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    return json_encode(
+        $value,
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+    );
 }
 
 /**

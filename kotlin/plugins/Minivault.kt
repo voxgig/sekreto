@@ -22,6 +22,7 @@ import com.voxgig.sekreto.ERROR_CODE
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.PROVIDER_EXPORT
 import com.voxgig.sekreto.Provider
+import com.voxgig.sekreto.Providers.pathof
 import com.voxgig.sekreto.Sekreto
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.checkname
@@ -553,7 +554,7 @@ private fun owneronly(path: Path) {
  * first one's secrets.
  */
 private fun putnew(file: String, vault: VaultFile) {
-    val path = Path.of(file)
+    val path = pathof(file)
     try {
         Files.write(path, writefile(vault), StandardOpenOption.CREATE_NEW,
             StandardOpenOption.WRITE)
@@ -891,7 +892,7 @@ class MiniVault internal constructor(options: VaultOptions) {
     // --- the inside ----------------------------------------------------
 
     private fun bytes(): ByteArray = try {
-        Files.readAllBytes(Path.of(file))
+        Files.readAllBytes(pathof(file))
     } catch (err: NoSuchFileException) {
         // A vault is configured deliberately, with a key. Its absence is a
         // broken deployment and never "no secrets here": answering a miss
@@ -901,7 +902,7 @@ class MiniVault internal constructor(options: VaultOptions) {
         }
         putnew(file, newvault(keyid, passphrase, iterations))
         try {
-            Files.readAllBytes(Path.of(file))
+            Files.readAllBytes(pathof(file))
         } catch (again: IOException) {
             mvfail("cannot read $file: ${again.message}")
         }
@@ -1017,7 +1018,8 @@ class MiniVault internal constructor(options: VaultOptions) {
      * pointed at.
      */
     private fun write(vault: VaultFile) {
-        val temp = Path.of(file + "." + random(8).joinToString("") {
+        val path = pathof(file)
+        val temp = pathof(file, "." + random(8).joinToString("") {
             "%02x".format(it.toInt() and 0xff)
         } + ".tmp")
 
@@ -1025,7 +1027,7 @@ class MiniVault internal constructor(options: VaultOptions) {
             Files.write(temp, writefile(vault), StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE)
             owneronly(temp)
-            Files.move(temp, Path.of(file), StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
         } catch (err: IOException) {
             try {
                 Files.deleteIfExists(temp)

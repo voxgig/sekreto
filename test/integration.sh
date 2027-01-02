@@ -243,6 +243,19 @@ cat >"$WORK/dotenv/.env" <<EOF
 API_TOKEN=$TOKEN
 EOF
 
+# The same file in a folder whose name is past ASCII.
+mkdir -p "$WORK/dotenv/é☃"
+cp "$WORK/dotenv/.env" "$WORK/dotenv/é☃/.env"
+
+# A stand-in for boru there, which answers only an alias and a home that
+# arrive whole.
+cat >"$WORK/dotenv/é☃/boru" <<EOF
+#!/bin/sh
+[ "\$4|\${BORU_HOME##*/}" = "é☃:api.token|é☃" ] || exit 1
+echo "$TOKEN"
+EOF
+chmod +x "$WORK/dotenv/é☃/boru"
+
 # A .env holding the wrong token, to prove a source is really being used.
 cat >"$WORK/wrong/.env" <<EOF
 API_TOKEN=not-the-real-token
@@ -363,6 +376,11 @@ for lang in $LANGS; do
   #    environment here, so a port that quietly falls back would fail.
   check "$lang" dotenv ok SEKRETO_DOTENV="$WORK/dotenv/.env"
 
+  # 2a. The same under a folder's name past ASCII. No locale is set here, so
+  #     a port that writes a path by the locale does not find the file.
+  LABEL="$lang/dotenv past ASCII" \
+    check "$lang" dotenv ok SEKRETO_DOTENV="$WORK/dotenv/é☃/.env"
+
   # 3. The secret in a HashiCorp vault, over its real KV v2 wire protocol.
   STORE= check "$lang" hashicorp ok \
     VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
@@ -391,12 +409,159 @@ for lang in $LANGS; do
 
   # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under the
   #     first two mounts the vault answers with a number that JSON has not,
-  #     "01" and then "NaN". Under the other four a `\u` escape is not four
+  #     "01" and then "NaN". Under the next four a `\u` escape is not four
   #     hex digits: a sign, a digit of another script or an underscore
-  #     stands in one's place. JSON.parse refuses all six, so a port whose
-  #     reader takes one goes on with a value no other port has.
-  for mount in leadingzero nan escapeplus escapeminus escapewide escapeunderscore; do
+  #     stands in one's place. The last nine, one each: the escape `\q`,
+  #     text after the value, no comma between two names, the other bracket
+  #     at the end of a map, a comment, a line feed inside a text, a form
+  #     feed in front, a byte 00 behind, and an end inside the secret.
+  #     JSON.parse refuses them all, so a port whose reader takes one goes
+  #     on with a value no other port has.
+  for mount in leadingzero nan escapeplus escapeminus escapewide escapeunderscore \
+    escapeother textafter nocomma otherbracket comment linefeed formfeed nulafter cutoff; do
     WHY='malformed response' LABEL="$lang/hashicorp not JSON: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
+  # 3d. AN ANSWER IN CHUNKS. Under the first mount the secret comes in two
+  #     good ones. Under the next three the first size line is no size:
+  #     a number with a sign, one that wraps past 64 bits once the place in
+  #     the body is added to it, and the largest 64 bits hold. Under the
+  #     last no line end stands behind the chunk. The store did not answer,
+  #     so the error must be the port's own, which names the address, and
+  #     not one of its language's. The time limit is for a port that reads
+  #     the same place again without end.
+  LABEL="$lang/hashicorp in chunks" STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=chunked
+
+  for mount in sizenegative sizewraps sizelargest chunkopen; do
+    WHY="http://127.0.0.1:$VAULT_PORT/v1/$mount/data/api" LIMIT=20 \
+      LABEL="$lang/hashicorp bad chunk: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
+  # 3e. AN ANSWER THAT IS NOT HTTP. No status line at all, a status that is
+  #     404 or 200 to whoever reads a radix, brackets or a number that wraps
+  #     around, and a body where the next header should stand. No port may
+  #     take one for a secret or for a miss, nor repeat it in its error.
+  #     python's client and the JVM's read a sign or letters behind three
+  #     digits before the port sees them.
+  broken='statusnone statusbrackets statushex statusoctal statuswraps32 statuswraps64
+    headeropen'
+  case "$lang" in
+    python | java | kotlin | scala | clojure) ;;
+    *) broken="$broken statusplus statusletters" ;;
+  esac
+
+  for mount in $broken; do
+    WHY="http://127.0.0.1:$VAULT_PORT/v1/$mount/data/api" LIMIT=20 \
+      LABEL="$lang/hashicorp not HTTP: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
+  # 3f. A LENGTH THAT IS NOT THE BODY'S. The body is shorter, for a 404 as
+  #     well, which is then no miss. Or the length has a radix, a sign or an
+  #     exponent, wraps around, is past every integer type, or stands there
+  #     twice. The secret is whole behind most of them, for a port that
+  #     reads to the end. go's client joins two that agree, and it and
+  #     dart's drop one that stands beside chunks, before the port sees them.
+  broken='lengthcut lengthmiss lengthhex lengthplus lengthminus lengthwraps
+    lengthexponent lengthlong lengthfirst lengthlast'
+  case "$lang" in
+    go) ;;
+    dart) broken="$broken lengthsame" ;;
+    *) broken="$broken lengthsame lengthchunks" ;;
+  esac
+
+  for mount in $broken; do
+    WHY="http://127.0.0.1:$VAULT_PORT/v1/$mount/data/api" LIMIT=20 \
+      LABEL="$lang/hashicorp bad length: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
+  # 3g. A TOKEN THAT NO HEADER CAN CARRY. A line break in one writes a
+  #     header of its own where a port sends the value as it is, and a
+  #     character past ASCII arrives as another one. Each is refused before
+  #     anything is sent, and the error holds no part of the value. The
+  #     token may come from a store as well, in the answer to a login.
+  for odd in 'line break' accent snowman; do
+    case "$odd" in
+    'line break') behind=$'\r\nX-Injected: yes' ;;
+    accent) behind=$'\xc3\xa9' ;;
+    snowman) behind=$'\xe2\x98\x83' ;;
+    esac
+
+    WHY="cannot send the X-Vault-Token header to http://127.0.0.1:$VAULT_PORT/v1/secret/data/api" \
+      LABEL="$lang/hashicorp token: $odd" HIDE="$VAULT_TOKEN" LIMIT=20 \
+      STORE= check "$lang" hashicorp deny \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN$behind"
+  done
+
+  WHY="cannot send the X-Vault-Token header to http://127.0.0.1:$VAULT_PORT/v1/secret/data/api" \
+    LABEL="$lang/hashicorp login token: line break" HIDE="$VAULT_TOKEN" LIMIT=20 \
+    STORE= check "$lang" hashicorp deny \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_AUTH=approle \
+    VAULT_ROLE_ID=linebreak \
+    VAULT_SECRET_ID="$APPROLE_SECRET"
+
+  #     A line end behind the token is no part of it.
+  LABEL="$lang/hashicorp token: line end" STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN"$'\n'
+
+  #     The tool's own request holds to the same rule.
+  WHY="cannot send the Authorization header to $API_URL" LIMIT=20 \
+    LABEL="$lang/env secret: line break" STORE= check "$lang" env deny \
+    API_TOKEN="$TOKEN"$'\r\nX-Injected: yes'
+
+  # 3h. A 599 FROM THE STORE IS A STATUS LIKE ANOTHER. perl's client has the
+  #     same number for a failure of its own, with the reason as the body, so
+  #     what a store says behind one could pass for a reason.
+  WHY="sekreto: hashicorp error: 599: http://127.0.0.1:$VAULT_PORT/v1/status599/data/api" \
+    LABEL="$lang/hashicorp 599" LIMIT=20 \
+    STORE= check "$lang" hashicorp denied \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=status599
+
+  # 3i. A LONG EXPONENT. Beside the secret stand two numbers that JSON.parse
+  #     reads as 0, with exponents of ten digits and of twenty. A port that
+  #     works out the power of ten runs out of memory or time there, and one
+  #     that holds the exponent in an integer type refuses the answer.
+  LABEL="$lang/hashicorp long exponents" LIMIT=20 STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=exponents
+
+  # 3j. A FIELD THAT IS THERE TWICE. The last one counts, as JSON.parse has
+  #     it, and the first is not the secret.
+  LABEL="$lang/hashicorp a field twice" STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=twice
+
+  # 3k. JSON OF ANOTHER SHAPE IS A MISS. The whole answer is a list, then a
+  #     text, and then one of them stands where the fields should be. There
+  #     is no secret in it, and a port must say so itself, with no error of
+  #     its language.
+  for mount in onlylist onlytext datalist datatext; do
+    WHY='unknown secret' LABEL="$lang/hashicorp another shape: $mount" \
       STORE= check "$lang" hashicorp denied \
       VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
       VAULT_TOKEN="$VAULT_TOKEN" \
@@ -412,6 +577,15 @@ for lang in $LANGS; do
   else
     noted_skip "$lang/boru" "no boru binary"
   fi
+
+  # 4a. A program, an argument, and a variable past ASCII, with no locale. A
+  #     JVM cannot write an argument there, and has to say so.
+  whole=ok
+  case $lang in java | kotlin | scala | clojure) whole=deny ;; esac
+  LABEL="$lang/boru past ASCII" WHY='in this locale' check "$lang" boru $whole \
+    BORU_COMMAND="$WORK/dotenv/é☃/boru" \
+    BORU_NAMESPACE='é☃' \
+    BORU_HOME="$WORK/dotenv/é☃"
 
   # 5. The full chain, with only the HashiCorp vault holding the secret:
   #    this is the real configuration, where earlier providers miss and a
@@ -524,6 +698,25 @@ for lang in $LANGS; do
   STORE= check "$lang" awsparams ok \
     AWS_ENDPOINT="http://127.0.0.1:$AWS_PORT" \
     AWS_REGION=us-east-1 \
+    AWS_ACCESS_KEY_ID="$AWS_KEYID" \
+    AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
+
+  #     The signature covers `Host`, so a port has to sign the host that it
+  #     sends, whatever the address looks like.
+  STORE= LABEL="$lang/awssecrets with a zero in front of the port" \
+    check "$lang" awssecrets ok \
+    AWS_ENDPOINT="http://127.0.0.1:0$AWS_PORT" \
+    AWS_REGION=us-east-1 \
+    AWS_ACCESS_KEY_ID="$AWS_KEYID" \
+    AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
+
+  #     In the region `textafter` the SecretString is a map with more text
+  #     behind it. That is no JSON, so it is a plain text with no fields,
+  #     and a port that reads the map out of it hands over the wrong one.
+  WHY='unknown secret' LABEL="$lang/awssecrets text after the map" \
+    STORE= check "$lang" awssecrets denied \
+    AWS_ENDPOINT="http://127.0.0.1:$AWS_PORT" \
+    AWS_REGION=textafter \
     AWS_ACCESS_KEY_ID="$AWS_KEYID" \
     AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
 

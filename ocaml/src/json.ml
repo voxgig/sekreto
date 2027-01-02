@@ -216,6 +216,7 @@ let readstring (r : reader) : string =
     r.at <- r.at + 1;
 
     if '"' = ch then finished := true
+    else if ' ' > ch then raise (Json_error "sekreto: json: control character")
     else if '\\' <> ch then Buffer.add_char out ch
     else begin
       if done_ r then raise (Json_error "sekreto: json: unterminated string");

@@ -97,6 +97,11 @@ Only values of **four characters or more** are replaced. Shorter ones are
 too likely to appear in ordinary text, and redacting them would make logs
 unreadable without making them safer.
 
+A length is counted in UTF-16 code units, as JavaScript counts it, so two
+emoji are four characters. The ports whose text is bytes count bytes, and so
+replace a few shorter values as well: c, cpp, go, lua, ocaml, php, rust, zig,
+and perl where a value holds bytes.
+
 ---
 
 ## `sigv4(input): headers`
@@ -106,6 +111,15 @@ AWS Signature V4, in-tree, pure: the caller passes the timestamp
 every port. It lives with the `aws` plugin — `@voxgig/sekreto/plugins/aws`,
 `plugins/aws` in go, `voxgig_sekreto.plugins.aws` in python — because it
 is the one place the library needs HMAC-SHA256, and the core never does.
+
+The query is signed as its escapes read: `%41` signs as `A`, and `+` is a
+plus and not a space. A `%` without two hex digits behind it, or bytes that
+are not UTF-8 once decoded, raise
+`sekreto: sigv4: malformed escape in the query`.
+
+The host is signed in lower case, with the port as a plain number, and
+without the port that is the scheme's own: `https://Example.com:0443/` signs
+as `example.com`, and `https://Example.com:08443/` as `example.com:8443`.
 
 Input: `method`, `url`, `headers?`, `body?`, `service`, `region`,
 `keyid`, `secret`, `session?`, `datetime`. Output: the headers to attach
@@ -504,6 +518,20 @@ type Provider = {
 }
 ```
 
+Text is UTF-8, whatever the locale. A variable, a file, and what a child
+prints may hold bytes that are not. They read as U+FFFD, as JavaScript reads
+them, and a port whose text is bytes keeps them. What a store sends over HTTP
+is JSON, which has to be UTF-8, so a port may refuse an answer that is not.
+
+The system is given UTF-8 as well: the path of a file, and the program, the
+arguments, and the variables of a child. Where no file has the UTF-8 name, the
+name as the language itself would write it is tried.
+
+With no locale, or with `LC_ALL=C`, a JVM cannot give a child any text past
+ASCII. Haskell cannot give it an argument past ASCII there, unless the program
+sets an encoding as [its page](haskell/README.md#notes) says. So `boru` and
+`secretspec` refuse there to run a child that would get less.
+
 ### `env` — built in
 
 Environment variables, via `envkey`.
@@ -580,10 +608,10 @@ tools that write these files disagree about it.
 KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` with
 an `X-Vault-Token` header and takes the `token` field of `data.data`.
 KV v1 (`kv: 1`) reads `{addr}/v1/{mount}/api` and takes the field of
-`data`. A `kv` that is absent, `null`, `false`, `0` or an empty string is
-version 2. Any other `kv` value that is not the number 1 or the number 2
-raises, in every port, and that includes `'1'`, `1.5` and `true` — a
-version typo must not silently behave as v2 and turn its 404 responses
+`data`. A `kv` that is absent, `null`, `false`, `0`, `NaN` or an empty
+string is version 2. Any other `kv` value that is not the number 1 or the
+number 2 raises, in every port, and that includes `'1'`, `1.5` and `true`
+— a version typo must not silently behave as v2 and turn its 404 responses
 into misses. A port whose spec holds `kv` as a whole number keeps a
 document's `kv` that is not one in the spec's `kvjson` field, as JSON, and
 judges that. This is Vault's published
@@ -616,6 +644,7 @@ mistake is `VAULT_ADDR=http://vault.internal:8200`:
 | `http://127.0.0.1`, `localhost`, `::1` | allowed — `vault server -dev`, test harnesses |
 | `http://` anything else | `sekreto: refusing to send a token in plaintext to <addr> (use https)` |
 | anything but http or https | `sekreto: not an http(s) address: <addr>` |
+| a port that is not a number from 1 to 65535, or a `[` left open | `sekreto: not a valid http(s) address: <addr>` |
 
 Over https every port verifies the server certificate **and** the host name;
 neither is optional and there is no "skip verify" switch. The Rust port
@@ -697,13 +726,15 @@ convention (`AWS_REGION`/`AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`); missing either raises.
 Requests are SigV4-signed in-tree (see `sigv4`, earlier on this page). Default endpoints
 follow the region's partition: a `cn-*` region resolves under
-`.amazonaws.com.cn`.
+`.amazonaws.com.cn`. The host of an `addr` goes out as `sigv4` signs it, and
+`refuse` and an error name it so.
 
 `awssecrets`: `api.token` reads the secret named `api` (the `vaultref`
 path) and takes the `token` field of its JSON `SecretString` — the AWS
-idiom of one JSON map per secret. A plain-string secret is the value
-itself, under the conventional field `value`. A
-`ResourceNotFoundException` is a miss; any other failure raises.
+idiom of one JSON map per secret. A plain-string secret, which is any
+that `JSON.parse` refuses or that is no map, is the value itself, under
+the conventional field `value`. A `ResourceNotFoundException` is a miss;
+any other failure raises.
 
 `awsparams`: `db.pass.main` reads parameter `/db/pass/main` (under
 `prefix`), decrypted. `ParameterNotFound` is a miss.
@@ -1056,12 +1087,15 @@ every port:
 | `sekreto: hashicorp error: <status>: <url>` | Vault answered neither 200 nor 404 |
 | `sekreto: refusing to send a token in plaintext to <addr> (use https)` | a remote plaintext Vault address |
 | `sekreto: not an http(s) address: <addr>` | a Vault address of some other scheme |
+| `sekreto: not a valid http(s) address: <addr>` | an address whose port is not a number from 1 to 65535, or that a URL parser refuses |
+| `sekreto: cannot send the <header> header to <url>: it holds a character that no header can carry` | a token or another header's value that is not printable ASCII, once the blanks at its ends are dropped; nothing was sent |
 | `sekreto: boru vault error: <why>` | boru failed for a reason other than a missing alias |
 | `sekreto: cannot run <command>: <why>` | the boru binary could not be started |
 | `sekreto: boru serve error: <status>: <url>` | boru's wire protocol answered neither 200 nor 404 |
 | `sekreto: hashicorp login failed: <status>: <url>` | a kubernetes/approle login was refused |
 | `sekreto: aws: no region …` / `sekreto: aws: no credentials …` | an AWS store with nothing to sign with |
 | `sekreto: aws secretsmanager error: <status>` / `sekreto: aws ssm error: <status>` | AWS answered with anything but success or not-found |
+| `sekreto: sigv4: malformed escape in the query` | `sigv4` given a query with a bad `%` escape, or one that is not UTF-8 |
 | `sekreto: gcp: no project` / `sekreto: gcp error: <status>: <url>` | a GCP store misconfigured, or answering badly |
 | `sekreto: azure: no vault` / `sekreto: azure login failed: <status>` / `sekreto: azure error: <status>: <url>` | an Azure store misconfigured, refusing login, or answering badly |
 | `sekreto: onepassword: no vault named <vault>` | config names a Connect vault that is not there |
@@ -1069,8 +1103,8 @@ every port:
 | `sekreto: infisical login failed: <status>` / `sekreto: infisical error: <status>` | Infisical refused login or answered badly |
 | `sekreto: secretspec error: <why>` | the `secretspec` CLI failed for a reason that is not a missing secret |
 | `sekreto: file provider cannot read <file>: <why>` | a secret file that exists but cannot be read |
-| `sekreto: cannot reach <url>: <why>` | the store could not be contacted |
-| `sekreto: malformed response from <url>` | a store answered 200 with a body that is not JSON |
+| `sekreto: cannot reach <url>: <why>` | the store could not be contacted, or its answer broke off; `<why>` may name the HTTP client's error, and never repeats what the store sent |
+| `sekreto: malformed response from <url>` | a store answered with something that is not HTTP, with a body that is not as long as its head says, or 200 with a body that is not JSON; no port takes one that `JSON.parse` refuses |
 | `sekreto: hashicorp: unsupported kv version: <kv>` | a `kv` other than 1 or 2 |
 | `sekreto: minivault: no vault file: <file>` | a vault store whose file is not there, without `create` |
 | `sekreto: minivault: wrong passphrase for key <key>, or a damaged vault` | a key ring that would not unwrap |

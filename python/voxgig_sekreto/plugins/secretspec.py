@@ -3,7 +3,7 @@
 import subprocess
 
 from ..sekreto import SekretoError, envkey
-from ..providers import Provider, providerplugin
+from ..providers import Provider, pathof, providerplugin, systembytes, textof
 
 
 class SecretspecProvider(Provider):
@@ -45,21 +45,20 @@ class SecretspecProvider(Provider):
     def lookup(self, name):
         key = envkey(name, self.prefix)
 
-        args = [self.command]
+        args = [pathof(self.command)]
         if self.file:
-            args += ['--file', self.file]
-        args += ['get', key]
+            args += ['--file', pathof(self.file)]
+        args += ['get', systembytes(key)]
         if self.backend:
-            args += ['--provider', self.backend]
+            args += ['--provider', systembytes(self.backend)]
         if self.profile:
-            args += ['--profile', self.profile]
-        args += ['--reason', self.reason or 'sekreto']
+            args += ['--profile', systembytes(self.profile)]
+        args += ['--reason', systembytes(self.reason or 'sekreto')]
 
         try:
             run = subprocess.run(
                 args,
                 capture_output=True,
-                text=True,
                 # See the boru provider: an inherited stdin lets a CLI that
                 # prompts block forever.
                 stdin=subprocess.DEVNULL,
@@ -69,9 +68,10 @@ class SecretspecProvider(Provider):
 
         if 0 == run.returncode:
             # The value and one newline, and nothing else.
-            return run.stdout[:-1] if run.stdout.endswith('\n') else run.stdout
+            out = textof(run.stdout)
+            return out[:-1] if out.endswith('\n') else out
 
-        why = (run.stderr or '').strip()
+        why = textof(run.stderr).strip()
 
         if secretspecmiss(why, key):
             return None

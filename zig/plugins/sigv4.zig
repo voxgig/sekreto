@@ -12,6 +12,7 @@
 //! lets the integration mock recompute the signature server-side.
 
 const std = @import("std");
+const sekreto = @import("sekreto");
 
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -54,28 +55,37 @@ const Url = struct {
     query: []const u8,
 };
 
-fn parseurl(alloc: Allocator, url: []const u8) Allocator.Error!Url {
-    const scheme_end = std.mem.indexOf(u8, url, "://") orelse 0;
-    const scheme = url[0..scheme_end];
-    const rest = if (0 == scheme_end) url else url[scheme_end + 3 ..];
-
-    const authority_end = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
-    var authority = rest[0..authority_end];
+/// The address with its host as it is signed: in lower case, the port a
+/// plain number, and the scheme's own left out.
+pub fn plainaddr(alloc: Allocator, addr: []const u8) Allocator.Error!sekreto.Answer([]const u8) {
+    const mark = if (std.mem.indexOf(u8, addr, "://")) |at| at + 3 else 0;
+    const scheme = try std.ascii.allocLowerString(alloc, addr[0..mark]);
+    const stop = std.mem.indexOfAnyPos(u8, addr, mark, "/?#") orelse addr.len;
+    const path_end = std.mem.indexOfScalarPos(u8, addr, stop, '?') orelse addr.len;
 
     // Userinfo is not part of the host, and never signed.
-    if (std.mem.lastIndexOfScalar(u8, authority, '@')) |at| {
-        authority = authority[at + 1 ..];
-    }
+    const start = if (std.mem.lastIndexOfScalar(u8, addr[mark..stop], '@')) |at| mark + at + 1 else mark;
 
-    var host = try std.ascii.allocLowerString(alloc, authority);
+    const bare = try std.mem.concat(alloc, u8, &.{ scheme, addr[start..path_end] });
+    const place = switch (try sekreto.addr.splitaddr(alloc, bare)) {
+        .err => |message| return .{ .err = message },
+        .ok => |got| got,
+    };
 
-    // A default port is not part of `host`, exactly as URL.host omits it.
-    const defaultport: []const u8 = if (std.mem.eql(u8, "https", scheme)) ":443" else ":80";
-    if (std.mem.endsWith(u8, host, defaultport)) {
-        host = host[0 .. host.len - defaultport.len];
-    }
+    const host = try std.ascii.allocLowerString(alloc, place.host);
+    const own: u16 = if (std.mem.eql(u8, "https://", scheme)) 443 else 80;
+    const port = if (own == place.port) "" else try std.fmt.allocPrint(alloc, ":{d}", .{place.port});
 
-    var tail = rest[authority_end..];
+    return .{ .ok = try std.mem.concat(alloc, u8, &.{ scheme, host, port, addr[stop..] }) };
+}
+
+/// The parts of a `plainaddr`.
+fn parseurl(url: []const u8) Url {
+    const mark = if (std.mem.indexOf(u8, url, "://")) |at| at + 3 else 0;
+    const stop = std.mem.indexOfAnyPos(u8, url, mark, "/?#") orelse url.len;
+    const host = url[mark..stop];
+
+    var tail = url[stop..];
     if (std.mem.indexOfScalar(u8, tail, '#')) |hash| {
         tail = tail[0..hash];
     }
@@ -141,24 +151,25 @@ fn hexdigit(ch: u8) ?u8 {
     return null;
 }
 
-fn percentdecode(alloc: Allocator, text: []const u8) Allocator.Error![]const u8 {
+/// Null is a malformed escape, or bytes that are not UTF-8.
+fn percentdecode(alloc: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
     var out: std.ArrayList(u8) = .empty;
 
     var at: usize = 0;
     while (at < text.len) : (at += 1) {
-        if ('%' == text[at] and at + 2 < text.len) {
-            const high = hexdigit(text[at + 1]);
-            const low = hexdigit(text[at + 2]);
-            if (null != high and null != low) {
-                try out.append(alloc, 16 * high.? + low.?);
-                at += 2;
-                continue;
-            }
+        if ('%' != text[at]) {
+            try out.append(alloc, text[at]);
+            continue;
         }
-        try out.append(alloc, text[at]);
+
+        if (at + 2 >= text.len) return null;
+        const high = hexdigit(text[at + 1]) orelse return null;
+        const low = hexdigit(text[at + 2]) orelse return null;
+        try out.append(alloc, 16 * high + low);
+        at += 2;
     }
 
-    return out.items;
+    return if (std.unicode.utf8ValidateSlice(out.items)) out.items else null;
 }
 
 fn lesspair(_: void, left: Pair, right: Pair) bool {
@@ -174,8 +185,8 @@ fn lessname(_: void, left: Pair, right: Pair) bool {
 }
 
 /// The canonical query string: each pair RFC 3986-escaped, sorted by
-/// escaped key then escaped value.
-fn canonicalquery(alloc: Allocator, query: []const u8) Allocator.Error![]const u8 {
+/// escaped key then escaped value. Null is a malformed escape.
+fn canonicalquery(alloc: Allocator, query: []const u8) Allocator.Error!?[]const u8 {
     if (0 == query.len) {
         return "";
     }
@@ -189,8 +200,8 @@ fn canonicalquery(alloc: Allocator, query: []const u8) Allocator.Error![]const u
         const value = if (eq) |at| pair[at + 1 ..] else "";
 
         try pairs.append(alloc, .{
-            .name = try uriescape(alloc, try percentdecode(alloc, key)),
-            .value = try uriescape(alloc, try percentdecode(alloc, value)),
+            .name = try uriescape(alloc, try percentdecode(alloc, key) orelse return null),
+            .value = try uriescape(alloc, try percentdecode(alloc, value) orelse return null),
         });
     }
 
@@ -244,8 +255,13 @@ fn collapse(alloc: Allocator, text: []const u8) Allocator.Error![]const u8 {
 /// Sign one request. Returns the headers to attach, in a fixed order:
 /// authorization, x-amz-date, and x-amz-security-token when a session token
 /// was given.
-pub fn sign(alloc: Allocator, input: Input) Allocator.Error![]const Pair {
-    const url = try parseurl(alloc, input.url);
+pub fn sign(alloc: Allocator, input: Input) Allocator.Error!sekreto.Answer([]const Pair) {
+    const url = parseurl(switch (try plainaddr(alloc, input.url)) {
+        .err => |message| return .{ .err = message },
+        .ok => |addr| addr,
+    });
+    const query = try canonicalquery(alloc, url.query) orelse
+        return .{ .err = "sekreto: sigv4: malformed escape in the query" };
 
     const date = if (8 <= input.datetime.len) input.datetime[0..8] else input.datetime;
 
@@ -288,7 +304,7 @@ pub fn sign(alloc: Allocator, input: Input) Allocator.Error![]const Pair {
     const canonicalrequest = try std.fmt.allocPrint(alloc, "{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{
         method,
         url.path,
-        try canonicalquery(alloc, url.query),
+        query,
         canonicalheaders.items,
         signedheaders.items,
         try sha256hex(alloc, input.body),
@@ -329,5 +345,5 @@ pub fn sign(alloc: Allocator, input: Input) Allocator.Error![]const Pair {
         try out.append(alloc, .{ .name = "x-amz-security-token", .value = input.session });
     }
 
-    return out.items;
+    return .{ .ok = out.items };
 }

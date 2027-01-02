@@ -83,6 +83,49 @@ needle changes nothing, rather than looping. -/
 def replaceAll (hay needle swap : String) : String :=
   if needle.isEmpty then hay else hay.replace needle swap
 
+/-- What the first byte of a character says: how many bytes follow, the
+bounds of the next one, and the bits it holds itself. None where no
+character begins with it. The bounds keep out an overlong form, a surrogate
+and a character past U+10FFFF. -/
+private def leadbyte (byte : UInt8) : Option (Nat × UInt8 × UInt8 × UInt32) :=
+  let bits := byte.toUInt32
+  if byte < 0x80 then some (0, 0x80, 0xBF, bits)
+  else if byte < 0xC2 || 0xF4 < byte then none
+  else if byte < 0xE0 then some (1, 0x80, 0xBF, bits &&& 0x1F)
+  else if byte < 0xF0 then
+    some (2, if 0xE0 == byte then 0xA0 else 0x80, if 0xED == byte then 0x9F else 0xBF,
+      bits &&& 0x0F)
+  else
+    some (3, if 0xF0 == byte then 0x90 else 0x80, if 0xF4 == byte then 0x8F else 0xBF,
+      bits &&& 0x07)
+
+/-- Bytes as the canonical port reads them: as UTF-8, with U+FFFD for what
+is not, one for as many bytes as could begin a character. -/
+def astext (bytes : ByteArray) : String := Id.run do
+  if let some text := String.fromUTF8? bytes then return text
+
+  let mut out := ""
+  let mut want := 0
+  let mut low : UInt8 := 0x80
+  let mut high : UInt8 := 0xBF
+  let mut code : UInt32 := 0
+
+  for byte in bytes do
+    if 0 < want && low ≤ byte && byte ≤ high then
+      want := want - 1
+      (low, high, code) := (0x80, 0xBF, (code <<< 6) ||| (byte &&& 0x3F).toUInt32)
+    else
+      if 0 < want then out := out.push '\uFFFD'
+      match leadbyte byte with
+      | some lead => (want, low, high, code) := lead
+      | none =>
+        want := 0
+        out := out.push '\uFFFD'
+        continue
+    if 0 == want then out := out.push (Char.ofNat code.toNat)
+
+  return if 0 < want then out.push '\uFFFD' else out
+
 /-- One byte as two lowercase hex digits. -/
 def hexbyte (byte : UInt8) : String :=
   let digits := "0123456789abcdef".toList

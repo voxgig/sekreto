@@ -170,15 +170,18 @@ public final class HashicorpProvider: Provider {
 func kvof(_ given: Value?) throws -> Int? {
   guard let given = given, !given.isNull else { return nil }
 
+  var text = textof(given)
   switch given {
   case .bool(false), .num(0), .str(""): return nil
+  case .num(let num) where num.isNaN: return nil
+  case .num(let num) where num.isInfinite: text = 0 < num ? "Infinity" : "-Infinity"
+  case .opaque(let held): text = "\(type(of: held))"
   default: break
   }
 
   if case .num(let num) = given, let whole = Int(exactly: num) { return whole }
 
-  throw SekretoError(
-    "sekreto: hashicorp: unsupported kv version: \(textof(given) ?? "null")")
+  throw SekretoError("sekreto: hashicorp: unsupported kv version: \(text ?? "null")")
 }
 
 /// The kind, as a voxgig/plugin definition.

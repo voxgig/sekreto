@@ -13,12 +13,16 @@ package com.voxgig.sekreto.plugins
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import javax.net.ssl.SSLException
 
 import com.voxgig.sekreto.*
 
@@ -130,9 +134,15 @@ private[plugins] def fetchjson(
 ): Answer =
   refuse.flatMap(_(method, url)).foreach(refused => throw refused)
 
-  val builder = HttpRequest
-    .newBuilder()
-    .uri(URI.create(url))
+  Providers.splitaddr(bare(url))
+
+  val builder =
+    try HttpRequest.newBuilder(URI.create(url))
+    catch
+      case _: IllegalArgumentException =>
+        throw SekretoError(s"sekreto: not a valid http(s) address: ${bare(url)}")
+
+  builder
     .timeout(TIMEOUT)
     .method(
       method,
@@ -141,7 +151,7 @@ private[plugins] def fetchjson(
         case Some(text) => HttpRequest.BodyPublishers.ofString(text, StandardCharsets.UTF_8),
     )
 
-  for (key, value) <- headers do builder.header(key, value)
+  for (key, value) <- headers do builder.header(key, headervalue(key, value, url))
 
   // ofInputStream, not ofString: ofString buffers whatever arrives, so an
   // endless body would be accumulated in memory until the deadline - which
@@ -149,9 +159,7 @@ private[plugins] def fetchjson(
   val response: HttpResponse[InputStream] =
     try CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
     catch
-      // A refused connection arrives with a null message, so the class name
-      // stands in - "cannot reach ...: null" says nothing at all.
-      case err: IOException =>
+      case err: (IOException | RuntimeException) =>
         throw SekretoError(s"sekreto: cannot reach ${bare(url)}: ${why(err)}")
       case err: InterruptedException =>
         Thread.currentThread.interrupt()
@@ -168,6 +176,8 @@ private[plugins] def fetchjson(
   val stream = response.body()
   val text =
     try
+      if !framed(response.headers()) then
+        throw SekretoError(s"sekreto: malformed response from ${bare(url)}")
       val raw = stream.readNBytes(MAXBODY + 1)
       if MAXBODY < raw.length then
         throw SekretoError(s"sekreto: oversized response from ${bare(url)}")
@@ -183,8 +193,42 @@ private[plugins] def fetchjson(
 
   Answer(response.statusCode(), parsed)
 
-/** What an exception has to say for itself, never the empty string. */
-private def why(err: Throwable): String = Option(err.getMessage).getOrElse(err.toString)
+/** A header's value as it is sent, without the blanks at its ends. Refused
+  * where it is not printable ASCII: the client sends past it as `?`, and its
+  * own refusal quotes the value.
+  *
+  * Internal: the port's own tool sends its token so.
+  */
+def headervalue(name: String, value: String, url: String): String =
+  def solid(ch: Char): Boolean = -1 == "\t\n\r ".indexOf(ch)
+  val sent = value.slice(value.indexWhere(solid), value.lastIndexWhere(solid) + 1)
+
+  if !sent.forall(ch => '\t' == ch || (' ' <= ch && ch <= '~')) then
+    throw SekretoError(
+      s"sekreto: cannot send the $name header to ${bare(url)}: " +
+        "it holds a character that no header can carry",
+    )
+
+  sent
+
+/** One length of digits alone, and none beside a transfer-encoding. The client
+  * takes a sign, and the first of two.
+  */
+private def framed(headers: HttpHeaders): Boolean =
+  val lengths = headers.allValues("content-length")
+  lengths.isEmpty || (1 == lengths.size && lengths.get(0).matches("[0-9]+")
+    && headers.allValues("transfer-encoding").isEmpty)
+
+/** The client's words where no answer had begun. Behind that they repeat the
+  * answer, so the error is named alone. So is one that has no words, as a
+  * refused connection has none.
+  */
+private def why(err: Exception): String =
+  val before = err match
+    case _: (SocketException | HttpTimeoutException | SSLException) => true
+    case _                                                          => false
+
+  Option(err.getMessage).filter(_ => before).getOrElse(err.getClass.getName)
 
 /** A URL without its query string, for a message that must not leak one. */
 private[plugins] def bare(url: String): String = url.takeWhile(_ != '?')

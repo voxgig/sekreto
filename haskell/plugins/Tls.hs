@@ -26,7 +26,7 @@ import Foreign.C.String (CString, peekCAString)
 import Foreign.C.Types (CChar, CInt (..))
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr (Ptr, nullPtr)
-import System.Environment (lookupEnv)
+import Providers (envtext)
 
 -- | The environment variable naming extra trust roots, as a PEM bundle.
 -- One name across every port, so a private CA is configured the same way
@@ -135,7 +135,7 @@ plainconn fd =
 -- cannot be read adds no roots and raises nothing.
 starttls :: CInt -> String -> IO (Either String Conn)
 starttls fd host = do
-  bundle <- maybe "" id <$> lookupEnv cabundlevar
+  bundle <- maybe "" id <$> envtext cabundlevar
 
   withtext host $ \chost ->
     withtext bundle $ \cbundle ->

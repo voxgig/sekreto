@@ -26,6 +26,7 @@ using System.Reflection;
 using Voxgig.Plugin;
 using Voxgig.Sekreto;
 using Voxgig.Sekreto.Plugins;
+using Json = Voxgig.Sekreto.Json;
 
 internal static class Seam
 {
@@ -385,6 +386,87 @@ internal static class Seam
             Eq(live.TryGet("api.token"), "later", "after the value is set");
         });
 
+        // What a secret holds after `tok-`, and the text that the canonical
+        // port reads. A weaker store is behind each, so a text taken for an
+        // absent one shows.
+        Case("a text that is not UTF-8 is read as the canonical reads it", () =>
+        {
+            var texts = new (string, byte[], string)[]
+            {
+                ("good", new byte[] { 0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80 }, "\u00e9\u2603\ud83d\ude00"),
+                ("a lone FF", new byte[] { 0xFF }, "\ufffd"),
+                ("a letter of Latin-1", new byte[] { 0xE9, 0x61 }, "\ufffda"),
+                ("cut at its end", new byte[] { 0xE2, 0x98 }, "\ufffd"),
+                ("cut in the middle", new byte[] { 0xE2, 0x98, 0x61 }, "\ufffda"),
+                ("four bytes, cut at three", new byte[] { 0xF0, 0x9F, 0x98 }, "\ufffd"),
+                ("overlong", new byte[] { 0xE0, 0x80, 0xAF }, "\ufffd\ufffd\ufffd"),
+                ("a surrogate", new byte[] { 0xED, 0xA0, 0x80 }, "\ufffd\ufffd\ufffd"),
+                ("past U+10FFFF", new byte[] { 0xF4, 0x90, 0x80, 0x80 }, "\ufffd\ufffd\ufffd\ufffd"),
+            };
+
+            DirectoryInfo dir = Directory.CreateTempSubdirectory("sekreto-text");
+            try
+            {
+                string held = Path.Combine(dir.FullName, "API_TOKEN");
+                string dotenv = Path.Combine(dir.FullName, ".env");
+                string tool = Path.Combine(dir.FullName, "tool");
+                File.WriteAllText(tool, "#!/bin/sh\ncat \"$(dirname \"$0\")/API_TOKEN\"\n");
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                }
+
+                string Answer(Dictionary<string, object> spec) => new Sekreto(new SekretoOptions
+                {
+                    Plugins = SekretoPlugins.All(),
+                    Providers = new List<object>
+                    {
+                        spec,
+                        Spec("kind", "memory", "values", Spec("API_TOKEN", "weaker")),
+                    },
+                }).Get("api.token");
+
+                foreach ((string label, byte[] raw, string text) in texts)
+                {
+                    byte[] token = "tok-"u8.ToArray().Concat(raw).ToArray();
+                    File.WriteAllBytes(held, token);
+                    // A byte order mark, and a comment that is not UTF-8,
+                    // must not cost the file its key.
+                    File.WriteAllBytes(dotenv, new byte[] { 0xEF, 0xBB, 0xBF }
+                        .Concat("API_TOKEN="u8.ToArray()).Concat(token)
+                        .Concat(new byte[] { 0x0A, 0x23, 0xE9 }).ToArray());
+
+                    Eq(Answer(Spec("kind", "file", "dir", dir.FullName)), "tok-" + text, "file: " + label);
+                    Eq(Answer(Spec("kind", "dotenv", "file", dotenv)), "tok-" + text, "dotenv: " + label);
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        Eq(Answer(Spec("kind", "boru", "command", tool)), "tok-" + text, "boru: " + label);
+                        Eq(Answer(Spec("kind", "secretspec", "command", tool)), "tok-" + text, "secretspec: " + label);
+                    }
+                }
+
+                // The first bytes of a text say nothing of its encoding.
+                foreach ((byte[] raw, string text) in new (byte[], string)[]
+                {
+                    (new byte[] { 0xFF, 0xFE, 0x61, 0x00 }, "\ufffd\ufffda\0"),
+                    (new byte[] { 0xFE, 0xFF, 0x00, 0x61 }, "\ufffd\ufffd\0a"),
+                    (new byte[] { 0xEF, 0xBB, 0xBF, 0x61 }, "\ufeffa"),
+                })
+                {
+                    File.WriteAllBytes(held, raw);
+                    Eq(Answer(Spec("kind", "file", "dir", dir.FullName)), text, "file: a mark");
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        Eq(Answer(Spec("kind", "boru", "command", tool)), text, "boru: a mark");
+                    }
+                }
+            }
+            finally
+            {
+                dir.Delete(true);
+            }
+        });
+
         Case("the cli passes the full set", () =>
         {
             string source = File.ReadAllText(Here("cli", "Program.cs"));
@@ -494,6 +576,36 @@ internal static class Seam
                 },
             }), "a hashicorp kv version that does not exist"),
                 "sekreto: hashicorp: unsupported kv version: 3", "the message, byte for byte");
+        });
+
+        // Options can hold a number that JSON has no text for. An infinite
+        // kv is no version, and NaN is none given, as the address asked
+        // shows.
+        Case("an infinite kv is no version", () =>
+        {
+            const string UNSUPPORTED = "sekreto: hashicorp: unsupported kv version: ";
+            var cases = new (object, string)[]
+            {
+                (double.PositiveInfinity, UNSUPPORTED + "Infinity"),
+                (double.NegativeInfinity, UNSUPPORTED + "-Infinity"),
+                (double.NaN, "asked http://127.0.0.1:1/v1/secret/data/api"),
+                (float.PositiveInfinity, UNSUPPORTED + "Infinity"),
+                (float.NegativeInfinity, UNSUPPORTED + "-Infinity"),
+                (float.NaN, "asked http://127.0.0.1:1/v1/secret/data/api"),
+            };
+
+            foreach ((object held, string want) in cases)
+            {
+                Eq(Refused(() => new Sekreto(new SekretoOptions
+                {
+                    Plugins = new List<Definition> { Hashicorp.Plugin },
+                    Providers = new List<object>
+                    {
+                        Spec("kind", "hashicorp", "addr", "http://127.0.0.1:1", "token", "t", "kv", held),
+                    },
+                    Refuse = (method, url) => new SekretoError("asked " + url),
+                }).Get("api.token"), "a kv of " + held), want, "a kv of " + held);
+            }
         });
 
         // ...and any other error is not sekreto's to rewrite: it surfaces as
@@ -658,6 +770,56 @@ internal static class Seam
                 "sekreto: not a plugin definition: null"
                 + " - a plugin is what Support.ProviderPlugin(kind, make) returns",
                 "the message names the fix");
+        });
+
+        // Texts that JSON.parse refuses, and texts that it reads, each with
+        // what it holds under `a`.
+        Case("a text is read as JSON.parse reads it", () =>
+        {
+            string[] refused =
+            {
+                "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]",
+                "truex", "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}",
+                "[1,]", "{,\"a\":1}", "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}",
+                "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}", "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'",
+                "tru", "True", "undefined", "\"\\q\"", "\"\\'\"", "\"\\x41\"", "\"\\U0041\"",
+                "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}", "{\"a\":1}//c",
+                "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\u0001y\"", "\"x\ty\"", "\"x\ny\"",
+                "\"x\ry\"", "\"x\u001fy\"", "\"x\u0000y\"", "{\"x\ty\":1}", "[\f1]", "[\v1]",
+                "[\u00001]", "[\u001c1]", "[\u00851]", "[\u00a01]", "[\u16801]", "[\u20001]",
+                "[\u20281]", "[\u202f1]", "[\u205f1]", "[\u30001]", "\f1", "1\f", "1\u0000",
+                "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a",
+                "\"a\\", "\"a\\u00", "", " ",
+            };
+            var read = new (string, string)[]
+            {
+                (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+                ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+                ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\u00e9\u20ac"),
+                ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+                ("{\"a\":\"\u007f\u0085\u2028\"}", "\u007f\u0085\u2028"),
+                ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+                ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+                ("{\"\":\"x\",\"a\":\"y\"}", "y"),
+            };
+
+            foreach (string text in refused)
+            {
+                True(!Json.TryParse(text, out _), Json.Stringify(text) + " was read");
+            }
+
+            foreach ((string text, string want) in read)
+            {
+                True(Json.TryParse(text, out object held), Json.Stringify(text) + " was refused");
+                Eq(((IDictionary<string, object>)held)["a"], want, Json.Stringify(text));
+            }
+
+            // JSON.parse reads these. A string here could hold them as well,
+            // but the reader under this one does not.
+            foreach (string text in new[] { "\"\\ud83d\"", "\"\\ude00\"", "{\"\\ud83d\":1}" })
+            {
+                True(!Json.TryParse(text, out _), text + " was read");
+            }
         });
 
         Case("an expiry is read as Number() reads it", () =>

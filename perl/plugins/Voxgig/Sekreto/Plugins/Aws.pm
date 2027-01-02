@@ -74,7 +74,7 @@ sub awscall {
     Voxgig::Sekreto::Addr::checkaddr($addr);
 
     ( my $base = $addr ) =~ s{/$}{};
-    my $url  = $base . '/';
+    my $url  = Voxgig::Sekreto::Plugins::Sigv4::plainaddr( $base . '/' );
     my $body = JSON::PP->new->canonical(1)->encode($payload);
 
     my %headers = (

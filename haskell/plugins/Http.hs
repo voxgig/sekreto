@@ -24,10 +24,11 @@ where
 import Bytes (utf8decode, utf8encode)
 import Control.Exception (finally, throwIO)
 import qualified Data.ByteString as B
-import Data.Char (chr, isSpace, toLower)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf)
+import Data.Char (chr, isDigit, isSpace, toLower)
+import Data.List (dropWhileEnd, isInfixOf, isPrefixOf)
 import Numeric (readHex)
 import Provider (SekretoError (..))
+import Providers (splitaddr)
 import Tls (Conn (..), dial, havetls)
 
 -- | What a vault answered: the status code and the raw body.
@@ -68,50 +69,25 @@ data Target = Target
     tgttls :: Bool
   }
 
-split :: String -> Either String Target
-split url
-  | "http://" `isPrefixOf` url = shape (drop 7 url) False 80
-  | "https://" `isPrefixOf` url = shape (drop 8 url) True 443
-  | otherwise = Left ("sekreto: not an http url: " ++ nakedurl url)
-  where
-    shape rest usetls defaultport =
-      case portof of
-        Nothing -> Left ("sekreto: bad port: " ++ nakedurl url)
-        Just port ->
-          Right
-            Target
-              { tgthost = bare,
-                -- Re-bracketed only if it really is an IPv6 literal.
-                tgtauthority = if elem ':' bare then "[" ++ bare ++ "]" else bare,
-                tgtport = port,
-                tgtpath = path,
-                tgttls = usetls
-              }
-      where
-        (authority, path) = case break ('/' ==) rest of
-          (front, []) -> (front, "/")
-          (front, tail') -> (front, tail')
+split :: String -> IO Target
+split url = do
+  (host, port) <- splitaddr (nakedurl url)
 
-        -- The port is found by a search for the LAST colon, so that an
-        -- IPv6 literal's own colons are not read as a separator; a
-        -- bracketed literal with no port has none at all.
-        (hostraw, portraw)
-          | "]" `isSuffixOf` authority = (authority, "")
-          | otherwise = case lastcolon authority of
-              Nothing -> (authority, "")
-              Just at -> (take at authority, drop (at + 1) authority)
+  let usetls = "https://" `isPrefixOf` url
+      rest = takeWhile ('#' /=) (drop (if usetls then 8 else 7) url)
+      bare = filter (\head -> '[' /= head && ']' /= head) host
 
-        bare = filter (\head -> '[' /= head && ']' /= head) hostraw
-
-        portof
-          | null portraw = Just defaultport
-          | otherwise = case reads portraw :: [(Int, String)] of
-              [(port, "")] -> Just port
-              _ -> Nothing
-
-    lastcolon body = case [at | (at, head) <- zip [0 ..] body, ':' == head] of
-      [] -> Nothing
-      found -> Just (last found)
+  pure
+    Target
+      { tgthost = bare,
+        -- Re-bracketed only if it really is an IPv6 literal.
+        tgtauthority = if elem ':' bare then "[" ++ bare ++ "]" else bare,
+        tgtport = port,
+        tgtpath = case dropWhile (\head -> not (elem head "/?")) rest of
+          path@('/' : _) -> path
+          path -> '/' : path,
+        tgttls = usetls
+      }
 
 -- | One HTTP exchange: any method, a set of headers, an optional body.
 --
@@ -121,9 +97,8 @@ split url
 -- could not answer must never read as a store that answered "no".
 request :: String -> String -> [(String, String)] -> Maybe String -> IO Response
 request method url headers body = do
-  target <- case split url of
-    Left why -> throwIO (SekretoError why)
-    Right found -> pure found
+  target <- split url
+  sent <- mapM (\(name, value) -> (,) name <$> headervalue url name value) headers
 
   -- A build with no TLS backend must say so loudly. Reaching a plaintext
   -- loopback mock and silently reaching nowhere over https is the one
@@ -137,7 +112,23 @@ request method url headers body = do
 
   case opened of
     Left why -> unreachable url why
-    Right conn -> exchange conn target method url headers body `finally` connclose conn
+    Right conn -> exchange conn target method url sent body `finally` connclose conn
+
+-- | A header's value as it is sent, without the blanks at its ends. Refused
+-- where it is not printable ASCII.
+headervalue :: String -> String -> String -> IO String
+headervalue url name value
+  | all (\ch -> '\t' == ch || (' ' <= ch && ch <= '~')) sent = pure sent
+  | otherwise =
+      throwIO
+        ( SekretoError
+            ( "sekreto: cannot send the " ++ name ++ " header to " ++ nakedurl url
+                ++ ": it holds a character that no header can carry"
+            )
+        )
+  where
+    sent = dropWhileEnd blank (dropWhile blank value)
+    blank ch = ch `elem` "\t\n\r "
 
 unreachable :: String -> String -> IO a
 unreachable url why =
@@ -165,18 +156,16 @@ exchange conn target method url headers body = do
       -- may fall inside a multibyte character.
       let head' = utf8decode (B.take at raw)
           rawbody = B.drop (at + 4) raw
+          line = utf8decode (fst (B.breakSubstring (utf8encode "\r\n") raw))
 
-      status <- case statusof head' of
+      status <- case statusof line of
         Nothing -> throwIO (SekretoError ("sekreto: no status from " ++ nakedurl url))
         Just code -> pure code
 
-      bodybytes <-
-        if chunkedof head'
-          then case dechunk rawbody of
-            Nothing ->
-              throwIO (SekretoError ("sekreto: malformed response from " ++ nakedurl url))
-            Just joined -> pure joined
-          else pure rawbody
+      bodybytes <- case framed head' rawbody of
+        Nothing ->
+          throwIO (SekretoError ("sekreto: malformed response from " ++ nakedurl url))
+        Just framedbody -> pure framedbody
 
       pure (Response status (utf8decode bodybytes))
   where
@@ -215,23 +204,46 @@ drain conn url sofar
           | B.null chunk -> pure sofar
           | otherwise -> drain conn url (B.append sofar chunk)
 
--- | "HTTP/1.1 200 OK" - the second whitespace-separated field.
+-- | The status of @HTTP/1.1 200 OK@. 'reads' alone would take a radix,
+-- brackets and a sign.
 statusof :: String -> Maybe Int
-statusof head' = case words (takeWhile ('\r' /=) (takeWhile ('\n' /=) head')) of
-  (_ : code : _) -> case reads code :: [(Int, String)] of
-    [(status, "")] -> Just status
-    _ -> Nothing
-  _ -> Nothing
-
--- | A server that does not know the body length up front sends it in
--- chunks - which is what a vault answering from a store usually does.
-chunkedof :: String -> Bool
-chunkedof head' = any ischunked (drop 1 (headerlines head'))
+statusof line
+  | version `elem` ["HTTP/1.1 ", "HTTP/1.0 "]
+      && 3 == length digits
+      && take 1 rest `elem` ["", " "] =
+      Just (read digits)
+  | otherwise = Nothing
   where
-    ischunked line = case break (':' ==) line of
-      (name, ':' : value) ->
-        "transfer-encoding" == map toLower (trim name) && isInfixOf "chunked" (map toLower value)
-      _ -> False
+    (version, code) = splitAt 9 line
+    (digits, rest) = span isDigit code
+
+-- | The body by the headers that say where it ends, or Nothing where it is
+-- not what they say. A server that does not know the body length up front
+-- sends it in chunks - which is what a vault answering from a store usually
+-- does.
+framed :: String -> B.ByteString -> Maybe B.ByteString
+framed head' rawbody = case (valuesof "content-length", valuesof "transfer-encoding") of
+  ([], encodings)
+    | any (isInfixOf "chunked") encodings -> dechunk rawbody
+    | otherwise -> Just rawbody
+  ([value], []) -> sized value
+  _ -> Nothing
+  where
+    valuesof wanted =
+      [ map toLower (trim value)
+        | line <- drop 1 (headerlines head'),
+          (name, ':' : value) <- [break (':' ==) line],
+          wanted == map toLower (trim name)
+      ]
+
+    -- No body holds a length of more than fifteen digits.
+    sized value
+      | all isDigit value && not (null value) && 15 >= length digits && size <= B.length rawbody =
+          Just (B.take size rawbody)
+      | otherwise = Nothing
+      where
+        digits = dropWhile ('0' ==) value
+        size = read ('0' : digits)
 
 headerlines :: String -> [String]
 headerlines head' = map (takeWhile ('\r' /=)) (splitlines head')
@@ -266,10 +278,11 @@ dechunk = go B.empty
     go sofar rest = do
       at <- findbytes crlf rest
 
-      -- A chunk length may carry extensions after a semicolon.
-      let header = utf8decode (B.take at rest)
-      size <- case readHex (trim (takeWhile (';' /=) header)) :: [(Int, String)] of
-        [(value, "")] -> Just value
+      -- A chunk length may carry extensions after a semicolon. An Int
+      -- wraps past fifteen digits, and no body is that long.
+      let header = trim (takeWhile (';' /=) (utf8decode (B.take at rest)))
+      size <- case readHex header :: [(Int, String)] of
+        [(value, "")] | length (dropWhile ('0' ==) header) <= 15 -> Just value
         _ -> Nothing
 
       let payload = B.drop (at + 2) rest

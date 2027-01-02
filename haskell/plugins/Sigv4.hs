@@ -17,19 +17,23 @@ module Sigv4
   ( Signing (..),
     canonicalquery,
     emptysigning,
+    plainaddr,
     sigv4,
     uridecode,
   )
 where
 
 import Bytes (hex, utf8decode, utf8encode)
+import Control.Exception (throw)
 import qualified Data.ByteString as B
 import Crypto (hmacsha256, sha256hex)
-import Http (uriescape)
+import Http (nakedurl, uriescape)
 import Data.Char (chr, digitToInt, isHexDigit, ord, toLower)
-import Data.List (intercalate, isPrefixOf, sortBy)
+import Data.List (intercalate, sortBy)
 import Data.Ord (comparing)
 import Data.Word (Word8)
+import Provider (SekretoError (..))
+import Providers (placeof)
 
 -- | One request to sign - the same declarative shape the shared spec uses.
 -- @datetime@ is @YYYYMMDDTHHMMSSZ@, and it is the caller's.
@@ -61,16 +65,26 @@ emptysigning =
       signsession = ""
     }
 
--- | Percent-decode, and nothing else: @+@ stays @+@, as on the wire, and
--- a malformed escape is kept literal.
+-- | Percent-decode, and nothing else: @+@ stays @+@, as on the wire.
+--
+-- 'utf8decode' repairs what is not UTF-8, so the text then encodes to other
+-- bytes; but it takes a surrogate as it stands.
 uridecode :: String -> String
-uridecode = utf8decode . B.pack . walk
+uridecode text = case B.pack <$> walk text of
+  Just raw
+    | raw == utf8encode decoded && not (any surrogate decoded) -> decoded
+    where
+      decoded = utf8decode raw
+  _ -> throw (SekretoError "sekreto: sigv4: malformed escape in the query")
   where
-    walk [] = []
+    walk [] = Just []
     walk ('%' : first : second : rest)
       | isHexDigit first && isHexDigit second =
-          (fromIntegral (16 * digitToInt first + digitToInt second) :: Word8) : walk rest
-    walk (head : rest) = B.unpack (utf8encode [head]) ++ walk rest
+          ((fromIntegral (16 * digitToInt first + digitToInt second) :: Word8) :) <$> walk rest
+    walk ('%' : _) = Nothing
+    walk (head : rest) = (B.unpack (utf8encode [head]) ++) <$> walk rest
+
+    surrogate head = '\xd800' <= head && '\xdfff' >= head
 
 -- | The canonical query string: each half decoded then RFC 3986-escaped,
 -- sorted by escaped key then escaped value.
@@ -90,58 +104,41 @@ spliton sep body = case break (sep ==) body of
   (piece, []) -> [piece]
   (piece, _ : rest) -> piece : spliton sep rest
 
--- | The WHATWG @URL.host@: the host lowercased, userinfo stripped, and the
--- port appended only when it is not the scheme's default.
+-- | A url cut where its authority begins and where it ends.
 --
 -- Hand-split. A platform URL type would have to agree with eleven other
 -- ports about malformed input, and none of them do.
-authorityof :: String -> String
-authorityof url = hostpart ++ portpart
+cuturl :: String -> (String, String, String)
+cuturl url = (scheme, authority, rest)
   where
-    afterscheme = case break (':' ==) url of
-      (_, ':' : '/' : '/' : rest) -> rest
-      _ -> url
+    (scheme, body) = case break (':' ==) url of
+      (name, ':' : '/' : '/' : after) -> (name ++ "://", after)
+      _ -> ("", url)
 
-    scheme = takeWhile (':' /=) url
+    (authority, rest) = break (\head -> elem head "/?#") body
 
-    authority = takeWhile (\head -> not (elem head "/?#")) afterscheme
+-- | The address with its host as it is signed: in lower case, the port a
+-- plain number, and the scheme's own left out.
+plainaddr :: String -> String
+plainaddr addr = case placeof (scheme ++ naked ++ nakedurl rest) of
+  Left message -> throw (SekretoError message)
+  Right (host, port) -> scheme ++ host ++ (if own == port then "" else ':' : show port) ++ rest
+  where
+    (name, authority, rest) = cuturl addr
+    scheme = map toLower name
+    own = if "https://" == scheme then 443 else 80
 
     -- Everything after the LAST @, so that userinfo is stripped whether or
     -- not it carries a colon.
     naked = reverse (takeWhile ('@' /=) (reverse authority))
-
-    hostpart = map toLower (if bracketed then take (closing + 1) naked else takeWhile (':' /=) naked)
-
-    bracketed = "[" `isPrefixOf` naked
-    closing = maybe (length naked - 1) id (elemindex ']' naked)
-
-    rest' = drop (length hostpart) naked
-    port = case rest' of
-      (':' : digits) -> digits
-      _ -> ""
-
-    portpart
-      | null port = ""
-      | "https" == scheme && "443" == port = ""
-      | "http" == scheme && "80" == port = ""
-      | otherwise = ':' : port
-
-elemindex :: Char -> String -> Maybe Int
-elemindex want body = go 0 body
-  where
-    go _ [] = Nothing
-    go at (head : rest) = if want == head then Just at else go (at + 1) rest
 
 -- | The path as it appears in the url, already percent-encoded and not
 -- re-escaped; @/@ when there is none.
 pathof :: String -> String
 pathof url = if null raw then "/" else raw
   where
-    afterscheme = case break (':' ==) url of
-      (_, ':' : '/' : '/' : rest) -> rest
-      _ -> url
-
-    raw = takeWhile (\head -> not (elem head "?#")) (dropWhile (\head -> '/' /= head) afterscheme)
+    (_, _, rest) = cuturl url
+    raw = takeWhile (\head -> not (elem head "?#")) rest
 
 queryof :: String -> String
 queryof url = case break ('?' ==) url of
@@ -164,6 +161,8 @@ sigv4 input =
     ++ [("x-amz-date", signdatetime input)]
     ++ [("x-amz-security-token", signsession input) | not (null (signsession input))]
   where
+    url = plainaddr (signurl input)
+    (_, host, _) = cuturl url
     date = take 8 (signdatetime input)
 
     -- The caller's headers first, then host, x-amz-date and the session
@@ -172,7 +171,7 @@ sigv4 input =
 
     withhost =
       foldl set given $
-        [("host", authorityof (signurl input)), ("x-amz-date", signdatetime input)]
+        [("host", host), ("x-amz-date", signdatetime input)]
           ++ [("x-amz-security-token", signsession input) | not (null (signsession input))]
 
     set entries (key, value) =
@@ -189,8 +188,8 @@ sigv4 input =
       intercalate
         "\n"
         [ map upperhead (signmethod input),
-          pathof (signurl input),
-          canonicalquery (queryof (signurl input)),
+          pathof url,
+          canonicalquery (queryof url),
           canonicalheaders,
           signedheaders,
           sha256hex (signbody input)

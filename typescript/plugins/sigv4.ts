@@ -1,4 +1,7 @@
 
+import { safeaddr, splitaddr } from '../src/provider/addr'
+import { SekretoError } from '../src/provider/support'
+
 function crypto(): typeof import('node:crypto') {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -50,6 +53,14 @@ function uriescape(text: string): string {
   )
 }
 
+function uridecode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    throw new SekretoError('sekreto: sigv4: malformed escape in the query')
+  }
+}
+
 /** The canonical query string: each pair RFC 3986-escaped, sorted by
  * escaped key then escaped value. */
 function canonicalquery(query: string): string {
@@ -61,7 +72,7 @@ function canonicalquery(query: string): string {
     const eq = pair.indexOf('=')
     const key = -1 === eq ? pair : pair.slice(0, eq)
     const value = -1 === eq ? '' : pair.slice(eq + 1)
-    return [uriescape(decodeURIComponent(key)), uriescape(decodeURIComponent(value))]
+    return [uriescape(uridecode(key)), uriescape(uridecode(value))]
   })
 
   pairs.sort((left, right) => {
@@ -74,9 +85,28 @@ function canonicalquery(query: string): string {
   return pairs.map((pair) => pair[0] + '=' + pair[1]).join('&')
 }
 
+/** The address with its host as it is signed: in lower case, the port a
+ * plain number, and the scheme's own left out. */
+export function plainaddr(addr: string): string {
+  const { host, port } = splitaddr(addr)
+  const own = addr.startsWith('https://') ? 443 : 80
+
+  return addr.replace(
+    /^(https?:\/\/)[^/?#]*/,
+    (_all, scheme) => scheme + host + (own === port ? '' : ':' + port),
+  )
+}
+
 /** Sign one request. Returns the headers to attach. */
 export function sigv4(input: Sigv4Input): Sigv4Output {
-  const url = new URL(input.url)
+  let url: URL
+  try {
+    url = new URL(input.url)
+  } catch {
+    throw new SekretoError(
+      'sekreto: not a valid http(s) address: ' + safeaddr(input.url.split('?')[0]),
+    )
+  }
 
   const date = input.datetime.slice(0, 8)
   const body = input.body || ''

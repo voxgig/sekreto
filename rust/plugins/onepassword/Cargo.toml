@@ -12,7 +12,7 @@ license = "MIT"
 
 [dependencies]
 voxgig_sekreto = { path = "../.." }
-voxgig_plugin = { path = "../../.plugin/rust" }
+voxgig_plugin = { workspace = true }
 voxgig_sekreto_httpjson = { path = "../httpjson" }
 
 [lib]

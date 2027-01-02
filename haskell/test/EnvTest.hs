@@ -1,29 +1,38 @@
 -- RUN: make test-env
 --
--- The environment is read as UTF-8 whatever the locale.
+-- The environment is read as UTF-8 whatever the locale, and a path and a
+-- child's text are handed over as UTF-8. So they are where a program sets
+-- its encodings itself.
 --
 -- A program reads its environment by the locale it starts with, so each
 -- setting is a child of this same program, started through @sh@ with
--- variables given as bytes. The child asks an @env@ store for each row
--- and prints what came back as code points, and the ones this file
--- expects are written out in it.
---
--- Compiled WITHOUT @-iplugins@: the @env@ kind is built in.
+-- variables given as bytes, in a folder that test/paths.sh made. The child
+-- asks a store for each row and prints what came back as code points, and
+-- the ones this file expects are written out in it.
 module Main (main) where
 
+import AllPlugins (allplugins)
 import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.Char (ord, toUpper)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (intercalate, isInfixOf)
-import GHC.IO.Encoding (getFileSystemEncoding)
+import Data.List (intercalate, isInfixOf, isPrefixOf)
+import GHC.IO.Encoding
+  ( getFileSystemEncoding,
+    setFileSystemEncoding,
+    setForeignEncoding,
+    setLocaleEncoding,
+  )
+import Minivault (VaultOptions (..), createvault, novaultoptions, vaultset)
 import Numeric (showHex, showOct)
-import Providers (ProviderSpec (..), emptyspec, envtext)
+import Provider (SekretoError (..))
+import Providers (AuthSpec (..), ProviderSpec (..), emptyauth, emptyspec, envtext)
 import Sekreto (Options (..), emptyoptions, sekreto, tryget)
-import System.Directory (doesFileExist)
+import System.Directory (doesFileExist, makeAbsolute)
 import System.Environment (getArgs, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), exitFailure)
 import System.IO (hFlush, stdout)
+import qualified System.IO as IO
 import System.Process (proc, readCreateProcessWithExitCode)
 
 -- | The child's variables in order, a byte to a character: name, value.
@@ -36,7 +45,9 @@ entries =
     ("EQ_TOKEN", "a=b=="),
     ("EMPTY_TOKEN", ""),
     ("\xC3\x89_API_TOKEN", "named-\xC3\xA9"),
-    ("BAD_FF", "tok-\xFF")
+    ("BAD_FF", "tok-\xFF"),
+    ("BAD_CUT", "a\xE2\x98"),
+    ("BAD_LONE", "\xED\xA0\x80z")
   ]
 
 -- | A label, the store's prefix, the secret's name, and the answer's code
@@ -50,7 +61,9 @@ rows =
     ("empty", "", "empty.token", ""),
     ("name", "\xC9_", "api.token", "6E 61 6D 65 64 2D E9"),
     ("unset", "", "api.toke", "miss"),
-    ("badff", "", "bad.ff", "74 6F 6B 2D FFFD")
+    ("badff", "", "bad.ff", "74 6F 6B 2D FFFD"),
+    ("badcut", "", "bad.cut", "61 FFFD"),
+    ("badlone", "", "bad.lone", "FFFD FFFD FFFD 7A")
   ]
 
 -- | Variables the child puts there itself: a label, the name, the store's
@@ -72,13 +85,17 @@ oddnames = ["", "EQ_TOKEN=a", "API_TOKEN=", "API_TOKEN\0", "=", "API_TOKE"]
 bigsizes :: [Int]
 bigsizes = [1048576, 100000]
 
-settings :: [(String, String)]
+-- | A name, the locale, and whether the program sets UTF-8 itself. What it
+-- sets keeps no byte as an escape, where the runtime's own choice does.
+settings :: [(String, String, Bool)]
 settings =
-  [ ("no locale", ""),
-    ("LC_ALL=C", "LC_ALL=C"),
-    ("LC_ALL=POSIX", "LC_ALL=POSIX"),
-    ("LC_ALL=C.UTF-8", "LC_ALL=C.UTF-8"),
-    ("LANG=C.UTF-8", "LANG=C.UTF-8")
+  [ ("no locale", "", False),
+    ("LC_ALL=C", "LC_ALL=C", False),
+    ("LC_ALL=POSIX", "LC_ALL=POSIX", False),
+    ("LC_ALL=C.UTF-8", "LC_ALL=C.UTF-8", False),
+    ("LANG=C.UTF-8", "LANG=C.UTF-8", False),
+    ("no locale, and UTF-8 set by the program", "", True),
+    ("LC_ALL=C.UTF-8, and UTF-8 set by the program", "LC_ALL=C.UTF-8", True)
   ]
 
 -- | A locale that is neither C nor UTF-8, where the machine has one.
@@ -104,11 +121,100 @@ answer read = do
   outcome <- try (read >>= evaluate . show) :: IO (Either SomeException String)
   pure (either (const "raised") id outcome)
 
--- | What a child prints: the encoding the runtime took, a line a row, the
--- big value by its counts, and how many odd names the reader answers
--- apart.
-child :: IO ()
-child = do
+-- | The folder's name, and what each store there answers in every setting.
+-- The folder in @both@ is there by its UTF-8 and by its Latin-1 name, and
+-- the one in @latin1@ by the latter alone, as the runtime writes it there.
+foldername :: String
+foldername = "\xE9\x2603"
+
+paths :: [(String, String)]
+paths =
+  [ ("dotenv", "from-dotenv"),
+    ("relative", "from-dotenv"),
+    ("file", "from-file"),
+    ("prefix", "from-prefix"),
+    ("absent", "weaker"),
+    ("both", "from-utf8"),
+    ("latin1", "weaker"),
+    ("jwt", "read"),
+    ("vault", "fixture-token"),
+    ("made", "from-made"),
+    ("home", "team:api.token|" ++ foldername ++ "|" ++ foldername),
+    ("boru", foldername ++ ":api.token|" ++ foldername ++ "|" ++ foldername),
+    ("secretspec", foldername ++ "|API_TOKEN|" ++ foldername),
+    ("nul", refused "boru" "an argument holds a NUL")
+  ]
+
+-- | What the child prints where no child of its own may start.
+refused :: String -> String -> String
+refused tool why = "raised sekreto: cannot run <dir>/" ++ foldername ++ "/" ++ tool ++ ": " ++ why
+
+-- | A weaker store is behind the one under test, so that a file taken for
+-- an absent one shows.
+store :: ProviderSpec -> IO (Maybe String)
+store spec = do
+  let weaker =
+        emptyspec {speckind = "memory", specname = "weaker", specvalues = [("API_TOKEN", "weaker")]}
+  secrets <- sekreto emptyoptions {optproviders = [spec, weaker], optplugins = allplugins}
+  tryget secrets "api.token"
+
+path :: String -> String -> IO (Maybe String)
+path row dir = case row of
+  "dotenv" -> store emptyspec {speckind = "dotenv", specfile = there ++ "/.env"}
+  "relative" -> store emptyspec {speckind = "dotenv", specfile = foldername ++ "/.env"}
+  "file" -> store emptyspec {speckind = "file", specdir = there}
+  "prefix" ->
+    store emptyspec {speckind = "file", specdir = dir ++ "/plain", specprefix = foldername ++ "_"}
+  "absent" -> store emptyspec {speckind = "file", specdir = there ++ "/none"}
+  "both" -> store emptyspec {speckind = "dotenv", specfile = dir ++ "/\xE9/.env"}
+  "latin1" -> store emptyspec {speckind = "dotenv", specfile = dir ++ "/\xE8/.env"}
+  "jwt" -> do
+    let auth = emptyauth {authmethod = "kubernetes", authrole = "r", authjwtfile = there ++ "/jwt"}
+    outcome <-
+      try (store emptyspec {speckind = "hashicorp", specaddr = "http://127.0.0.1:1", specauth = Just auth})
+    case outcome of
+      -- The file was read, and nothing listens there.
+      Left (SekretoError why) | "sekreto: cannot reach " `isPrefixOf` why -> pure (Just "read")
+      Left (SekretoError why) -> pure (Just why)
+      Right got -> pure got
+  "vault" ->
+    store emptyspec
+      { speckind = "minivault",
+        specfile = there ++ "/vault.skmv",
+        specpassphrase = "fixture-master"
+      }
+  "made" -> do
+    let file = there ++ "/" ++ foldername ++ ".skmv"
+    vault <-
+      createvault novaultoptions {optfile = file, optpassphrase = "made", optiterations = 1000}
+    vaultset vault "api.token" "from-made"
+    store emptyspec {speckind = "minivault", specfile = file, specpassphrase = "made"}
+  "home" -> boru "team"
+  "boru" -> boru foldername
+  "nul" -> boru "team\0"
+  _ ->
+    store emptyspec
+      { speckind = "secretspec",
+        speccommand = there ++ "/secretspec",
+        specfile = there,
+        specprofile = foldername
+      }
+  where
+    there = dir ++ "/" ++ foldername
+    boru namespace =
+      store emptyspec
+        { speckind = "boru",
+          speccommand = there ++ "/boru",
+          specnamespace = namespace,
+          spechome = there
+        }
+
+-- | What a child prints: the encoding of names, a line a row, the big value
+-- by its counts, and how many odd names the reader answers apart.
+child :: String -> Bool -> IO ()
+child dir own = do
+  when own $
+    mapM_ ($ IO.utf8) [setLocaleEncoding, setFileSystemEncoding, setForeignEncoding]
   encoding <- getFileSystemEncoding
   putStrLn ("encoding\t" ++ show encoding)
 
@@ -131,7 +237,22 @@ child = do
 
   apart <- forM oddnames $ \name -> (/=) <$> answer (envtext name) <*> answer (lookupEnv name)
   putStrLn ("odd\t" ++ show (length (filter id apart)))
+
+  -- With no escapes the runtime cannot read these to hand them on.
+  when own (mapM_ unsetEnv ["BAD_FF", "BAD_CUT", "BAD_LONE"])
+
+  forM_ paths $ \(row, _) -> do
+    outcome <- try (path row dir >>= evaluate . codepoints) :: IO (Either SomeException String)
+    let raised err = codepoints (Just (shown dir ("raised " ++ show err)))
+    putStrLn (row ++ "\t" ++ either raised id outcome)
   hFlush stdout
+
+-- | Text in which the folder, whose name is made anew, is @<dir>@.
+shown :: String -> String -> String
+shown _ "" = ""
+shown dir text@(head : rest)
+  | dir `isPrefixOf` text = "<dir>" ++ shown dir (drop (length dir) text)
+  | otherwise = head : shown dir rest
 
 octal :: String -> String
 octal = concatMap escape
@@ -144,22 +265,27 @@ octal = concatMap escape
 -- here passes through the parent's own encoding.
 script :: String -> String
 script setting =
-  "exec env -i \"PATH=$PATH\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}"
+  "dir=$(mktemp -d) && sh \"$3\" make \"$dir\" && cd \"$dir\" && "
+    ++ "env -i \"PATH=$PATH\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}"
     ++ (if null setting then "" else ' ' : setting)
     ++ concat
       [ " \"$(printf '" ++ octal name ++ "=" ++ octal value ++ "')\""
         | (name, value) <- entries
       ]
     ++ " \"BIG_TOKEN=$(head -c \"$2\" /dev/zero | tr '\\0' x)$(printf '\\303\\251')\""
-    ++ " \"$1\" child"
+    ++ " \"$1\" child \"$dir\" \"$4\"; ended=$?"
+    ++ "; sh \"$3\" look \"$dir\"; rm -rf \"$dir\"; exit $ended"
 
 -- | A child's lines by label, or Nothing where the system would not start
 -- it.
-run :: String -> Int -> IO (Maybe [(String, String)])
-run setting size = do
+run :: String -> Bool -> Int -> IO (Maybe [(String, String)])
+run setting own size = do
   self <- getExecutablePath
+  shared <- makeAbsolute "../test/paths.sh"
   (status, out, err) <-
-    readCreateProcessWithExitCode (proc "sh" ["-c", script setting, "sh", self, show size]) ""
+    readCreateProcessWithExitCode
+      (proc "sh" ["-c", script setting, "sh", self, show size, shared, show own])
+      ""
   case status of
     ExitFailure 126 | "too long" `isInfixOf` err -> pure Nothing
     ExitFailure code -> fail ("the child ended with " ++ show code ++ ": " ++ err)
@@ -173,12 +299,12 @@ same label got want =
     fail (label ++ ": got " ++ maybe "no line" id got ++ ", want " ++ want)
 
 -- | One setting: every row, whatever encoding the runtime took there.
-check :: IORef Int -> String -> IO String
-check bigsize setting = do
+check :: IORef Int -> String -> Bool -> IO String
+check bigsize setting own = do
   known <- readIORef bigsize
   said <-
     if 0 /= known
-      then run setting known
+      then run setting own known
       else firstthatstarts bigsizes
   size <- readIORef bigsize
   case said of
@@ -191,11 +317,21 @@ check bigsize setting = do
           if ascii known && any (> '\x7F') variable then "not put" else "62 79 20 70 75 74"
       same "big" (lookup "big" held) ("n=" ++ show (size + 1) ++ " x=" ++ show size ++ " last=E9")
       same "odd" (lookup "odd" held) "0"
-      pure (maybe "" id (lookup "encoding" held))
+      forM_ paths $ \(row, want) ->
+        same row (lookup row held) . codepoints . Just $ case row of
+          "latin1"
+            | not (utf8 known || ascii known) && member "latin1 there" held -> "from-latin1"
+          _
+            | ascii known && row `elem` ["boru", "secretspec"] ->
+                refused row "the runtime hands over no text past ASCII in this locale (use a UTF-8 one)"
+            | otherwise -> want
+      same "the name of the vault made" (lookup "named" held) "yes"
+      pure known
   where
+    member label = maybe False (const True) . lookup label
     firstthatstarts [] = pure Nothing
     firstthatstarts (size : rest) = do
-      said <- run setting size
+      said <- run setting own size
       case said of
         Nothing -> do
           putStrLn
@@ -216,7 +352,7 @@ main = do
   args <- getArgs
   shell <- doesFileExist "/bin/sh"
   case args of
-    ["child"] -> child
+    ["child", dir, own] -> child dir ("True" == own)
     _ | not shell -> putStrLn "skip - the environment by locale: no sh here to start a child with"
     _ -> parent
 
@@ -231,8 +367,8 @@ parent = do
         putStrLn ("FAIL - " ++ name)
         putStrLn ("       " ++ show (err :: SomeException))
 
-  forM_ settings $ \(name, setting) -> do
-    outcome <- try (check bigsize setting)
+  forM_ settings $ \(name, setting, own) -> do
+    outcome <- try (check bigsize setting own)
     case outcome of
       Left err -> failed name err
       Right encoding -> do
@@ -251,7 +387,7 @@ parent = do
               ++ intercalate ", " others
           )
       tryothers (other : rest) = do
-        outcome <- try (check bigsize ("LC_ALL=" ++ other))
+        outcome <- try (check bigsize ("LC_ALL=" ++ other) False)
         case outcome of
           Left err -> failed ("LC_ALL=" ++ other) err >> tryothers rest
           Right encoding

@@ -5,6 +5,7 @@
 
 #include "Crypto.hpp"
 #include "Httpjson.hpp"
+#include "Providers.hpp"
 
 namespace sekreto {
 
@@ -59,9 +60,27 @@ std::string canonicalquery(const std::string& query) {
   return out;
 }
 
+std::string plainaddr(const std::string& addr) {
+  size_t mark = addr.find("://");
+  mark = (std::string::npos == mark) ? 0 : mark + 3;
+  std::string scheme = asciilower(addr.substr(0, mark));
+
+  size_t stop = std::min(addr.find_first_of("/?#", mark), addr.size());
+
+  // Userinfo is not part of the host, and never part of a signature.
+  size_t at = addr.substr(mark, stop - mark).rfind('@');
+  size_t start = (std::string::npos == at) ? mark : mark + at + 1;
+
+  std::pair<std::string, int> place = splitaddr(scheme + bareurl(addr.substr(start)));
+  int own = ("https://" == scheme) ? 443 : 80;
+
+  return scheme + place.first + (own == place.second ? "" : ":" + std::to_string(place.second)) +
+         addr.substr(stop);
+}
+
 namespace {
 
-/// A URL, split by hand.
+/// A `plainaddr`, split by hand.
 ///
 /// Not a platform URL type: what SigV4 signs must match what checkaddr saw
 /// and what the client will dial, and a URL parser is free to normalise
@@ -69,7 +88,6 @@ namespace {
 /// SDKs use - lowercased, userinfo stripped, the port present only when it
 /// is not the scheme's default.
 struct Urlparts {
-  std::string scheme;
   std::string host;
   std::string path;
   std::string query;
@@ -81,51 +99,13 @@ Urlparts urlparts(const std::string& url) {
   std::string rest = url;
   size_t mark = url.find("://");
 
-  if (std::string::npos != mark) {
-    out.scheme = asciilower(url.substr(0, mark));
-    rest = url.substr(mark + 3);
-  }
+  if (std::string::npos != mark) rest = url.substr(mark + 3);
 
-  std::string authority = rest;
   std::string tail;
-
   size_t stop = rest.find_first_of("/?#");
-  if (std::string::npos != stop) {
-    authority = rest.substr(0, stop);
-    tail = rest.substr(stop);
-  }
+  if (std::string::npos != stop) tail = rest.substr(stop);
 
-  // Userinfo is not part of the host, and never part of a signature.
-  size_t at = authority.rfind('@');
-  if (std::string::npos != at) authority = authority.substr(at + 1);
-
-  std::string hostname = authority;
-  std::string port;
-
-  if (!authority.empty() && '[' == authority[0]) {
-    size_t close = authority.find(']');
-    if (std::string::npos != close) {
-      hostname = authority.substr(0, close + 1);
-      std::string after = authority.substr(close + 1);
-      if (!after.empty() && ':' == after[0]) port = after.substr(1);
-    }
-  } else {
-    size_t colon = authority.rfind(':');
-    if (std::string::npos != colon) {
-      hostname = authority.substr(0, colon);
-      port = authority.substr(colon + 1);
-    }
-  }
-
-  hostname = asciilower(hostname);
-
-  // A default port is implicit: `Host: example.com:443` is not what an AWS
-  // SDK signs, and a signature over the wrong host is refused.
-  if (("https" == out.scheme && "443" == port) || ("http" == out.scheme && "80" == port)) {
-    port = "";
-  }
-
-  out.host = port.empty() ? hostname : hostname + ":" + port;
+  out.host = rest.substr(0, stop);
   out.path = "/";
 
   if (!tail.empty()) {
@@ -174,7 +154,7 @@ std::string foldspace(const std::string& text) {
 }  // namespace
 
 Ordered sigv4(const Signing& input) {
-  Urlparts parts = urlparts(input.url);
+  Urlparts parts = urlparts(plainaddr(input.url));
 
   std::string date = input.datetime.substr(0, std::min<size_t>(8, input.datetime.size()));
 

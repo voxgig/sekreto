@@ -23,6 +23,7 @@
 //
 // A port of typescript/src/provider/, which is canonical.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'provider.dart';
@@ -30,7 +31,50 @@ import 'sekreto.dart';
 import 'support.dart';
 
 /// An environment variable, or null.
-String? getenv(String name) => Platform.environment[name];
+///
+/// Dart leaves a variable out whose bytes are not UTF-8, and one that is
+/// there must not read as one that is not set. Linux has its bytes. A
+/// surrogate written as UTF-8 Dart takes, where the canonical port does not.
+String? getenv(String name) {
+  final held = Platform.environment[name];
+  return null == held || _surrogate.hasMatch(held)
+      ? _notutf8(name) ?? held
+      : held;
+}
+
+final RegExp _surrogate = RegExp('[\uD800-\uDFFF]');
+
+String? _notutf8(String name) {
+  final List<int> all;
+  try {
+    all = File('/proc/self/environ').readAsBytesSync();
+  } on FileSystemException {
+    return null;
+  }
+
+  final want = latin1.decode(utf8.encode('$name='));
+  for (final entry in latin1.decode(all).split('\x00')) {
+    if (entry.startsWith(want)) {
+      final raw = latin1.encode(entry.substring(want.length));
+      try {
+        utf8.decode(raw);
+        return null;
+      } on FormatException {
+        return textof(raw);
+      }
+    }
+  }
+  return null;
+}
+
+/// A file's text, or a child's, as the canonical port reads it: U+FFFD for
+/// what is not UTF-8. A byte order mark is part of it, where Dart drops one.
+String textof(List<int> raw) {
+  final text = utf8.decode(raw, allowMalformed: true);
+  final marked =
+      3 <= raw.length && 0xEF == raw[0] && 0xBB == raw[1] && 0xBF == raw[2];
+  return marked ? '\u{FEFF}$text' : text;
+}
 
 /// What a failure has to say for itself, never the empty string.
 String why(Object err) {
@@ -110,7 +154,9 @@ class Dotenv extends Provider {
     Map<String, String> values;
 
     try {
-      values = parsedotenv(File(file).readAsStringSync());
+      values = parsedotenv(
+        utf8.decode(File(file).readAsBytesSync(), allowMalformed: true),
+      );
     } on FileSystemException catch (err) {
       // An absent file - or an absent directory - means "no secrets here",
       // exactly like the file provider. Anything else (permission denied, an
@@ -174,7 +220,7 @@ class SecretFile extends Provider {
     final String body;
 
     try {
-      body = File(path).readAsStringSync();
+      body = textof(File(path).readAsBytesSync());
     } on FileSystemException catch (err) {
       if (absent(err)) {
         return null;

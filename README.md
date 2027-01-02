@@ -151,7 +151,7 @@ how the store clients are loaded differs.
 | [ruby](ruby/) | yes | `ruby/lib/voxgig_sekreto/plugins/` | a checkout, found or fetched by `make deps` |
 | [php](php/) | yes | `php/plugins/` | a checkout, found or fetched by `make deps` |
 | [perl](perl/) | yes | `perl/plugins/` | a checkout, found or fetched by `make deps` |
-| [rust](rust/) | yes | `rust/plugins/` (a crate each) | a checkout, linked by `make deps` |
+| [rust](rust/) | yes | `rust/plugins/` (a crate each) | `voxgig_plugin` (from git, at a tag) |
 | [java](java/) | yes | `java/plugins/` | a checkout, found or fetched by `make deps` |
 | [csharp](csharp/) | yes | `csharp/plugins/` (its own assembly) | a checkout, found or fetched by `make deps` |
 | [kotlin](kotlin/) | yes | `kotlin/plugins/` | a checkout, found or fetched by `make deps` |

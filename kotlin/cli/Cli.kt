@@ -36,6 +36,7 @@ import com.voxgig.sekreto.ProviderSpec
 import com.voxgig.sekreto.Providers.envtext
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.headervalue
 import com.voxgig.sekreto.plugins.jsspace
 import com.voxgig.sekreto.sekreto
 import java.net.URI
@@ -61,18 +62,10 @@ private fun envor(name: String, fallback: String): String {
     return if (value.isNullOrEmpty()) fallback else value
 }
 
-// A variable that goes back to the system, as a path, a program or a
-// child's argument, is read as the JVM reads it: the JVM writes it back
-// the same way, so the bytes it can keep arrive as they were.
-private fun handedor(name: String, fallback: String): String {
-    val value = System.getenv(name)
-    return if (value.isNullOrEmpty()) fallback else value
-}
-
 private fun chainfor(source: String): List<ProviderSpec> {
     val envspec = ProviderSpec(kind = "env", prefix = envtext("SEKRETO_PREFIX"))
-    val dotenvspec = ProviderSpec(kind = "dotenv", file = handedor("SEKRETO_DOTENV", ".env"))
-    val filespec = ProviderSpec(kind = "file", dir = handedor("SEKRETO_FILEDIR", "/run/secrets"))
+    val dotenvspec = ProviderSpec(kind = "dotenv", file = envor("SEKRETO_DOTENV", ".env"))
+    val filespec = ProviderSpec(kind = "file", dir = envor("SEKRETO_FILEDIR", "/run/secrets"))
 
     val vaultauth = envtext("VAULT_AUTH")
     val hashicorpspec = ProviderSpec(
@@ -88,7 +81,7 @@ private fun chainfor(source: String): List<ProviderSpec> {
             AuthSpec(
                 method = vaultauth,
                 role = envtext("VAULT_ROLE"),
-                jwtfile = System.getenv("VAULT_JWT_FILE"),
+                jwtfile = envtext("VAULT_JWT_FILE"),
                 roleid = envtext("VAULT_ROLE_ID"),
                 secretid = envtext("VAULT_SECRET_ID"),
             )
@@ -97,9 +90,9 @@ private fun chainfor(source: String): List<ProviderSpec> {
 
     val boruspec = ProviderSpec(
         kind = "boru",
-        command = handedor("BORU_COMMAND", "boru"),
-        namespace = System.getenv("BORU_NAMESPACE"),
-        home = System.getenv("BORU_HOME"),
+        command = envor("BORU_COMMAND", "boru"),
+        namespace = envtext("BORU_NAMESPACE"),
+        home = envtext("BORU_HOME"),
     )
 
     // The same vault over its wire protocol (`boru vault serve`) instead of
@@ -163,18 +156,18 @@ private fun chainfor(source: String): List<ProviderSpec> {
     // nothing further.
     val secretspecspec = ProviderSpec(
         kind = "secretspec",
-        command = handedor("SECRETSPEC_COMMAND", "secretspec"),
-        file = System.getenv("SECRETSPEC_FILE"),
-        profile = System.getenv("SECRETSPEC_PROFILE"),
-        backend = System.getenv("SECRETSPEC_PROVIDER"),
-        reason = System.getenv("SECRETSPEC_REASON"),
+        command = envor("SECRETSPEC_COMMAND", "secretspec"),
+        file = envtext("SECRETSPEC_FILE"),
+        profile = envtext("SECRETSPEC_PROFILE"),
+        backend = envtext("SECRETSPEC_PROVIDER"),
+        reason = envtext("SECRETSPEC_REASON"),
     )
 
     // The mini vault, read-only here: the CLI is an app that needs a
     // secret, and writing one is a separate act with its own API.
     val minivaultspec = ProviderSpec(
         kind = "minivault",
-        file = System.getenv("SEKRETO_VAULT_FILE") ?: "",
+        file = envtext("SEKRETO_VAULT_FILE") ?: "",
         vaultkey = envtext("SEKRETO_VAULT_KEY"),
         passphrase = envtext("SEKRETO_VAULT_PASSPHRASE") ?: "",
     )
@@ -243,9 +236,16 @@ private fun run(args: Array<String>): Int {
         return 2
     }
 
+    val bearer = try {
+        headervalue("Authorization", "Bearer $token", url)
+    } catch (err: RuntimeException) {
+        ERR.println("sekreto-cli: ${err.message}")
+        return 1
+    }
+
     val request = HttpRequest.newBuilder()
         .uri(URI.create(url))
-        .header("Authorization", "Bearer $token")
+        .header("Authorization", bearer)
         .header("X-Sekreto-Lang", LANG)
         .GET()
         .build()

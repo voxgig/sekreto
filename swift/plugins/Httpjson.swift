@@ -84,6 +84,7 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
   private let lock = NSLock()
   private var status: Int = 0
+  private var framed = true
   private var data = Data()
   private var oversize = false
   private var failure: Error?
@@ -91,8 +92,8 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   let finished = DispatchSemaphore(value: 0)
 
   /// What the round trip came to, once `finished` has been signalled.
-  var result: (status: Int, data: Data, oversize: Bool, failure: Error?) {
-    return locked { (status, data, oversize, failure) }
+  var result: (status: Int, framed: Bool, data: Data, oversize: Bool, failure: Error?) {
+    return locked { (status, framed, data, oversize, failure) }
   }
 
   private func locked<T>(_ body: () -> T) -> T {
@@ -108,7 +109,10 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     if let http = response as? HTTPURLResponse {
-      locked { status = http.statusCode }
+      locked {
+        status = http.statusCode
+        framed = sized(http.allHeaderFields)
+      }
     }
     completionHandler(.allow)
   }
@@ -143,6 +147,60 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   }
 }
 
+/// One length of digits alone that an Int can hold, and none beside chunks.
+/// The client takes a sign, letters behind the digits, and the last of two,
+/// which it hands over as one text with a comma.
+private func sized(_ head: [AnyHashable: Any]) -> Bool {
+  let fields = head.map { (name: "\($0.key)".lowercased(), value: "\($0.value)".lowercased()) }
+  let lengths = fields.filter { "content-length" == $0.name }
+  guard let length = lengths.first else { return true }
+
+  let digits = length.value.trimmingCharacters(in: .whitespaces)
+  return 1 == lengths.count && nil != Int(digits)
+    && digits.utf8.allSatisfy { (0x30...0x39).contains($0) }
+    && !fields.contains { "transfer-encoding" == $0.name && $0.value.contains("chunked") }
+}
+
+/// A header's value as it is sent, without the blanks at its ends. Refused
+/// where it is not printable ASCII: the client sends a request without the
+/// header that holds a line break.
+///
+/// INTERNAL: public only so that the port's own tool sends its token so.
+public func headervalue(_ name: String, _ value: String, _ url: String) throws -> String {
+  let sent = value.trimmingCharacters(in: CharacterSet(charactersIn: "\t\n\r "))
+  guard sent.utf8.allSatisfy({ 0x09 == $0 || (0x20...0x7E).contains($0) }) else {
+    throw SekretoError(
+      "sekreto: cannot send the \(name) header to \(bare(url)): "
+        + "it holds a character that no header can carry")
+  }
+  return sent
+}
+
+/// How libcurl begins what it says of TLS, or of a host with no route to
+/// it: on Linux these have no code of their own.
+private let UNCODED: [String] = [
+  "SSL", "OpenSSL", "TLS", "error setting certificate", "Failed to connect to ",
+]
+
+/// The client's words where no answer had begun. Behind that they may
+/// repeat the answer, so the error is named alone.
+private func unanswered(_ failure: Error) -> String {
+  guard let known = failure as? URLError else { return "\(type(of: failure))" }
+
+  let text = why(known)
+
+  switch known.code {
+  case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet,
+    .networkConnectionLost, .timedOut, .secureConnectionFailed, .serverCertificateUntrusted,
+    .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+    return text
+  case .unknown where UNCODED.contains(where: { text.hasPrefix($0) }):
+    return text
+  default:
+    return "URLError \(known.errorCode)"
+  }
+}
+
 /// One JSON round-trip. Network failure is always an error - an
 /// unreachable store is a store that could not answer.
 func fetchjson(
@@ -156,8 +214,10 @@ func fetchjson(
     throw refused
   }
 
+  _ = try splitaddr(bare(url))
+
   guard let target = URL(string: url) else {
-    throw SekretoError("sekreto: cannot reach \(bare(url)): not a usable address")
+    throw SekretoError("sekreto: not a valid http(s) address: \(bare(url))")
   }
 
   var request = URLRequest(url: target)
@@ -165,7 +225,7 @@ func fetchjson(
   request.timeoutInterval = TIMEOUT
 
   for (key, value) in headers.pairs {
-    request.setValue(value, forHTTPHeaderField: key)
+    request.setValue(try headervalue(key, value, url), forHTTPHeaderField: key)
   }
 
   if let text = body {
@@ -200,7 +260,11 @@ func fetchjson(
   }
 
   if let failure = result.failure {
-    throw SekretoError("sekreto: cannot reach \(bare(url)): \(why(failure))")
+    throw SekretoError("sekreto: cannot reach \(bare(url)): \(unanswered(failure))")
+  }
+
+  if !result.framed {
+    throw SekretoError("sekreto: malformed response from \(bare(url))")
   }
 
   let text = String(decoding: result.data, as: UTF8.self)

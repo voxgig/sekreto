@@ -73,55 +73,30 @@ class _Parts {
   const _Parts(this.host, this.path, this.query);
 }
 
+final RegExp _addrparts =
+    RegExp(r'^([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)$', dotAll: true);
+
+/// The address with its host as it is signed: in lower case, the port a
+/// plain number, and the scheme's own left out.
+String plainaddr(String addr) {
+  final parts = _addrparts.firstMatch(addr)!;
+  final scheme = (parts.group(1) ?? '').toLowerCase();
+  final rest = parts.group(3)!;
+
+  final place = splitaddr('$scheme${parts.group(2)}${rest.split('?').first}');
+  final own = 'https://' == scheme ? 443 : 80;
+
+  return '$scheme${place.host}${own == place.port ? '' : ':${place.port}'}$rest';
+}
+
+/// The parts of a [plainaddr].
 _Parts _split(String url) {
   final mark = url.indexOf('://');
-  final scheme = -1 == mark ? '' : url.substring(0, mark).toLowerCase();
   final rest = -1 == mark ? url : url.substring(mark + 3);
 
   final stop = stopat(rest, '/?#');
-  var authority = -1 == stop ? rest : rest.substring(0, stop);
+  final host = -1 == stop ? rest : rest.substring(0, stop);
   var tail = -1 == stop ? '' : rest.substring(stop);
-
-  // Userinfo is not part of the signed host.
-  final at = authority.lastIndexOf('@');
-  if (-1 != at) {
-    authority = authority.substring(at + 1);
-  }
-
-  String host;
-  var port = '';
-
-  if (authority.startsWith('[')) {
-    // An IPv6 literal keeps its brackets and carries colons of its own.
-    final close = authority.indexOf(']');
-    if (-1 == close) {
-      host = authority;
-    } else {
-      host = authority.substring(0, close + 1);
-      final after = authority.substring(close + 1);
-      if (after.startsWith(':')) {
-        port = after.substring(1);
-      }
-    }
-  } else {
-    final colon = authority.lastIndexOf(':');
-    if (-1 == colon) {
-      host = authority;
-    } else {
-      host = authority.substring(0, colon);
-      port = authority.substring(colon + 1);
-    }
-  }
-
-  host = host.toLowerCase();
-
-  // A default port is implicit, and signing it would not match what the
-  // service reconstructs from the request line.
-  if (port.isNotEmpty &&
-      !('https' == scheme && '443' == port) &&
-      !('http' == scheme && '80' == port)) {
-    host = '$host:$port';
-  }
 
   final hash = tail.indexOf('#');
   if (-1 != hash) {
@@ -164,7 +139,7 @@ String canonicalquery(String query) {
 /// that order - the spec compares the result as a JSON object, and callers
 /// print it field by field.
 Map<String, String> sigv4(Signing input) {
-  final parts = _split(input.url);
+  final parts = _split(plainaddr(input.url));
   final date = input.datetime.substring(0, 8);
   final session =
       (null == input.session || input.session!.isEmpty) ? null : input.session;

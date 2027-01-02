@@ -59,7 +59,10 @@ class HashicorpProvider implements Provider
      */
     public static function kvof(mixed $given): int
     {
-        if (null === $given || false === $given || '' === $given || 0 === $given || 0.0 === $given) {
+        if (
+            null === $given || false === $given || '' === $given || 0 === $given || 0.0 === $given
+            || (is_float($given) && is_nan($given))
+        ) {
             return 2;
         }
 
@@ -71,7 +74,10 @@ class HashicorpProvider implements Provider
         // its 404s into misses; there is nothing safe to assume it meant.
         $named = is_string($given) ? $given : json_encode($given);
         if (is_float($given) && !is_finite($given)) {
-            $named = is_nan($given) ? 'NaN' : (0 < $given ? 'Infinity' : '-Infinity');
+            $named = 0 < $given ? 'Infinity' : '-Infinity';
+        } elseif (false === $named) {
+            // JSON has no text for it, so its type is named.
+            $named = get_debug_type($given);
         }
 
         throw new SekretoError('sekreto: hashicorp: unsupported kv version: ' . $named);

@@ -148,7 +148,7 @@ See [Refusing a request](../DOCS.md#refusing-a-request).
 | `src/sekreto.lua` | the facade, the catalog and host, and the whole public surface |
 | `src/sekreto/name.lua` | `validname`, `envkey`, `vaultref`, `flatname`, `awsparam`, `parsedotenv`, `redact` |
 | `src/sekreto/providers.lua` | the four built-in kinds, `providerplugin` and `ProviderSpec` |
-| `src/sekreto/addr.lua` | `checkaddr` and `safeaddr` |
+| `src/sekreto/addr.lua` | `checkaddr`, `splitaddr` and `safeaddr` |
 | `src/sekreto/err.lua` | `SekretoError` |
 | **the plugins** — required only by a program that names one | |
 | `src/sekreto/plugins.lua` | `allplugins`, the full set, and the only file that names all eleven |
@@ -306,7 +306,7 @@ lua5.4 cli/sekreto-cli.lua \
 - **The digests are not libcrypto's.** `src/sekreto/plugins/crypto.lua` carries
   FIPS 180-4 and RFC 2104 in Lua even though libcrypto is already linked,
   because the exception is cryptographic transport and nothing else. Both
-  are proved by the five SigV4 known-answer vectors in the corpus: a
+  are proved by the SigV4 known-answer vectors in the corpus: a
   signature is a chain of these primitives, so one wrong bit anywhere
   fails there.
 - **The transport request goes through a file, not a command line.**

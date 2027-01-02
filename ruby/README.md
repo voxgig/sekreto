@@ -158,6 +158,7 @@ Ports carrying this kind read each other's files, which
 | `test/test_plugins.rb` | the plugin seam, from both sides |
 | `test/test_minivault.rb` | the mini vault, and the committed files every port reads |
 | `test/test_env.rb` | the environment, read the same in every locale |
+| `test/test_text.rb` | text that is not UTF-8, from files and children |
 | `cli/sekreto_cli.rb` | the app that needs a secret |
 | `voxgig_sekreto.gemspec` | the gem: `lib/` and this page, for Bundler from git |
 

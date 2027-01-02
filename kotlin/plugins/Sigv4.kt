@@ -17,10 +17,13 @@
 
 package com.voxgig.sekreto.plugins
 
+import com.voxgig.sekreto.Providers.splitaddr
 import com.voxgig.sekreto.SekretoError
 
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
@@ -97,29 +100,34 @@ internal fun uriescape(text: String): String {
     return out.toString()
 }
 
+private val MALFORMED = Regex("%(?![0-9A-Fa-f]{2})")
+
 /** Percent-decode, and nothing else: `+` stays `+`, as on the wire. */
 internal fun uridecode(text: String): String {
-    val out = ByteArrayOutputStream()
-    var index = 0
+    if (!MALFORMED.containsMatchIn(text)) {
+        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        val out = ByteArrayOutputStream()
+        var index = 0
 
-    while (index < text.length) {
-        val head = text[index]
-
-        if ('%' == head && index + 2 < text.length) {
-            val code = text.substring(index + 1, index + 3).toIntOrNull(16)
-            if (null != code) {
-                out.write(code)
+        while (index < bytes.size) {
+            if ('%'.code == bytes[index].toInt()) {
+                val high = Character.digit(bytes[index + 1].toInt(), 16)
+                out.write(16 * high + Character.digit(bytes[index + 2].toInt(), 16))
                 index += 3
-                continue
+            } else {
+                out.write(bytes[index].toInt())
+                index++
             }
-            // A stray % is kept as-is, the way a browser would.
         }
 
-        out.write(head.toString().toByteArray(StandardCharsets.UTF_8))
-        index++
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString()
+        } catch (err: CharacterCodingException) {
+            // Refused below.
+        }
     }
 
-    return String(out.toByteArray(), StandardCharsets.UTF_8)
+    throw SekretoError("sekreto: sigv4: malformed escape in the query")
 }
 
 /**
@@ -142,6 +150,22 @@ internal fun canonicalquery(query: String): String {
         .joinToString("&") { "${it.first}=${it.second}" }
 }
 
+private val ADDRPARTS =
+    Regex("([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)", RegexOption.DOT_MATCHES_ALL)
+
+/**
+ * The address with its host as it is signed: in lower case, the port a
+ * plain number, and the scheme's own left out.
+ */
+internal fun plainaddr(addr: String): String {
+    val (mark, authority, rest) = ADDRPARTS.matchEntire(addr)!!.destructured
+    val scheme = mark.lowercase()
+    val (host, port) = splitaddr(scheme + authority + rest.substringBefore('?'))
+    val own = if ("https://" == scheme) 443 else 80
+
+    return scheme + host + (if (own == port) "" else ":$port") + rest
+}
+
 /**
  * Sign one request. Returns the headers to attach: authorization,
  * x-amz-date, and x-amz-security-token when a session token was given, in
@@ -149,7 +173,16 @@ internal fun canonicalquery(query: String): String {
  * print it field by field.
  */
 fun sigv4(input: Signing): Map<String, String> {
-    val url = URI.create(input.url)
+    val addr = plainaddr(input.url)
+
+    // Ahead of `URI.create`, whose error repeats the address.
+    val query = canonicalquery(addr.substringBefore('#').substringAfter('?', ""))
+
+    val url = try {
+        URI.create(addr)
+    } catch (err: IllegalArgumentException) {
+        throw SekretoError("sekreto: not a valid http(s) address: ${addr.substringBefore('?')}")
+    }
 
     val date = input.datetime.substring(0, 8)
     val session = if (input.session.isNullOrEmpty()) null else input.session
@@ -166,7 +199,7 @@ fun sigv4(input: Signing): Map<String, String> {
     for ((key, value) in input.headers) {
         headers[key.lowercase()] = value.trim().replace(Regex("\\s+"), " ")
     }
-    headers["host"] = url.host + if (-1 == url.port) "" else ":${url.port}"
+    headers["host"] = url.rawAuthority
     headers["x-amz-date"] = input.datetime
     if (null != session) {
         headers["x-amz-security-token"] = session
@@ -176,12 +209,11 @@ fun sigv4(input: Signing): Map<String, String> {
     val signedheaders = headers.keys.joinToString(";")
 
     val path = if (url.rawPath.isNullOrEmpty()) "/" else url.rawPath
-    val query = url.rawQuery ?: ""
 
     val canonicalrequest = listOf(
         input.method.uppercase(),
         path,
-        canonicalquery(query),
+        query,
         canonicalheaders,
         signedheaders,
         sha256hex(input.body),

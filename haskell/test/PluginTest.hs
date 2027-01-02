@@ -28,14 +28,16 @@ import Control.Exception (Exception, IOException, SomeException, displayExceptio
 import Control.Monad (forM_, when)
 import qualified Data.ByteString as B
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Char (ord)
 import Data.Either (isLeft)
 import Data.List (isInfixOf, isPrefixOf, nub, sort)
 import Data.Maybe (catMaybes, isJust)
+import Data.Word (Word8)
 import Defs (Definition (..))
 import Hashicorp (hashicorp)
 import qualified Host as Plugin
 import Httpjson (never, nowms, renewtime, textnumber)
-import Json (Json (..), parse)
+import Json (Json (..), dig, parse)
 import Provider (Provider (..), SekretoError (..))
 import Providers
   ( ProviderSpec (..),
@@ -71,6 +73,7 @@ import System.Directory
     listDirectory,
     removeFile,
     removePathForcibly,
+    setOwnerExecutable,
     setOwnerReadable,
     setOwnerSearchable,
     setOwnerWritable,
@@ -614,6 +617,68 @@ anumberthatisnotjsonsisrefused = do
       ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0)
     ]
 
+-- Texts that JSON.parse refuses, and texts that it reads, each with what it
+-- holds under `a`.
+atextisreadasjsonparsereadsit :: IO ()
+atextisreadasjsonparsereadsit = do
+  mapM_
+    (\text -> same (show text) Nothing (parse text))
+    [
+      "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+      "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+      "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+      "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+      "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+      "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\x1y\"", "\"x\ty\"", "\"x\ny\"",
+      "\"x\ry\"", "\"x\x1Fy\"", "\"x\x0y\"", "{\"x\ty\":1}", "[\f1]", "[\v1]", "[\x0\&1]",
+      "[\x1C\&1]", "[\x85\&1]", "[\xA0\&1]", "[\x1680\&1]", "[\x2000\&1]", "[\x2028\&1]",
+      "[\x202F\&1]", "[\x205F\&1]", "[\x3000\&1]", "\f1", "1\f", "1\x0", "{\"a\":\"b",
+      "{\"a\":\"b\"", "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "",
+      " "
+    ]
+
+  mapM_
+    (\(text, want) -> same (show text) (Just (JStr want)) (dig (parse text) ["a"]))
+    [
+      (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+      ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+      ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\xE9\x20AC"),
+      ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+      ("{\"a\":\"\x7F\x85\x2028\"}", "\x7F\x85\x2028"), ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+      ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+      ("{\"\":\"x\",\"a\":\"y\"}", "y")
+    ]
+
+-- Digits and an exponent may be as many as a store sends, and each number
+-- that is read is the one JSON.parse reads.
+anumberofanysizeisreadasjsonsis :: IO ()
+anumberofanysizeisreadasjsonsis = do
+  mapM_
+    (\(text, want) -> same (take 24 text) (Just (show (want :: Double))) (held text))
+    [ ("0e9999999999", 0),
+      ("-0e9999999999", -0.0),
+      ("0.000e" ++ nines, 0),
+      ("1e-9999999999", 0),
+      ("-1e-" ++ nines, -0.0),
+      ("1" ++ replicate 400 '0' ++ "e-400", 1),
+      ("0." ++ replicate 400 '0' ++ "1e401", 1),
+      ("5e-324", 5.0e-324),
+      ("2.5e-324", 5.0e-324),
+      ("2.4e-324", 0),
+      ("1.7976931348623157e308", 1.7976931348623157e308),
+      ("9007199254740993", 9007199254740992),
+      ("0." ++ replicate 400000 '3', 1 / 3)
+    ]
+
+  mapM_
+    (\text -> same text Nothing (held text))
+    ["1.7976931348623159e308", "1e400", "1e9999999999", "-1e9999999999", "1e" ++ nines]
+  where
+    nines = replicate 20 '9'
+    held text = case parse text of
+      Just (JNum value) -> Just (show value)
+      _ -> Nothing
+
 -- ---------------------------------------------------------- an expiry
 
 -- | Each row is a text and the seconds from now to its renew time in the
@@ -869,6 +934,68 @@ testcase passcount failcount only name body =
           hPutStrLn stderr (displayException err)
       hFlush stdout
 
+-- | What a secret holds after @tok-@, and the text the canonical port reads.
+texts :: [(String, [Word8], String)]
+texts =
+  [ ("good", [0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80], "\xE9\x2603\x1F600"),
+    ("the edges", [0xC2, 0x80, 0xED, 0x9F, 0xBF, 0xEE, 0x80, 0x80], "\x80\xD7FF\xE000"),
+    ("the last", [0xF0, 0x90, 0x80, 0x80, 0xF4, 0x8F, 0xBF, 0xBF], "\x10000\x10FFFF"),
+    ("a byte order mark", [0xEF, 0xBB, 0xBF, 0x61], "\xFEFF\&a"),
+    ("CR LF in the middle", [0x0D, 0x0A, 0x61], "\r\na"),
+    ("a lone FF", [0xFF], "\xFFFD"),
+    ("a letter of Latin-1", [0xE9, 0x61], "\xFFFD\&a"),
+    ("cut at its end", [0xE2, 0x98], "\xFFFD"),
+    ("cut in the middle", [0xE2, 0x98, 0x61], "\xFFFD\&a"),
+    ("four bytes, cut at three", [0xF0, 0x9F, 0x98], "\xFFFD"),
+    ("no lead byte", [0x80], "\xFFFD"),
+    ("overlong, two bytes", [0xC0, 0xAF], "\xFFFD\xFFFD"),
+    ("overlong, three bytes", [0xE0, 0x80, 0xAF], "\xFFFD\xFFFD\xFFFD"),
+    ("a surrogate", [0xED, 0xA0, 0x80], "\xFFFD\xFFFD\xFFFD"),
+    ("past the last", [0xF4, 0x90, 0x80, 0x80], "\xFFFD\xFFFD\xFFFD\xFFFD"),
+    ("a lead byte of no sequence", [0xF5, 0x80, 0x80, 0x80], "\xFFFD\xFFFD\xFFFD\xFFFD")
+  ]
+
+-- | From a file, a @.env@ and a child. A weaker store is behind each, so a
+-- text taken for an absent one shows.
+atextthatisnotutf8isread :: IO ()
+atextthatisnotutf8isread = do
+  base <- getTemporaryDirectory
+  (marker, held) <- openTempFile base "sekreto-haskell"
+  hClose held
+
+  let dir = marker ++ ".d"
+      tool = dir </> "tool"
+      answer spec = do
+        secrets <-
+          sekreto
+            emptyoptions
+              { optplugins = allplugins,
+                optproviders = [spec, (memoryspec [("API_TOKEN", "weaker")]) {specname = "weaker"}]
+              }
+        get secrets "api.token"
+
+  flip finally (removePathForcibly dir >> removeFile marker) $ do
+    createDirectoryIfMissing True dir
+    writeFile tool "#!/bin/sh\ncat \"$(dirname \"$0\")/API_TOKEN\"\n"
+    setPermissions tool (setOwnerReadable True (setOwnerExecutable True emptyPermissions))
+
+    forM_ texts $ \(label, raw, text) -> do
+      let token = B.append (B.pack [0x74, 0x6F, 0x6B, 0x2D]) (B.pack raw)
+          line = B.append token (B.pack [0x0A])
+          wanted = "tok-" ++ text
+      B.writeFile (dir </> "API_TOKEN") line
+      -- The byte in the comment must not cost the file its key.
+      B.writeFile (dir </> ".env") (B.concat [B.pack [0x23, 0xE9, 0x0A], keyed, line])
+
+      same ("file: " ++ label) wanted =<< answer emptyspec {speckind = "file", specdir = dir}
+      when (0x0A `notElem` raw) $
+        same ("dotenv: " ++ label) wanted
+          =<< answer emptyspec {speckind = "dotenv", specfile = dir </> ".env"}
+      forM_ ["boru", "secretspec"] $ \kind ->
+        same (kind ++ ": " ++ label) wanted =<< answer emptyspec {speckind = kind, speccommand = tool}
+  where
+    keyed = B.pack (map (fromIntegral . ord) "API_TOKEN=")
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -901,6 +1028,9 @@ main = do
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
   check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
+  check "a text that is not UTF-8 is read as the canonical reads it" atextthatisnotutf8isread
+  check "a text is read as JSON.parse reads it" atextisreadasjsonparsereadsit
+  check "a number of any size is read as JSON's is" anumberofanysizeisreadasjsonsis
   check "an expiry is read as Number() reads it" anexpiryisreadasnumberreadsit
   check "a number is rounded once" anumberisroundedonce
   check "a store that cannot be reached fails" astorethatcannotbereachedfails

@@ -284,10 +284,14 @@ local function run()
     return 2
   end
 
-  local res, why = httpjson.request('GET', url, {
+  local sent, res, why = pcall(httpjson.request, 'GET', url, {
     { 'Authorization', 'Bearer ' .. token },
     { 'X-Sekreto-Lang', LANG },
   })
+
+  if not sent then
+    res, why = nil, sekreto.errmessage(res)
+  end
 
   if nil == res then
     io.stderr:write('sekreto-cli: ' .. secrets:redact(why) .. '\n')

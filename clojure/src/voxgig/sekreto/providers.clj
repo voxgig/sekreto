@@ -30,13 +30,11 @@
             [voxgig.sekreto.provider :as provider]
             [voxgig.plugin.host :as host]
             [voxgig.plugin.types :as plugintypes])
-  (:import [java.io IOException]
-           [java.nio.charset StandardCharsets]
-           [java.nio.file Files LinkOption NoSuchFileException Path Paths]
+  (:import [java.io File IOException]
+           [java.net URI]
+           [java.nio.charset Charset StandardCharsets]
+           [java.nio.file Files InvalidPathException LinkOption NoSuchFileException Path Paths]
            [java.nio.file.attribute BasicFileAttributes]))
-
-(defn path-of ^Path [& parts]
-  (Paths/get ^String (first parts) ^"[Ljava.lang.String;" (into-array String (rest parts))))
 
 (defn absent?
   "Does this read failure mean \"no secrets here\", rather than \"I could
@@ -72,22 +70,74 @@
           (recur (.getParent at))
           known)))))
 
+(defn written
+  "The encoding in which the JVM writes a name for the system. UTF-8 stands
+  for a system whose names are no bytes as well."
+  ^Charset []
+  (if (not= \/ File/separatorChar)
+    StandardCharsets/UTF_8
+    (try
+      (Charset/forName (System/getProperty "sun.jnu.encoding"))
+      (catch IllegalArgumentException _ StandardCharsets/UTF_8))))
+
+(defn- rawpath ^Path [^String text]
+  (let [rooted (string/starts-with? text "/")
+        names (map #(if (= 47 %) "/" (format "%%%02X" %))
+                   (.getBytes text StandardCharsets/UTF_8))
+        path (Paths/get (URI/create (apply str (if rooted "file://" "file:///") names)))]
+    (if rooted path (.subpath path 0 (.getNameCount path)))))
+
+(defn- missing? [^Path path]
+  (try
+    (Files/readAttributes path BasicFileAttributes
+                          ^"[Ljava.nio.file.LinkOption;" (make-array LinkOption 0))
+    false
+    (catch NoSuchFileException _ true)
+    (catch IOException _ (absent? path))))
+
+(defn ownname?
+  "Is a name to be written as the JVM writes it? It is where that is UTF-8
+  too, and where the file of that name is there and the UTF-8 one is not."
+  [^String text]
+  (let [raw (.getBytes text StandardCharsets/UTF_8)]
+    (or (= StandardCharsets/UTF_8 (written))
+        (= (alength raw) (count text))
+        (not= text (String. raw StandardCharsets/UTF_8))
+        (try
+          (let [own (Paths/get text (make-array String 0))]
+            (and (missing? (rawpath text)) (not (missing? own))))
+          (catch InvalidPathException _ false)))))
+
+(defn pathof
+  "The path of the file that `text` names, with `suffix` on its last name.
+  Internal, as `core/getenv` is.
+
+  A name is UTF-8 whatever the locale. The JVM writes one by the locale, and
+  so misses the file or refuses the name. Only a URI gives it the bytes of a
+  name."
+  (^Path [text] (pathof text ""))
+  (^Path [text suffix]
+   (if (ownname? text)
+     (Paths/get (str text suffix) (make-array String 0))
+     (rawpath (str text suffix)))))
+
 (defn readfile
   "A file's whole text, or nil when there is simply no file there.
 
   Reading a local file is the whole of what a built-in kind is allowed to
   do, which is why this lives here and not with the plugins - though the
   hashicorp plugin reads its Kubernetes service-account JWT through it."
-  [^Path file what]
-  (try
-    (String. (Files/readAllBytes file) StandardCharsets/UTF_8)
-    ;; An absent file - or an absent directory - means "no secrets here".
-    (catch NoSuchFileException _ nil)
-    (catch IOException err
-      (if (absent? file)
-        nil
-        (throw (core/sekretoerror (str "sekreto: " what " cannot read " file ": "
-                                       (.getMessage err))))))))
+  [file what]
+  (let [path (pathof file)]
+    (try
+      (String. (Files/readAllBytes path) StandardCharsets/UTF_8)
+      ;; An absent file - or an absent directory - means "no secrets here".
+      (catch NoSuchFileException _ nil)
+      (catch IOException err
+        (if (absent? path)
+          nil
+          (throw (core/sekretoerror (str "sekreto: " what " cannot read " file ": "
+                                         (.getMessage err)))))))))
 
 ;; ------------------------------------------------------------- the builtins
 ;;
@@ -112,7 +162,7 @@
     ;; read again either: a missing .env means "no secrets here", and
     ;; re-reading it on every lookup would make a chain's answers depend on
     ;; when it was asked.
-    (get (or @values (reset! values (core/parsedotenv (readfile (path-of file) "dotenv provider"))))
+    (get (or @values (reset! values (core/parsedotenv (readfile file "dotenv provider"))))
          (core/envkey name prefix)))
 
   (describe [_] (str "dotenv:" file)))
@@ -137,11 +187,13 @@
   ;; write these files disagree about it, and a newline is never part of a
   ;; secret on purpose.
   (lookup [_ name]
-    (when-let [text (readfile (path-of dir (core/envkey name prefix)) "file provider")]
-      (cond
-        (string/ends-with? text "\r\n") (subs text 0 (- (count text) 2))
-        (string/ends-with? text "\n") (subs text 0 (dec (count text)))
-        :else text)))
+    (let [key (core/envkey name prefix)
+          file (if (= "" dir) key (.getPath (File. ^String dir ^String key)))]
+      (when-let [text (readfile file "file provider")]
+        (cond
+          (string/ends-with? text "\r\n") (subs text 0 (- (count text) 2))
+          (string/ends-with? text "\n") (subs text 0 (dec (count text)))
+          :else text))))
 
   (describe [_] (str "file:" dir)))
 

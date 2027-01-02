@@ -539,6 +539,7 @@ typedef struct {
   size_t len;
   size_t at;
   int bad;
+  int nul; /* a text or a name holds \u0000 */
   int depth;
 } reader;
 
@@ -699,6 +700,9 @@ static char *readstring(reader *rd) {
           rd->bad = 1;
           return NULL;
         }
+        if (0 == code) {
+          rd->nul = 1;
+        }
         addutf8(&out, (unsigned)code);
         break;
       }
@@ -708,6 +712,10 @@ static char *readstring(reader *rd) {
       }
 
       continue;
+    }
+
+    if (0x20 > (unsigned char)ch) {
+      break;
     }
 
     sek_buf_addch(&out, ch);
@@ -936,9 +944,11 @@ static sek_json *readvalue(reader *rd) {
   return readnumber(rd);
 }
 
-sek_json *sek_json_parse(sek_pool *pool, const char *text) {
+sek_json *sek_json_read(sek_pool *pool, const char *text, int *nul) {
   reader rd;
   sek_json *out;
+
+  *nul = 0;
 
   if (NULL == text) {
     return NULL;
@@ -949,6 +959,7 @@ sek_json *sek_json_parse(sek_pool *pool, const char *text) {
   rd.len = strlen(text);
   rd.at = 0;
   rd.bad = 0;
+  rd.nul = 0;
   rd.depth = 0;
 
   out = readvalue(&rd);
@@ -963,5 +974,13 @@ sek_json *sek_json_parse(sek_pool *pool, const char *text) {
     return NULL;
   }
 
+  *nul = rd.nul;
   return out;
+}
+
+sek_json *sek_json_parse(sek_pool *pool, const char *text) {
+  int nul;
+  sek_json *out = sek_json_read(pool, text, &nul);
+
+  return nul ? NULL : out;
 }

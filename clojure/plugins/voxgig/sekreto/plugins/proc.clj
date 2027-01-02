@@ -11,9 +11,11 @@
 
 (ns voxgig.sekreto.plugins.proc
   (:require [clojure.string :as string]
-            [voxgig.sekreto.core :as core])
-  (:import [java.io ByteArrayOutputStream IOException]
-           [java.nio.charset StandardCharsets]))
+            [voxgig.sekreto.core :as core]
+            [voxgig.sekreto.providers :as providers])
+  (:import [java.io ByteArrayOutputStream File IOException]
+           [java.nio.charset Charset StandardCharsets]
+           [java.util Arrays]))
 
 (defn runcmd
   "Run a child to completion and collect both its streams.
@@ -53,6 +55,30 @@
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
       (throw (core/sekretoerror (str "sekreto: interrupted running " command))))))
+
+(defn- shaped [^bytes raw command]
+  ;; An older JVM writes a child's text in the default encoding.
+  (let [older (and (= \/ File/separatorChar) (> 19 (.feature (Runtime/version))))
+        ^Charset read (if older (Charset/defaultCharset) (providers/written))
+        text (String. raw read)]
+    (when-not (Arrays/equals raw (.getBytes text read))
+      (throw (core/sekretoerror (str "sekreto: cannot run " command
+                                     ": the JVM hands over no text past ASCII"
+                                     " in this locale (use a UTF-8 one)"))))
+    text))
+
+(defn childtext
+  "An argument or a variable of a child, as the text whose bytes the JVM
+  writes as the UTF-8 of `text`. Written by the locale it would hold `?` for
+  a character, and so ask for another secret."
+  [^String text command]
+  (shaped (.getBytes text StandardCharsets/UTF_8) command))
+
+(defn childpath
+  "A path for a child, by the rule of `providers/pathof`."
+  [^String text command]
+  (let [^Charset named (if (providers/ownname? text) (providers/written) StandardCharsets/UTF_8)]
+    (shaped (.getBytes text named) command)))
 
 (defn command
   "A ProcessBuilder for an argument vector."

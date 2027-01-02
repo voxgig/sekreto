@@ -240,7 +240,7 @@ let SIGV4: Subject = { args in
     }
   }
 
-  let signed = sigv4(
+  let signed = try sigv4(
     Signing(
       method: entry.get("method").asstr ?? "",
       url: entry.get("url").asstr ?? "",

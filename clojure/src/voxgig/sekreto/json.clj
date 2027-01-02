@@ -127,6 +127,8 @@
       (cond
         (= \" ch) [(.toString out) (inc at)]
 
+        (> 0x20 (int ch)) (bad (str "control character at " at))
+
         (not= \\ ch) (recur (inc at) (.append out ch))
 
         (<= (.length text) (inc at)) (bad "unterminated string")
@@ -168,13 +170,13 @@
       [(Double/parseDouble span) end]
       (catch NumberFormatException _ (bad (str "bad number [" span "] at " pos))))))
 
-(defn- readarr [^String text pos]
+(defn- readarr [^String text pos depth]
   (let [after (skipws text (inc pos))]
     (if (and (> (.length text) after) (= \] (.charAt text after)))
       [[] (inc after)]
       (loop [at after
              out []]
-        (let [[value next] (readvalue text (skipws text at))
+        (let [[value next] (readvalue text (skipws text at) depth)
               done (skipws text next)]
           (when (<= (.length text) done)
             (bad "unterminated array"))
@@ -183,7 +185,7 @@
             \] [(conj out value) (inc done)]
             (bad (str "expected ',' or ']' at " done))))))))
 
-(defn- readobj [^String text pos]
+(defn- readobj [^String text pos depth]
   (let [after (skipws text (inc pos))]
     (if (and (> (.length text) after) (= \} (.charAt text after)))
       [(omap []) (inc after)]
@@ -194,7 +196,7 @@
           (when (or (<= (.length text) colon) (not= \: (.charAt text colon)))
             (bad (str "expected ':' at " colon)))
 
-          (let [[value after-value] (readvalue text (skipws text (inc colon)))
+          (let [[value after-value] (readvalue text (skipws text (inc colon)) depth)
                 done (skipws text after-value)]
             (when (<= (.length text) done)
               (bad "unterminated object"))
@@ -203,13 +205,19 @@
               \} [(omap (conj pairs [key value])) (inc done)]
               (bad (str "expected ',' or '}' at " done)))))))))
 
-(defn- readvalue [^String text pos]
+;; How many lists and objects may stand one in another. A store's answer
+;; arrives before any trust check, and one without end overflows the stack.
+(def ^:private MAXDEPTH 128)
+
+(defn- readvalue [^String text pos depth]
   (when (<= (.length text) pos)
     (bad "unexpected end"))
+  (when (and (= MAXDEPTH depth) (#{\{ \[} (.charAt text pos)))
+    (bad (str "too deep at " pos)))
 
   (case (.charAt text pos)
-    \{ (readobj text pos)
-    \[ (readarr text pos)
+    \{ (readobj text pos (inc depth))
+    \[ (readarr text pos (inc depth))
     \" (readstr text pos)
     \t (readword text pos "true" true)
     \f (readword text pos "false" false)
@@ -224,7 +232,7 @@
   (if (or (nil? text) (= "" text))
     NONE
     (try
-      (let [[value pos] (readvalue text (skipws text 0))]
+      (let [[value pos] (readvalue text (skipws text 0) 0)]
         (if (> (count text) (skipws text pos)) NONE value))
       (catch Exception _ NONE))))
 

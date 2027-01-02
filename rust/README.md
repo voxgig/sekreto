@@ -4,7 +4,7 @@ The Rust port of [sekreto](../README.md): one interface for secrets,
 wherever they live.
 
 ```sh
-make deps                     # link voxgig/plugin
+make deps                     # fetch the crates, voxgig/plugin among them
 make test                     # the conformance suite, and the plugin seam
 make check-core               # what the core actually links
 ```
@@ -43,7 +43,7 @@ cannot name a plugin, because every plugin crate depends on it:
 ```sh
 $ cargo tree -p voxgig_sekreto --edges normal
 voxgig_sekreto v0.1.0
-└── voxgig_plugin v0.3.0
+└── voxgig_plugin v0.3.0 (https://github.com/voxgig/plugin?tag=rust%2Fv0.3.0#2202a614)
 ```
 
 So a consumer whose chain is `[dotenv, env]` compiles no TLS, no HTTP
@@ -72,10 +72,27 @@ is a `Vec`, not a map, so redaction order is stable.
 
 ## voxgig/plugin, and omni
 
-voxgig/plugin has no crates.io release, so Cargo takes it by path and
-`make deps` makes that path: a gitignored `.plugin/rust` link to whichever
-checkout it found — `$PLUGIN_HOME`, a sibling, or a shallow clone it
-fetches. The library searches nothing; the Makefile does.
+voxgig/plugin has no crates.io release, so Cargo takes it from git by its
+release tag. `Cargo.toml` names the tag once, and every crate here
+inherits it. An application that takes sekreto from git gets plugin the
+same way. One that names plugin itself writes the same line:
+
+```toml
+voxgig_plugin = { git = "https://github.com/voxgig/plugin", tag = "rust/v0.3.0" }
+```
+
+Named in any other way, even by the commit the tag stands for, plugin is
+built a second time, and its types do not meet sekreto's.
+
+No checkout of plugin is read, and `$PLUGIN_HOME` means nothing to this
+port. To try one that is not released yet, tell Cargo on its command line:
+
+```sh
+cargo test --workspace \
+  --config 'patch."https://github.com/voxgig/plugin".voxgig_plugin.path="../../plugin/rust"'
+```
+
+That rewrites plugin's line in `Cargo.lock`, which is not to be committed.
 
 The conformance suite is its own package, `corpus/`, which takes omni as a
 git dependency pinned to omni's `rust/vX.Y.Z` release tag; Cargo fetches

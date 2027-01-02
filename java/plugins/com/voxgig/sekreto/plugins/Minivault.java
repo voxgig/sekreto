@@ -665,7 +665,7 @@ public final class Minivault {
    * the second discarded the first one's secrets.
    */
   static void putnew(String file, VaultFile vault) {
-    Path path = Path.of(file);
+    Path path = Support.pathof(file);
     try {
       spill(path, writefile(vault));
     } catch (FileAlreadyExistsException err) {
@@ -688,13 +688,13 @@ public final class Minivault {
    * exclusive create and the atomic rename: a reader sees one whole vault or the other, never half
    * of one.
    */
-  private static final java.util.concurrent.ConcurrentHashMap<String, Object> LOCKS =
+  private static final java.util.concurrent.ConcurrentHashMap<Object, Object> LOCKS =
       new java.util.concurrent.ConcurrentHashMap<>();
 
   private static Object lockfor(String file) {
-    String key;
+    Object key;
     try {
-      key = Path.of(file).toAbsolutePath().normalize().toString();
+      key = Support.pathof(file).toAbsolutePath().normalize();
     } catch (RuntimeException err) {
       key = file;
     }
@@ -1200,7 +1200,7 @@ public final class Minivault {
     }
 
     private byte[] bytes() {
-      Path path = Path.of(file);
+      Path path = Support.pathof(file);
       try {
         return Files.readAllBytes(path);
       } catch (NoSuchFileException err) {
@@ -1360,11 +1360,12 @@ public final class Minivault {
       for (byte one : random(8)) {
         suffix.append(String.format("%02x", one & 0xff));
       }
-      Path temp = Path.of(file + "." + suffix + ".tmp");
+      Path path = Support.pathof(file);
+      Path temp = Support.pathof(file, "." + suffix + ".tmp");
 
       try {
         spill(temp, writefile(vault));
-        Files.move(temp, Path.of(file), StandardCopyOption.REPLACE_EXISTING);
+        Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
       } catch (IOException err) {
         try {
           Files.deleteIfExists(temp);

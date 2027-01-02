@@ -6,7 +6,7 @@ import time
 from ..addr import checkaddr
 from ..sekreto import SekretoError, flatname
 from ..providers import Provider, _environ, providerplugin
-from .httpjson import fetchjson, tonumber
+from .httpjson import dig, fetchjson, tonumber
 
 
 class GcpsecretsProvider(Provider):
@@ -49,11 +49,11 @@ class GcpsecretsProvider(Provider):
             'GET', url, {'Metadata-Flavor': 'Google'}, None, self.opts.get('refuse')
         )
 
-        got = (body or {}).get('access_token')
+        got = dig(body, 'access_token')
         if 200 != status or not got:
             raise SekretoError('sekreto: gcp: no token and metadata server did not answer')
 
-        expires = tonumber((body or {}).get('expires_in'))
+        expires = tonumber(dig(body, 'expires_in'))
         self.renewat = time.time() + max(expires - 60, 1) if 0 < expires else float('inf')
 
         return str(got)
@@ -83,7 +83,7 @@ class GcpsecretsProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: gcp error: ' + str(status) + ': ' + url)
 
-        data = ((body or {}).get('payload') or {}).get('data')
+        data = dig(body, 'payload', 'data')
         if not isinstance(data, str):
             return None
 

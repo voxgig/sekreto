@@ -521,6 +521,35 @@ void main(List<String> args) {
     });
   });
 
+  // Options can hold a number that JSON has no text for. An infinite kv is
+  // no version, and NaN is none given, as the address asked shows.
+  testcase('an infinite kv is no version', () {
+    const unsupported = 'sekreto: hashicorp: unsupported kv version: ';
+    final cases = {
+      double.infinity: '${unsupported}Infinity',
+      double.negativeInfinity: '$unsupported-Infinity',
+      double.nan: 'asked http://127.0.0.1:1/v1/secret/data/api',
+    };
+
+    cases.forEach((held, want) {
+      final read = specof({
+        'kind': 'hashicorp',
+        'addr': 'http://127.0.0.1:1',
+        'token': 't',
+        'kv': held,
+      });
+
+      eq(
+        want,
+        refusal(() => sekreto(
+              [read],
+              plugins: [hashicorp],
+              refuse: (method, url) => SekretoError('asked $url'),
+            ).get('api.token')),
+      );
+    });
+  });
+
   // ...and any other error is not sekreto's to rewrite: it surfaces as the
   // host reports it, naming the instance and the cause.
   testcase("any other error raised in define is the host's report of it", () {
@@ -745,6 +774,39 @@ void main(List<String> args) {
       'plugins/secretspec.dart',
       'plugins/sigv4.dart',
     ], under(loaded, 'plugins'), 'the full set pulls in every plugin file');
+  });
+
+  // Texts that JSON.parse refuses, and texts that it reads, each with what
+  // it holds under `a`.
+  testcase('a text is read as JSON.parse reads it', () {
+    const refused = [
+      '{"a":1} x', '{"a":1}{"a":2}', '{"a":1}}', '{"a":1},', '1 2', '[1]]', 'truex', 'nullx',
+      '{"a":1 "b":2}', '[1 2]', '{"a":1]', '[1}', '{"a":1,}', '[1,]', '{,"a":1}', '[,1]',
+      '{"a":1,,"b":2}', '[1,,2]', '{"a"}', '{"a" 1}', '{"a"=1}', '{"a":}', '{"a"::1}', '{a:1}',
+      "{'a':1}", "'a'", 'tru', 'True', 'undefined', '"\\q"', '"\\\'"', '"\\x41"', '"\\U0041"',
+      '"\\0"', '"\\\n"', '/* c */{"a":1}', '{"a":1/* c */}', '{"a":1}//c', '{"a":1//c\n}',
+      '#c\n{"a":1}', '"x\u0001y"', '"x\ty"', '"x\ny"', '"x\ry"', '"x\u001fy"', '"x\u0000y"',
+      '{"x\ty":1}', '[\f1]', '[\v1]', '[\u00001]', '[\u001c1]', '[\u00851]', '[\u00a01]',
+      '[\u16801]', '[\u20001]', '[\u20281]', '[\u202f1]', '[\u205f1]', '[\u30001]', '\f1', '1\f',
+      '1\u0000', '{"a":"b', '{"a":"b"', '{"a":', '{"a"', '{"a', '{', '[1', '[', '"a', '"a\\',
+      '"a\\u00', '', ' ',
+    ];
+    const read = [
+      (' \t\r\n{ "b" : [ ] , "c" : [ 1 , 2 ] , "a" : "x" } \t\r\n', 'x'),
+      ('{"b":{},"c":null,"d":true,"e":false,"f":-0.5e+1,"a":"x"}', 'x'),
+      ('{"a":"\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC"}', '"\\/\b\f\n\r\tA\u00e9\u20ac'),
+      ('{"a":"\\\\q"}', '\\q'), ('{"a":"// \\"/* \\\\"}', '// "/* \\'),
+      ('{"a":"\u007f\u0085\u2028"}', '\u007f\u0085\u2028'), ('{"a":"x","a":"y"}', 'y'),
+      ('{"a":"x","b":1,"a":{"a":"z"},"a":"y"}', 'y'), ('{"":"x","a":"y"}', 'y'),
+    ];
+
+    for (final text in refused) {
+      ok('${jsonquote(text)} was read', null == jsonparse(text));
+    }
+
+    for (final (text, want) in read) {
+      eq(want, jsonparse(text).asobj?['a'].asstr, text);
+    }
   });
 
   testcase('an expiry is read as Number() reads it', () {

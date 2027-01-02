@@ -4,11 +4,13 @@
 # redirects and ignoring proxies; and the small helpers every store client
 # needs. A port of typescript/plugins/httpjson.ts.
 
+import http.client
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from ..addr import splitaddr
 from ..sekreto import SekretoError, readjson
 
 
@@ -26,6 +28,8 @@ _HTTP_TIMEOUT = 10
 # it is parsed. This runs on an application's startup path, so the failure is
 # the application never starting.
 _HTTP_MAXBODY = 8 * 1024 * 1024
+
+_LENGTH = re.compile(r'[ \t]*[0-9]+[ \t]*\Z')
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -48,6 +52,47 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
+def headervalue(name, value, url):
+    """A header's value as it is sent, without the blanks at its ends. Refused
+    where it is not printable ASCII: http.client sends past it as Latin-1, and
+    its own refusal quotes the value.
+
+    Internal: the port's own tool sends its token so."""
+    text = value.decode('latin-1') if isinstance(value, bytes) else str(value)
+    sent = text.strip('\t\n\r ')
+    if re.search(r'[^\t -~]', sent):
+        raise SekretoError(
+            'sekreto: cannot send the ' + name + ' header to ' + url.split('?')[0]
+            + ': it holds a character that no header can carry')
+    return sent
+
+
+def _framed(response):
+    """Whether the body that was read is the one its head names. http.client
+    takes a sign and underscores in a length, the first of two, and a body
+    that broke off."""
+    lengths = response.headers.get_all('content-length')
+    if lengths is None:
+        return True
+    return (1 == len(lengths)
+            and 'transfer-encoding' not in response.headers
+            and _LENGTH.match(lengths[0]) is not None
+            and 0 == response.length)
+
+
+def _roundtrip(request):
+    """The status of one exchange, its raw body, and whether that is whole."""
+    try:
+        # No redirects (a followed one carries X-Vault-Token to the target,
+        # which checkaddr cannot see) and a bounded wait (an accepted-but-
+        # silent endpoint must not hang the caller forever). A 3xx surfaces
+        # as an HTTPError below and is treated as a store error.
+        with _opener.open(request, timeout=_HTTP_TIMEOUT) as response:
+            return response.status, response.read(_HTTP_MAXBODY + 1), _framed(response)
+    except urllib.error.HTTPError as err:
+        return err.code, err.read(_HTTP_MAXBODY + 1), _framed(err.fp)
+
+
 def fetchjson(method, url, headers, body=None, refuse=None):
     """One JSON round-trip, returning (status, parsed-json-or-None).
 
@@ -62,24 +107,31 @@ def fetchjson(method, url, headers, body=None, refuse=None):
     if refused is not None:
         raise refused
 
+    splitaddr(url.split('?')[0])
+
     data = None if body is None else body.encode('utf8')
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        request = urllib.request.Request(url, data=data, method=method)
+    except ValueError:
+        raise SekretoError(
+            'sekreto: not a valid http(s) address: ' + url.split('?')[0]) from None
+
+    for name, value in headers.items():
+        request.add_header(name, headervalue(name, value, url))
 
     try:
-        # No redirects (a followed one carries X-Vault-Token to the target,
-        # which checkaddr cannot see) and a bounded wait (an accepted-but-
-        # silent endpoint must not hang the caller forever). A 3xx surfaces
-        # as an HTTPError below and is treated as a store error.
-        with _opener.open(request, timeout=_HTTP_TIMEOUT) as response:
-            status = response.status
-            raw = response.read(_HTTP_MAXBODY + 1)
-    except urllib.error.HTTPError as err:
-        status = err.code
-        raw = err.read(_HTTP_MAXBODY + 1)
-    except urllib.error.URLError as err:
+        status, raw, whole = _roundtrip(request)
+    except OSError as err:
+        # A URLError only for what fails while the request is sent: a silent
+        # store or a dropped connection raises the system's own error.
+        why = err.reason if isinstance(err, urllib.error.URLError) else err
+        raise SekretoError('sekreto: cannot reach ' + url.split('?')[0] + ': ' + str(why))
+    except (http.client.HTTPException, ValueError) as err:
+        # Named, never quoted: these repeat what was sent or answered, and
+        # that may be a token or a secret.
         raise SekretoError(
-            'sekreto: cannot reach ' + url.split('?')[0] + ': ' + str(err.reason)
-        )
+            'sekreto: cannot reach ' + url.split('?')[0] + ': ' + type(err).__name__
+        ) from None
 
     # One byte over the bound is enough to know it was exceeded. An endless
     # body is a store that could not answer, so this raises rather than
@@ -87,6 +139,8 @@ def fetchjson(method, url, headers, body=None, refuse=None):
     # an attacker's cue.
     if _HTTP_MAXBODY < len(raw):
         raise SekretoError('sekreto: oversized response from ' + url.split('?')[0])
+    if not whole:
+        raise SekretoError('sekreto: malformed response from ' + url.split('?')[0])
 
     text = raw.decode('utf8', 'replace')
 
@@ -100,6 +154,14 @@ def fetchjson(method, url, headers, body=None, refuse=None):
         if 200 == status:
             raise SekretoError('sekreto: malformed response from ' + url.split('?')[0])
         return status, None
+
+
+def dig(value, *keys):
+    """What an answer holds under the keys, one object in another. None
+    where a step is no object, as in an answer of another shape."""
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
 
 
 def urlpart(text):

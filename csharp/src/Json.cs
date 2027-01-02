@@ -41,8 +41,9 @@ namespace Voxgig.Sekreto
                 value = Convert(doc.RootElement);
                 return true;
             }
-            catch (JsonException)
+            catch (Exception err) when (err is JsonException || err is InvalidOperationException)
             {
+                // The second is for half of a surrogate pair, which no text here holds.
                 return false;
             }
         }

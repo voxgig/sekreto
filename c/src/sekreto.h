@@ -159,7 +159,9 @@ struct sek_json {
 
 /* Parse JSON text. Returns NULL when the text is not JSON - which is a
  * different answer from a parsed literal `null`, and fetchjson needs the
- * difference: only the first means the store could not answer. */
+ * difference: only the first means the store could not answer. NULL as
+ * well where a text or a name in it holds `\u0000`, as no C text can, and
+ * the piece in front of it is another secret or another name. */
 sek_json *sek_json_parse(sek_pool *pool, const char *text);
 
 sek_json *sek_json_null(sek_pool *pool);
@@ -423,6 +425,11 @@ char *sek_safeaddr(sek_pool *pool, const char *addr);
  * never with a platform URL type: twelve parsers disagree about malformed
  * input, and a check that answers differently per port is not a check. */
 sek_err sek_checkaddr(sek_pool *pool, const char *addr);
+
+/* The host in lower case, brackets and all, and the port: the scheme's own
+ * where the address names none. Refuses all that sek_checkaddr does but
+ * plaintext, for the metadata servers that are asked over http. */
+sek_err sek_splitaddr(sek_pool *pool, const char *addr, char **host, int *port);
 
 /* ---- sekreto ------------------------------------------------------- */
 

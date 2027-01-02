@@ -243,6 +243,12 @@ port_ready() {
 # exit non-zero, and only one of them is a bug. `WHY='unknown secret'`
 # says the CLI ran out of providers - what a miss looks like from
 # outside - where a store error says something else entirely.
+#
+# LIMIT, when set, is how many seconds the run may take, on a machine that
+# has `timeout`: a port that never ends then fails its check.
+#
+# HIDE, when set, is a second text that the output may not hold, such as
+# the token that a store takes.
 check() {
   local lang=$1 source=$2 expect=$3
   shift 3
@@ -271,7 +277,11 @@ check() {
   # exact-match on stdout no longer sees stderr at all.
   local out err rc
   local errfile="$RUNDIR/.stderr"
-  out=$(cd "$RUNDIR" && env -i \
+  local limit=
+  if [ -n "${LIMIT:-}" ] && command -v timeout >/dev/null; then
+    limit="timeout -k 1 $LIMIT"
+  fi
+  out=$(cd "$RUNDIR" && $limit env -i \
     PATH="$PATH" HOME="$HOME" \
     JAVA_HOME="${JAVA_HOME:-}" DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
@@ -286,7 +296,7 @@ check() {
   # Printing the secret is a failure whatever else the run did. Checked
   # before the outcome, so neither branch can forget it.
   local leaked=0
-  if printf '%s\n%s\n' "$out" "$err" | grep -qF "$TOKEN"; then
+  if printf '%s\n%s\n' "$out" "$err" | grep -qF -e "$TOKEN" ${HIDE:+-e "$HIDE"}; then
     leaked=1
   fi
 

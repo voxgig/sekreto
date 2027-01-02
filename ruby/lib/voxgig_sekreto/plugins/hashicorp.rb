@@ -27,23 +27,32 @@ module VoxgigSekreto
   # store could not answer at all.
   class HashicorpProvider
     # The KV version a spec names. None given is 2, as are JavaScript's
-    # other falsy values, which Ruby holds true: 0 and an empty text. Of
-    # the rest the numbers 1 and 2 alone are versions.
+    # other falsy values, which Ruby holds true: 0, NaN and an empty text.
+    # Of the rest the numbers 1 and 2 alone are versions.
     def self.kvof(given)
       isnum = given.is_a?(Integer) || given.is_a?(Float)
+      isnan = given.is_a?(Float) && given.nan?
 
-      return 2 if given.nil? || false == given || '' == given || (isnum && given.zero?)
+      return 2 if given.nil? || false == given || '' == given || isnan || (isnum && given.zero?)
       return given.to_i if isnum && [1, 2].include?(given)
 
       # A version typo like kv: 3 must not quietly behave as v2 and turn
       # its 404s into misses; there is nothing safe to assume it meant.
-      text = if given.is_a?(String) then given
-             elsif given.is_a?(Float) && given.finite? && given == given.to_i then given.to_i.to_s
-             else JSON.generate(given)
-             end
-
-      raise SekretoError, 'sekreto: hashicorp: unsupported kv version: ' + text
+      raise SekretoError, 'sekreto: hashicorp: unsupported kv version: ' + kvtext(given)
     end
+
+    # A kv in words. What JSON has no text for is named by its class, as an
+    # object's own text holds its address.
+    def self.kvtext(given)
+      return given.to_s if given.is_a?(Float) && given.infinite?
+      return given.to_i.to_s if given.is_a?(Float) && given == given.to_i
+
+      text = JSON.generate(given, strict: true)
+      given.is_a?(String) ? given : text
+    rescue JSON::JSONError
+      given.class.name || 'Object'
+    end
+    private_class_method :kvtext
 
     def initialize(addr, token, options = nil)
       opts = options || {}
@@ -79,7 +88,7 @@ module VoxgigSekreto
                if jwt.nil?
                  file = @auth['jwtfile'] || '/var/run/secrets/kubernetes.io/serviceaccount/token'
                  jwt = begin
-                   File.read(file, encoding: 'UTF-8').strip
+                   VoxgigSekreto.filetext(file).strip
                  rescue StandardError
                    raise SekretoError, 'sekreto: hashicorp: cannot read jwt file ' + file
                  end

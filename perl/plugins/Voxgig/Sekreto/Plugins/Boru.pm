@@ -58,10 +58,13 @@ our @EXPORT_OK = qw(boru);
         my $alias = $self->{namespace} ? $self->{namespace} . ':' . $name : $name;
 
         # BORU_HOME is set for the child only, then restored.
-        local $ENV{BORU_HOME} = $self->{home} if $self->{home};
+        local $ENV{BORU_HOME} = Voxgig::Sekreto::Providers::systempath( $self->{home} )
+          if $self->{home};
 
         my ( $out, $err, $status ) = Voxgig::Sekreto::Plugins::Proc::runcmd(
-            $self->{command}, 'vault', 'get', '--reveal', $alias );
+            Voxgig::Sekreto::Providers::systempath( $self->{command} ),
+            'vault', 'get', '--reveal', Voxgig::Sekreto::Providers::systembytes($alias)
+        );
 
         if ( 0 == $status ) {
             # boru prints the value and one newline, and nothing else.

@@ -92,14 +92,18 @@ const Aws = struct {
             .ok => {},
         }
 
-        const url = try std.fmt.allocPrint(alloc, "{s}/", .{httpjson.trimslash(addr)});
+        const withslash = try std.fmt.allocPrint(alloc, "{s}/", .{httpjson.trimslash(addr)});
+        const url = switch (try sigv4.plainaddr(alloc, withslash)) {
+            .err => |message| return .{ .err = message },
+            .ok => |plain| plain,
+        };
 
         const unsigned = [_]sigv4.Pair{
             .{ .name = "content-type", .value = "application/x-amz-json-1.1" },
             .{ .name = "x-amz-target", .value = target },
         };
 
-        const signed = try sigv4.sign(alloc, .{
+        const signed = switch (try sigv4.sign(alloc, .{
             .method = "POST",
             .url = url,
             .headers = &unsigned,
@@ -110,7 +114,10 @@ const Aws = struct {
             .secret = credentials.secret,
             .session = credentials.session,
             .datetime = try awsnow(alloc, self.config.io),
-        });
+        })) {
+            .err => |message| return .{ .err = message },
+            .ok => |got| got,
+        };
 
         var headers: std.ArrayList(httpjson.Header) = .empty;
         for (unsigned) |header| {
@@ -199,7 +206,7 @@ pub const AwsSecretsProvider = struct {
                 return .{ .err = try sekreto.fail(alloc, "sekreto: aws secretsmanager: undecodable secret", .{}) } };
         };
 
-        const parsed = std.json.parseFromSlice(std.json.Value, alloc, text, .{}) catch {
+        const parsed = std.json.parseFromSlice(std.json.Value, alloc, text, httpjson.JSONREAD) catch {
             // A plain-string secret is the whole value; it has no named
             // fields.
             return .{ .ok = if (std.mem.eql(u8, "value", ref.field)) text else null };

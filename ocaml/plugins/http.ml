@@ -64,30 +64,17 @@ let unreachable (url : string) (why : string) : 'a =
   fail ("sekreto: cannot reach " ^ bare url ^ ": " ^ why)
 
 let split (url : string) : target =
-  let rest, tls, defaultport =
-    if String.starts_with ~prefix:"https://" url then
-      (String.sub url 8 (String.length url - 8), true, 443)
-    else if String.starts_with ~prefix:"http://" url then
-      (String.sub url 7 (String.length url - 7), false, 80)
-    else fail ("sekreto: not an http url: " ^ bare url)
-  in
+  let hostpart, port = Provider.splitaddr (bare url) in
+  let tls = String.starts_with ~prefix:"https://" url in
 
-  let authority, path =
-    match String.index_opt rest '/' with
-    | Some at -> (String.sub rest 0 at, String.sub rest at (String.length rest - at))
-    | None -> (rest, "/")
-  in
-
-  (* rindex, so that an IPv6 literal's own colons are not mistaken for a
-     port separator when one is present. *)
-  let hostpart, port =
-    match String.rindex_opt authority ':' with
-    | Some at
-      when at + 1 < String.length authority
-           && not (String.ends_with ~suffix:"]" authority) ->
-      let text = String.sub authority (at + 1) (String.length authority - at - 1) in
-      (String.sub authority 0 at, match int_of_string_opt text with Some p -> p | None -> defaultport)
-    | _ -> (authority, defaultport)
+  let path =
+    let from = if tls then 8 else 7 in
+    let rest = List.hd (String.split_on_char '#' url) in
+    let rest = String.sub rest from (String.length rest - from) in
+    match splitfirst rest "/?" with
+    | Some at when '/' = rest.[at] -> String.sub rest at (String.length rest - at)
+    | Some at -> "/" ^ String.sub rest at (String.length rest - at)
+    | None -> "/"
   in
 
   let stripped =
@@ -219,6 +206,22 @@ let findbytes (hay : string) (needle : string) : int option =
    fall inside a multibyte character, so a secret with any non-ASCII
    character in it would otherwise be cut in half. *)
 let dechunk (raw : string) : string option =
+  (* Hex digits and nothing else. `int_of_string` takes underscores, and
+     wraps a size past the largest int, which comes back negative. *)
+  let chunksize text =
+    let digit ch = match ch with
+      | '0' .. '9' -> Some (Char.code ch - Char.code '0')
+      | 'a' .. 'f' -> Some (Char.code ch - Char.code 'a' + 10)
+      | 'A' .. 'F' -> Some (Char.code ch - Char.code 'A' + 10)
+      | _ -> None
+    in
+    let add sofar ch = match sofar, digit ch with
+      | Some size, Some value when size <= (max_int - value) / 16 -> Some (size * 16 + value)
+      | _ -> None
+    in
+    if "" = text then None else Seq.fold_left add (Some 0) (String.to_seq text)
+  in
+
   let out = Buffer.create (String.length raw) in
   let len = String.length raw in
 
@@ -238,12 +241,12 @@ let dechunk (raw : string) : string option =
         | None -> header
         | Some at -> String.sub header 0 at
       in
-      (match int_of_string_opt ("0x" ^ trim head) with
+      (match chunksize (trim head) with
       | None -> None
       | Some 0 -> Some (Buffer.contents out)
       | Some size ->
         let body = mark + 2 in
-        if body + size > len then None
+        if size > len - body then None
         else begin
           Buffer.add_string out (String.sub raw body size);
           walk (body + size + 2)
@@ -252,12 +255,46 @@ let dechunk (raw : string) : string option =
 
   walk 0
 
+(* The status of `HTTP/1.1 200 OK`. `int_of_string` alone would take a sign,
+   a radix and underscores. *)
+let statusof (line : string) : int option =
+  match String.split_on_char ' ' line with
+  | ("HTTP/1.1" | "HTTP/1.0") :: code :: _
+    when 3 = String.length code && String.for_all (fun ch -> '0' <= ch && ch <= '9') code ->
+    Some (int_of_string code)
+  | _ -> None
+
+(* The body up to its length, or None where that is not digits alone, or is
+   more than has come. *)
+let sized (raw : string) (length : string) : string option =
+  let digits = trim length in
+  if "" = digits || not (String.for_all (fun ch -> '0' <= ch && ch <= '9') digits) then None
+  else
+    match int_of_string_opt digits with
+    | Some size when size <= String.length raw -> Some (String.sub raw 0 size)
+    | _ -> None
+
+(* A header's value as it is sent, without the blanks at its ends. Refused
+   where it is not printable ASCII. *)
+let headervalue (url : string) (name : string) (value : string) : string =
+  let blank ch = '\t' = ch || '\n' = ch || '\r' = ch || ' ' = ch in
+  let rec first at = if at < String.length value && blank value.[at] then first (at + 1) else at in
+  let from = first 0 in
+  let rec last at = if from < at && blank value.[at - 1] then last (at - 1) else at in
+  let sent = String.sub value from (last (String.length value) - from) in
+  if String.for_all (fun ch -> '\t' = ch || (' ' <= ch && ch <= '~')) sent then sent
+  else
+    fail
+      ("sekreto: cannot send the " ^ name ^ " header to " ^ bare url
+     ^ ": it holds a character that no header can carry")
+
 (* One HTTP exchange: any method, a set of headers, an optional body. A
    non-2xx status is answered, not raised: a 404 from a vault means "no such
    secret", which is a miss rather than a failure. *)
 let request (meth : string) (url : string) (headers : (string * string) list)
     (body : string option) : response =
   let target = split url in
+  let headers = List.map (fun (name, value) -> (name, headervalue url name value)) headers in
   let fd = connect target url in
 
   let chan =
@@ -333,35 +370,37 @@ let request (meth : string) (url : string) (headers : (string * string) list)
     let rawbody = String.sub raw (split_at + 4) (String.length raw - split_at - 4) in
 
     let lines = String.split_on_char '\n' head in
-    let statusline = match lines with first :: _ -> first | [] -> "" in
 
     let status =
-      match String.split_on_char ' ' (String.trim statusline) with
-      | _ :: code :: _ -> ( match int_of_string_opt code with Some value -> value | None -> -1)
-      | _ -> -1
+      let stop = Option.value (findbytes head "\r\n") ~default:split_at in
+      match statusof (String.sub head 0 stop) with
+      | Some status -> status
+      | None -> fail ("sekreto: malformed response from " ^ bare url)
     in
 
-    if -1 = status then fail ("sekreto: malformed response from " ^ bare url);
-
-    let chunked =
-      List.exists
+    let valuesof name =
+      List.filter_map
         (fun line ->
           match String.index_opt line ':' with
-          | None -> false
-          | Some at ->
-            let name = String.lowercase_ascii (trim (String.sub line 0 at)) in
-            let value = String.lowercase_ascii (String.sub line (at + 1) (String.length line - at - 1)) in
-            "transfer-encoding" = name
-            && None <> findsub value "chunked")
+          | Some at when name = String.lowercase_ascii (trim (String.sub line 0 at)) ->
+            Some (String.lowercase_ascii (String.sub line (at + 1) (String.length line - at - 1)))
+          | _ -> None)
         (match lines with _ :: rest -> rest | [] -> [])
     in
 
+    let framed =
+      match valuesof "content-length", valuesof "transfer-encoding" with
+      | [], encodings when List.exists (fun value -> None <> findsub value "chunked") encodings ->
+        dechunk rawbody
+      | [], _ -> Some rawbody
+      | [ length ], [] -> sized rawbody length
+      | _ -> None
+    in
+
     let text =
-      if chunked then
-        match dechunk rawbody with
-        | Some value -> value
-        | None -> fail ("sekreto: malformed response from " ^ bare url)
-      else rawbody
+      match framed with
+      | Some value -> value
+      | None -> fail ("sekreto: malformed response from " ^ bare url)
     in
 
     { status; body = text }

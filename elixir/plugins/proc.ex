@@ -37,9 +37,12 @@ defmodule Sekreto.Plugins.Proc do
   The arguments go through `$0` and `$@`, so nothing is ever parsed by the
   shell, and the redirect target arrives in the environment rather than
   spliced into the script text.
+
+  An argument arrives as the bytes it is. The program and a variable go
+  through the VM's own encoding, and so through `written`.
   """
   def runcmd(command, args, env \\ []) do
-    exe = System.find_executable(command)
+    exe = System.find_executable(written(command))
 
     if nil == exe do
       raise Error, message: "sekreto: cannot run " <> command <> ": no such file or directory"
@@ -55,8 +58,8 @@ defmodule Sekreto.Plugins.Proc do
 
     try do
       {out, status} =
-        System.cmd("/bin/sh", ["-c", script, exe | args],
-          env: [{"SEKRETO_STDERR_FILE", errfile} | env],
+        System.cmd("/bin/sh", ["-c", script, bytes(exe) | args],
+          env: Enum.map([{"SEKRETO_STDERR_FILE", errfile} | env], &variable/1),
           stderr_to_stdout: false
         )
 
@@ -73,5 +76,25 @@ defmodule Sekreto.Plugins.Proc do
     after
       File.rm(errfile)
     end
+  end
+
+  defp variable({name, value}), do: {name, written(value)}
+
+  # Without a UTF-8 locale the VM writes a name a character to a byte. There
+  # the UTF-8 bytes of a text go as the text of those characters, but for a
+  # file that is there by the name as the VM writes it, and not by the other.
+  defp written(text) do
+    own = bytes(text)
+
+    if own == text or (is_binary(own) and not File.exists?(text) and File.exists?(own)),
+      do: text,
+      else: :unicode.characters_to_binary(text, :latin1, :utf8)
+  end
+
+  # The bytes that the VM read a text from, or would write it as.
+  defp bytes(text) do
+    if :latin1 == :file.native_name_encoding(),
+      do: :unicode.characters_to_binary(text, :utf8, :latin1),
+      else: text
   end
 end

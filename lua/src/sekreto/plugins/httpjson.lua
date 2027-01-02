@@ -34,77 +34,99 @@ M.MAXBODY = 8 * 1024 * 1024
 
 --- Split a URL into the pieces a request needs.
 ---
---- IPv6 is why the port is found by searching BACKWARDS for `:`: a
---- literal's own colons would otherwise be read as one. The BARE host
---- (brackets stripped) is what is dialled and what the certificate is
---- checked against; the BRACKETED form is what goes in `Host:`.
+--- The BARE host (brackets stripped) is what is dialled and what the
+--- certificate is checked against; the BRACKETED form is what goes in
+--- `Host:`.
 function M.split(url)
-  local scheme, rest
+  local host, port = addr.splitaddr(addr.bare(url))
 
-  if 'https://' == url:sub(1, 8) then
-    scheme, rest = 'https', url:sub(9)
-  elseif 'http://' == url:sub(1, 7) then
-    scheme, rest = 'http', url:sub(8)
-  else
-    err.fail('sekreto: not an http(s) address: ' .. addr.safeaddr(url))
-  end
-
+  local tls = 'https://' == url:sub(1, 8)
+  local rest = url:sub(tls and 9 or 8)
   local stop = rest:find('[/?#]')
-  local authority = stop and rest:sub(1, stop - 1) or rest
   local target = stop and rest:sub(stop) or '/'
 
   if '?' == target:sub(1, 1) or '#' == target:sub(1, 1) then
     target = '/' .. target
   end
 
-  local host = authority
-  local port = ('https' == scheme) and 443 or 80
-  local explicit = false
-
-  if '[' == authority:sub(1, 1) then
-    local close = authority:find(']', 1, true)
-    if nil == close then
-      err.fail('sekreto: not a valid http(s) address: ' .. addr.safeaddr(url))
-    end
-    host = authority:sub(2, close - 1)
-    local after = authority:sub(close + 1)
-    if ':' == after:sub(1, 1) then
-      port = tonumber(after:sub(2)) or port
-      explicit = true
-    end
-  else
-    local colon = authority:match('.*()%:')
-    if nil ~= colon then
-      local maybe = tonumber(authority:sub(colon + 1))
-      if nil ~= maybe then
-        host = authority:sub(1, colon - 1)
-        port = maybe
-        explicit = true
-      end
-    end
-  end
-
   -- A default port stays implicit in `Host:`. A SigV4 signature covers
   -- the host header, and `Host: x:443` is not what was signed.
-  local hostheader = authority
-  if explicit and (('https' == scheme and 443 == port) or
-    ('http' == scheme and 80 == port))
-  then
-    hostheader = ('[' == authority:sub(1, 1)) and ('[' .. host .. ']') or host
+  local hostheader = host
+  if port ~= (tls and 443 or 80) then
+    hostheader = host .. ':' .. port
   end
 
   return {
-    scheme = scheme,
-    host = host,
+    scheme = tls and 'https' or 'http',
+    host = host:match('^%[(.*)%]$') or host,
     port = port,
     hostheader = hostheader,
     target = target,
-    tls = 'https' == scheme,
+    tls = tls,
   }
 end
 
 local function lowerascii(text)
   return (text:gsub('[A-Z]', function(ch) return string.char(ch:byte() + 32) end))
+end
+
+--- Join a chunked body back together, or nil where its chunks do not add
+--- up: a hex size (any `;` extension dropped), CRLF, that many BYTES, CRLF,
+--- until a size of zero.
+---
+--- Bytes are sliced, never characters: a chunk boundary may fall inside a
+--- multibyte character, and a secret with any non-ASCII in it would
+--- otherwise be mangled.
+local function dechunk(raw)
+  local parts = {}
+  local at = 1
+
+  while true do
+    local stop = raw:find('\r\n', at, true)
+    if nil == stop then
+      return nil
+    end
+
+    local sizeline = raw:sub(at, stop - 1):gsub(';.*$', '')
+    local digits = sizeline:match('^[ \t]*(%x+)[ \t]*$')
+    if nil == digits then
+      return nil
+    end
+
+    -- `tonumber` wraps past 64 bits, and a size that came back negative
+    -- would send `at` backwards, to be read again without end.
+    digits = digits:gsub('^0+', '')
+    if 15 < #digits then
+      return nil
+    end
+
+    local size = tonumber(digits, 16) or 0
+    if 0 == size then
+      return table.concat(parts)
+    end
+    if #raw < stop + 1 + size then
+      return nil
+    end
+
+    parts[#parts + 1] = raw:sub(stop + 2, stop + 1 + size)
+    at = stop + 2 + size + 2
+  end
+end
+
+--- A header's value as it is sent, without the blanks at its ends. Refused
+--- where it is not printable ASCII.
+local function headervalue(name, value, url)
+  -- In two steps: one pattern for both ends is quadratic in a run of blanks.
+  local text = tostring(value)
+  local from = text:find('[^\t\n\r ]')
+  local sent = from and text:sub(from):match('^.*[^\t\n\r ]') or ''
+
+  if sent:find('[^\t -~]') then
+    err.fail('sekreto: cannot send the ' .. name .. ' header to ' .. addr.bare(url) ..
+      ': it holds a character that no header can carry')
+  end
+
+  return sent
 end
 
 --- One HTTP exchange. Returns {status, headers, body}, or nil plus the
@@ -123,7 +145,7 @@ function M.request(method, url, headers, body)
   }
 
   for _, pair in ipairs(headers or {}) do
-    lines[#lines + 1] = pair[1] .. ': ' .. pair[2] .. '\r\n'
+    lines[#lines + 1] = pair[1] .. ': ' .. headervalue(pair[1], pair[2], url) .. '\r\n'
   end
 
   if nil ~= body then
@@ -152,58 +174,46 @@ function M.request(method, url, headers, body)
   local head = raw:sub(1, mark - 1)
   local rest = raw:sub(mark + 4)
 
-  local first = head:match('^([^\r\n]*)')
-  local status = tonumber(first:match('^%S+%s+(%d+)') or '')
+  local first = (head .. '\r\n'):match('^(.-)\r\n')
+  local status = tonumber((first .. ' '):match('^HTTP/1%.[01] ([0-9][0-9][0-9]) ') or '')
   if nil == status then
     return nil, 'the store answered with no status'
   end
 
   local answerheaders = {}
+  local lengths = 0
   for line in head:gmatch('\r\n([^\r\n]+)') do
     local name, value = line:match('^([^:]+):%s*(.*)$')
     if nil ~= name then
-      answerheaders[lowerascii(name)] = value
+      name = lowerascii(name)
+      answerheaders[name] = value
+      lengths = lengths + ('content-length' == name and 1 or 0)
     end
   end
 
-  local encoding = lowerascii(answerheaders['transfer-encoding'] or '')
+  -- An answer cut at the bound is the caller's to refuse, by its size.
+  if M.MAXBODY < #raw then
+    return { status = status, headers = answerheaders, body = '', raw = #raw }
+  end
 
-  if nil ~= encoding:find('chunked', 1, true) then
-    -- Bytes are sliced, never characters: a chunk boundary may fall
-    -- inside a multibyte character, and a secret with any non-ASCII in it
-    -- would otherwise be mangled.
-    local parts = {}
-    local at = 1
+  local encoding = answerheaders['transfer-encoding']
 
-    while true do
-      local stop = rest:find('\r\n', at, true)
-      if nil == stop then
-        break
-      end
-
-      local sizeline = rest:sub(at, stop - 1)
-      local semi = sizeline:find(';', 1, true)
-      if nil ~= semi then
-        sizeline = sizeline:sub(1, semi - 1)
-      end
-
-      local size = tonumber(sizeline, 16)
-      if nil == size then
-        return nil, 'the store answered with a malformed chunk'
-      end
-      if 0 == size then
-        break
-      end
-
-      parts[#parts + 1] = rest:sub(stop + 2, stop + 1 + size)
-      at = stop + 2 + size + 2
+  if 0 < lengths then
+    -- `tonumber` takes a sign, a radix and an exponent, and no body holds a
+    -- length of more than fifteen digits.
+    local digits = answerheaders['content-length']:match('^([0-9]+)[ \t]*$')
+    if 1 < lengths or nil ~= encoding or nil == digits then
+      return nil, 'the store answered with a malformed length'
     end
-
-    rest = table.concat(parts)
-  else
-    local length = tonumber(answerheaders['content-length'] or '')
-    if nil ~= length then
-      rest = rest:sub(1, length)
+    digits = '0' .. digits:gsub('^0+', '')
+    if 16 < #digits or #rest < tonumber(digits) then
+      return nil, 'the store answered with a part of its body'
+    end
+    rest = rest:sub(1, tonumber(digits))
+  elseif nil ~= lowerascii(encoding or ''):find('chunked', 1, true) then
+    rest = dechunk(rest)
+    if nil == rest then
+      return nil, 'the store answered with a malformed chunk'
     end
   end
 

@@ -67,7 +67,7 @@ local function awscall(region, keyid, secret, session, useaddr, service, target,
   local address = first(useaddr, 'https://' .. service .. '.' .. auth.region .. suffix)
   addr.checkaddr(address)
 
-  local url = trimslash(address) .. '/'
+  local url = sigv4.plainaddr(trimslash(address) .. '/')
 
   local extras = {
     { 'content-type', 'application/x-amz-json-1.1' },

@@ -15,14 +15,18 @@
 
 (ns voxgig.sekreto.plugins.httpjson
   (:require [clojure.string :as string]
+            [voxgig.sekreto.addr :as addr]
             [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json])
   (:import [java.io ByteArrayOutputStream IOException]
-           [java.net URI]
+           [java.net SocketException URI]
            [java.net.http HttpClient HttpClient$Redirect HttpClient$Version
-            HttpRequest HttpRequest$BodyPublishers HttpResponse HttpResponse$BodyHandlers]
-           [java.nio.charset StandardCharsets]
-           [java.time Duration]))
+            HttpHeaders HttpRequest HttpRequest$BodyPublishers HttpRequest$Builder
+            HttpResponse HttpResponse$BodyHandlers HttpTimeoutException]
+           [java.nio ByteBuffer]
+           [java.nio.charset CharacterCodingException StandardCharsets]
+           [java.time Duration]
+           [javax.net.ssl SSLException]))
 
 ;; How long any single vault round-trip may take before it is treated as
 ;; unreachable. Ports carry the same bound.
@@ -77,14 +81,48 @@
              (.build))))
 
 (defn- why
-  "What an exception has to say for itself, never the empty string."
+  "The client's words where no answer had begun. Behind that they repeat the
+  answer, so the error is named alone. So is one that has no words, as a
+  refused connection has none."
   [^Throwable err]
-  (or (core/notempty (.getMessage err)) (str err)))
+  (or (when (or (instance? SocketException err)
+                (instance? HttpTimeoutException err)
+                (instance? SSLException err))
+        (core/notempty (.getMessage err)))
+      (.getName (class err))))
+
+(defn- framed?
+  "One length of digits alone, and none beside a transfer-encoding. The
+  client takes a sign, and the first of two."
+  [^HttpHeaders headers]
+  (let [lengths (.allValues headers "content-length")]
+    (or (empty? lengths)
+        (and (= 1 (count lengths))
+             (re-matches #"[0-9]+" (first lengths))
+             (empty? (.allValues headers "transfer-encoding"))))))
 
 (defn bare
   "A URL without its query string, for a message that must not leak one."
   [url]
   (apply str (take-while (fn [ch] (not= \? ch)) url)))
+
+(defn headervalue
+  "A header's value as it is sent, without the blanks at its ends. Refused
+  where it is not printable ASCII: the client sends past it as `?`, and its
+  own refusal quotes the value.
+
+  Internal: the port's own tool sends its token so."
+  [name value url]
+  (let [^String text (str value)
+        blank? (fn [at] (contains? #{\tab \newline \return \space} (.charAt text (int at))))
+        from (loop [at 0] (if (and (< at (count text)) (blank? at)) (recur (inc at)) at))
+        upto (loop [at (count text)] (if (and (< from at) (blank? (dec at))) (recur (dec at)) at))
+        sent (subs text from upto)]
+    (when-not (every? (fn [ch] (or (= \tab ch) (<= 0x20 (int ch) 0x7E))) sent)
+      (throw (core/sekretoerror
+              (str "sekreto: cannot send the " name " header to " (bare url)
+                   ": it holds a character that no header can carry"))))
+    sent))
 
 (defn uriescape
   "RFC 3986 escaping, which is stricter than the usual URL encoder: AWS
@@ -101,27 +139,24 @@
           (.append out (format "%%%02X" ch)))))
     (.toString out)))
 
-(defn- hexbyte
-  "Two hex digits as a byte, or nil. The usual number reads are decimal."
-  [^String text]
-  (try (Integer/parseInt text 16) (catch NumberFormatException _ nil)))
-
 (defn uridecode
   "Percent-decode, and nothing else: `+` stays `+`, as on the wire."
   [^String text]
-  (let [out (ByteArrayOutputStream.)]
+  (let [refused (fn [] (core/sekretoerror "sekreto: sigv4: malformed escape in the query"))
+        bytes (.getBytes text StandardCharsets/UTF_8)
+        digit (fn [at] (Character/digit (int (aget bytes at)) 16))
+        out (ByteArrayOutputStream.)]
+    (when (re-find #"%(?![0-9A-Fa-f]{2})" text)
+      (throw (refused)))
     (loop [index 0]
-      (if (<= (count text) index)
-        (String. (.toByteArray out) StandardCharsets/UTF_8)
-        (let [head (.charAt text index)
-              code (when (and (= \% head) (> (count text) (+ index 2)))
-                     (hexbyte (subs text (inc index) (+ index 3))))]
-          (if (some? code)
-            (do (.write out (int code))
-                (recur (+ index 3)))
-            ;; A stray % is kept as-is, the way a browser would.
-            (do (.write out (.getBytes (str head) StandardCharsets/UTF_8))
-                (recur (inc index)))))))))
+      (when (< index (alength bytes))
+        (if (= (int \%) (aget bytes index))
+          (do (.write out (int (+ (* 16 (digit (+ index 1))) (digit (+ index 2)))))
+              (recur (+ index 3)))
+          (do (.write out (int (aget bytes index)))
+              (recur (inc index))))))
+    (try (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap (.toByteArray out))))
+         (catch CharacterCodingException _ (throw (refused))))))
 
 (defn fetchjson
   "One JSON round-trip: `{:status <int> :body <json>}`, where the body is
@@ -135,15 +170,21 @@
   ([method url headers body refuse]
    (when-let [refused (when refuse (refuse method url))]
      (throw refused))
-   (let [builder (doto (HttpRequest/newBuilder)
-                   (.uri (URI/create url))
-                   (.timeout TIMEOUT)
-                   (.method method (if (nil? body)
-                                     (HttpRequest$BodyPublishers/noBody)
-                                     (HttpRequest$BodyPublishers/ofString
-                                      body StandardCharsets/UTF_8))))
+   (addr/splitaddr (bare url))
+   (let [^HttpRequest$Builder builder
+         (try (HttpRequest/newBuilder (URI/create url))
+              (catch IllegalArgumentException _
+                (throw (core/sekretoerror
+                        (str "sekreto: not a valid http(s) address: " (bare url))))))
 
-         _ (doseq [[key value] headers] (.header builder key value))
+         _ (doto builder
+             (.timeout TIMEOUT)
+             (.method method (if (nil? body)
+                               (HttpRequest$BodyPublishers/noBody)
+                               (HttpRequest$BodyPublishers/ofString
+                                body StandardCharsets/UTF_8))))
+
+         _ (doseq [[key value] headers] (.header builder key (headervalue key value url)))
 
          ;; ofInputStream, not ofString: ofString buffers whatever arrives,
          ;; so an endless body would be accumulated in memory until the
@@ -151,16 +192,13 @@
          response (try
                     (.send ^HttpClient @CLIENT (.build builder)
                            (HttpResponse$BodyHandlers/ofInputStream))
-                    ;; A refused connection arrives with a null message, so
-                    ;; the class name stands in - "cannot reach ...: null"
-                    ;; says nothing at all.
-                    (catch IOException err
-                      (throw (core/sekretoerror
-                              (str "sekreto: cannot reach " (bare url) ": " (why err)))))
                     (catch InterruptedException _
                       (.interrupt (Thread/currentThread))
                       (throw (core/sekretoerror
-                              (str "sekreto: cannot reach " (bare url) ": interrupted")))))
+                              (str "sekreto: cannot reach " (bare url) ": interrupted"))))
+                    (catch Exception err
+                      (throw (core/sekretoerror
+                              (str "sekreto: cannot reach " (bare url) ": " (why err))))))
 
          ^java.io.InputStream stream (.body ^HttpResponse response)
 
@@ -169,6 +207,8 @@
          ;; rather than returning a miss - the latter would fall through to
          ;; a weaker store on an attacker's cue.
          text (try
+                (when-not (framed? (.headers ^HttpResponse response))
+                  (throw (core/sekretoerror (str "sekreto: malformed response from " (bare url)))))
                 (let [raw (.readNBytes stream (inc MAXBODY))]
                   (when (< MAXBODY (alength raw))
                     (throw (core/sekretoerror (str "sekreto: oversized response from " (bare url)))))

@@ -72,6 +72,30 @@ function safeaddr(string $addr): string
  */
 function checkaddr(string $addr): void
 {
+    [$host] = splitaddr($addr);
+
+    if (str_starts_with($addr, 'https://')) {
+        return;
+    }
+
+    if (in_array($host, ['localhost', '127.0.0.1', '::1', '[::1]'], true)) {
+        return;
+    }
+
+    throw new SekretoError(
+        'sekreto: refusing to send a token in plaintext to ' . safeaddr($addr) . ' (use https)'
+    );
+}
+
+/**
+ * The host in lower case, brackets and all, and the port: the scheme's own
+ * where the address names none. Refuses all that `checkaddr` does but
+ * plaintext, for the metadata servers that are asked over http.
+ *
+ * @return array{0: string, 1: int}
+ */
+function splitaddr(string $addr): array
+{
     if (str_starts_with($addr, 'https://')) {
         $scheme = 'https://';
     } elseif (str_starts_with($addr, 'http://')) {
@@ -97,30 +121,25 @@ function checkaddr(string $addr): void
         );
     }
 
-    // An opening bracket with no closing one is not an address at all.
-    if (str_starts_with($authority, '[') && !str_contains($authority, ']')) {
+    // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
+    // the first colon yields '[', so `http://[::1]:8200` could never match -
+    // which made the '[::1]' entry above unreachable, and refused a
+    // legitimate local vault.
+    $close = strpos($authority, ']');
+    $mark = str_starts_with($authority, '[')
+        ? (false === $close ? 0 : $close + 1)
+        : strcspn($authority, ':');
+    $port = substr($authority, $mark);
+    $number = ltrim($port, ':0');
+
+    // An opening bracket with no closing one is not an address at all, nor is
+    // a port that no client can dial.
+    if (1 !== preg_match('/\A(?::(?:0*+[1-9][0-9]{0,4})?)?\z/', $port) || 65535 < (int) $number) {
         throw new SekretoError('sekreto: not a valid http(s) address: ' . safeaddr($addr));
     }
 
-    if ('https://' === $scheme) {
-        return;
-    }
-
-    // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
-    // the first colon yields '[', so `http://[::1]:8200` could never match -
-    // which made the '[::1]' entry below unreachable, and refused a
-    // legitimate local vault.
-    if (str_starts_with($authority, '[')) {
-        $host = substr($authority, 0, strpos($authority, ']') + 1);
-    } else {
-        $host = explode(':', $authority)[0];
-    }
-
-    if (in_array(strtolower($host), ['localhost', '127.0.0.1', '::1', '[::1]'], true)) {
-        return;
-    }
-
-    throw new SekretoError(
-        'sekreto: refusing to send a token in plaintext to ' . safeaddr($addr) . ' (use https)'
-    );
+    return [
+        strtolower(substr($authority, 0, $mark)),
+        '' === $number ? ('https://' === $scheme ? 443 : 80) : (int) $number,
+    ];
 }

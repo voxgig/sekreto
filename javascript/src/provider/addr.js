@@ -58,6 +58,25 @@ function safeaddr(addr) {
  * even though only plugins dial an address: callers validate a
  * configured address before building a chain. */
 function checkaddr(addr) {
+  const { host } = splitaddr(addr)
+
+  if (addr.startsWith('https://')) {
+    return
+  }
+
+  if ('localhost' === host || '127.0.0.1' === host || '::1' === host || '[::1]' === host) {
+    return
+  }
+
+  throw new SekretoError(
+    'sekreto: refusing to send a token in plaintext to ' + safeaddr(addr) + ' (use https)',
+  )
+}
+
+/** The host in lower case, brackets and all, and the port: the scheme's own
+ * where the address names none. Refuses all that `checkaddr` does but
+ * plaintext, for the metadata servers that are asked over http. */
+function splitaddr(addr) {
   const scheme = addr.startsWith('https://')
     ? 'https://'
     : addr.startsWith('http://')
@@ -85,32 +104,25 @@ function checkaddr(addr) {
     )
   }
 
-  // An opening bracket with no closing one is not an address at all.
-  if (authority.startsWith('[') && !authority.includes(']')) {
+  // A bracketed IPv6 literal keeps its brackets. Splitting the authority
+  // on the first colon yields '[', so `http://[::1]:8200` could never
+  // match - which made the '[::1]' entry above unreachable, and refused a
+  // legitimate local vault.
+  const mark = authority.startsWith('[')
+    ? authority.indexOf(']') + 1
+    : (authority + ':').indexOf(':')
+  const port = authority.slice(mark)
+
+  // An opening bracket with no closing one is not an address at all, nor
+  // is a port that no client can dial.
+  if (!/^(:(0*[1-9]\d{0,4})?)?$/.test(port) || 65535 < Number(port.slice(1))) {
     throw new SekretoError('sekreto: not a valid http(s) address: ' + safeaddr(addr))
   }
 
-  if ('https://' === scheme) {
-    return
+  return {
+    host: authority.slice(0, mark).toLowerCase(),
+    port: Number(port.slice(1)) || ('https://' === scheme ? 443 : 80),
   }
-
-  // A bracketed IPv6 literal keeps its brackets. Splitting the authority
-  // on the first colon yields '[', so `http://[::1]:8200` could never
-  // match - which made the '[::1]' entry below unreachable, and refused a
-  // legitimate local vault.
-  const host = (
-    authority.startsWith('[')
-      ? authority.slice(0, authority.indexOf(']') + 1)
-      : authority.split(':')[0]
-  ).toLowerCase()
-
-  if ('localhost' === host || '127.0.0.1' === host || '::1' === host || '[::1]' === host) {
-    return
-  }
-
-  throw new SekretoError(
-    'sekreto: refusing to send a token in plaintext to ' + safeaddr(addr) + ' (use https)',
-  )
 }
 
-module.exports = { checkaddr, safeaddr }
+module.exports = { checkaddr, safeaddr, splitaddr }

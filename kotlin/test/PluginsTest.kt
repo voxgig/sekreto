@@ -626,7 +626,7 @@ fun main(args: Array<String>) {
                 .getMethod("getBUILTINS").invoke(null) as List<*>
             eq(4, builtins.size, "four built-ins, with no plugin jar in reach")
 
-            for (kind in PLUGINS + listOf("Plugins", "Sigv4", "Httpjson")) {
+            for (kind in PLUGINS + listOf("Plugins", "Sigv4", "Httpjson", "Child")) {
                 val name = "com.voxgig.sekreto.plugins." +
                     kind.replaceFirstChar { it.uppercase() } + "Kt"
                 val found = try {
@@ -815,6 +815,54 @@ fun main(args: Array<String>) {
         }
 
         ok("[0,10,0.5]", Json.parse("[0,10,0.5]") is Json.Arr)
+    }
+
+    // Texts that JSON.parse refuses, and texts that it reads, each with what
+    // it holds under `a`.
+    testcase("a text is read as JSON.parse reads it") {
+        val refused = listOf(
+            "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+            "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]",
+            "{,\"a\":1}", "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}",
+            "{\"a\"=1}", "{\"a\":}", "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True",
+            "undefined", "\"\\q\"", "\"\\'\"", "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"",
+            "/* c */{\"a\":1}", "{\"a\":1/* c */}", "{\"a\":1}//c", "{\"a\":1//c\n}",
+            "#c\n{\"a\":1}", "\"x\u0001y\"", "\"x\ty\"", "\"x\ny\"", "\"x\ry\"", "\"x\u001fy\"",
+            "\"x\u0000y\"", "{\"x\ty\":1}", "[\u000c1]", "[\u000b1]", "[\u00001]", "[\u001c1]",
+            "[\u00851]", "[\u00a01]", "[\u16801]", "[\u20001]", "[\u20281]", "[\u202f1]",
+            "[\u205f1]", "[\u30001]", "\u000c1", "1\u000c", "1\u0000", "{\"a\":\"b", "{\"a\":\"b\"",
+            "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "", " ",
+        )
+        val read = listOf(
+            " \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n" to "x",
+            "{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}" to "x",
+            "{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}" to "\"\\/\b\u000c\n\r\tA\u00e9\u20ac",
+            "{\"a\":\"\\\\q\"}" to "\\q", "{\"a\":\"// \\\"/* \\\\\"}" to "// \"/* \\",
+            "{\"a\":\"\u007f\u0085\u2028\"}" to "\u007f\u0085\u2028",
+            "{\"a\":\"x\",\"a\":\"y\"}" to "y",
+            "{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}" to "y",
+            "{\"\":\"x\",\"a\":\"y\"}" to "y",
+        )
+
+        for (text in refused) {
+            eq(null, Json.parse(text), text)
+        }
+
+        for ((text, want) in read) {
+            eq(Json.Str(want), Json.parse(text)?.dig("a"), text)
+        }
+    }
+
+    // A store's answer arrives before any trust check, so one without end
+    // must not overflow the stack.
+    testcase("nesting has a limit") {
+        for ((open, held, close) in listOf(Triple("[", "", "]"), Triple("{\"a\":", "1", "}"))) {
+            for (depth in listOf(1, 128, 129, 100000)) {
+                val text = open.repeat(depth) + held + close.repeat(depth)
+                eq(128 >= depth, null != Json.parse(text), "$depth levels of $open")
+                eq(null, Json.parse(open.repeat(depth)), "$depth levels cut off")
+            }
+        }
     }
 
     testcase("an expiry is read as Number() reads it") {

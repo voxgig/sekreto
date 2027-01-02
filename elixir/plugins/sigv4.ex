@@ -54,6 +54,7 @@ defmodule Sekreto.Plugins.Sigv4 do
 
   alias Sekreto.Plugins.Http
   alias Sekreto.Plugins.Signing
+  alias Sekreto.Providers
 
   @doc "Lowercase hex, two digits a byte."
   def hex(bytes), do: Base.encode16(bytes, case: :lower)
@@ -87,6 +88,21 @@ defmodule Sekreto.Plugins.Sigv4 do
   end
 
   @doc """
+  The address with its host as it is signed: in lower case, the port a plain
+  number, and the scheme's own left out.
+  """
+  def plainaddr(addr) do
+    [_all, scheme, authority, rest] =
+      Regex.run(~r{\A([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)\z}s, addr)
+
+    scheme = String.downcase(scheme, :ascii)
+    {host, port} = Providers.splitaddr(scheme <> authority <> Http.bare(rest))
+    own = if "https://" == scheme, do: 443, else: 80
+
+    scheme <> host <> if(own == port, do: "", else: ":" <> Integer.to_string(port)) <> rest
+  end
+
+  @doc """
   Sign one request. Answers the headers to attach: `authorization`,
   `x-amz-date`, and `x-amz-security-token` when a session token was given,
   in that order - the spec compares the result as a JSON object, and
@@ -109,7 +125,8 @@ defmodule Sekreto.Plugins.Sigv4 do
         {String.downcase(key, :ascii), String.replace(String.trim(value), ~r/\s+/, " ")}
       end)
 
-    folded = putheader(folded, "host", Http.urlhost(input.url))
+    url = plainaddr(input.url)
+    folded = putheader(folded, "host", Http.urlhost(url))
     folded = putheader(folded, "x-amz-date", input.datetime)
 
     folded =
@@ -120,7 +137,7 @@ defmodule Sekreto.Plugins.Sigv4 do
     canonicalheaders = Enum.map_join(headers, "", fn {key, value} -> key <> ":" <> value <> "\n" end)
     signedheaders = Enum.map_join(headers, ";", fn {key, _value} -> key end)
 
-    {_scheme, _authority, rawpath, rawquery} = Http.urlparts(input.url)
+    {_scheme, _authority, rawpath, rawquery} = Http.urlparts(url)
     path = if "" == rawpath, do: "/", else: rawpath
 
     canonicalrequest =

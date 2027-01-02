@@ -11,11 +11,20 @@ module Secretspec
   )
 where
 
+import qualified Data.ByteString as B
 import Data.List (isInfixOf)
 import Defs (Definition)
 import Names (envkey)
 import Provider (Provider (..), forced)
-import Providers (ProviderSpec (..), chomp, fail', first, providerplugin)
+import Providers
+  ( ProviderSpec (..),
+    bytesof,
+    chomp,
+    fail',
+    first,
+    nameof,
+    providerplugin,
+  )
 import Subproc (Ran (..), runcmd)
 
 
@@ -34,13 +43,17 @@ secretspecprovider spec =
   Provider
     { lookupsecret = \name -> do
         key <- forced (envkey name (specprefix spec))
+        file <- nameof (specfile spec)
 
         let args =
-              [w | not (null (specfile spec)), w <- ["--file", specfile spec]]
-                ++ ["get", key]
-                ++ [w | not (null (specbackend spec)), w <- ["--provider", specbackend spec]]
-                ++ [w | not (null (specprofile spec)), w <- ["--profile", specprofile spec]]
-                ++ ["--reason", first [specreason spec, "sekreto"]]
+              [w | not (B.null file), w <- [bytesof "--file", file]]
+                ++ map
+                  bytesof
+                  ( ["get", key]
+                      ++ [w | not (null (specbackend spec)), w <- ["--provider", specbackend spec]]
+                      ++ [w | not (null (specprofile spec)), w <- ["--profile", specprofile spec]]
+                      ++ ["--reason", first [specreason spec, "sekreto"]]
+                  )
 
         ran <- runcmd command args []
 

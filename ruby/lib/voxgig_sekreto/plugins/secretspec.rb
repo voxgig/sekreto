@@ -74,19 +74,16 @@ module VoxgigSekreto
       args += ['--reason', @reason || 'sekreto']
 
       begin
-        out, err, status = Open3.capture3(@command, *args)
+        out, err, status = Open3.capture3(@command, *args, binmode: true)
       rescue SystemCallError => e
         raise SekretoError, 'sekreto: cannot run ' + @command + ': ' + e.message
       end
 
-      # The value and one newline, and nothing else. Open3 tags the
-      # child's bytes with the default external encoding, US-ASCII in a
-      # stripped environment - and SecretSpec draws its errors with box
-      # characters, so matching them as ASCII raises. Read both as the
-      # UTF-8 they are.
-      return out.force_encoding('UTF-8').sub(/\n\z/, '') if status.success?
+      # The value and one newline, and nothing else. SecretSpec draws its
+      # errors with box characters, whatever the locale.
+      return VoxgigSekreto.textof(out).sub(/\n\z/, '') if status.success?
 
-      why = err.to_s.force_encoding('UTF-8').scrub.strip
+      why = VoxgigSekreto.textof(err).strip
 
       return nil if VoxgigSekreto.secretspecmiss(why, key)
 

@@ -55,6 +55,9 @@ module VoxgigSekreto
   PASTFLOAT = (2**1024) - (2**970)
   LEASTHALF = Rational(1, 2**1075)
 
+  JSONESCAPE = %r{\\(?:["\\/bfnrt]|u\h{4})}n
+  JSONTEXT = /"[^"]*"/n
+
   module_function
 
   # Internal: where the white space that `bytes` starts with ends. The
@@ -150,6 +153,42 @@ module VoxgigSekreto
     expires.to_f
   end
 
+  # A header's value as it is sent, without the blanks at its ends. Refused
+  # where it is not printable ASCII.
+  #
+  # Internal: the port's own tool sends its token so.
+  def headervalue(name, value, url)
+    bytes = value.to_s.b
+    from = bytes.index(/[^\t\n\r ]/n)
+    sent = from.nil? ? '' : bytes.byteslice(from..bytes.rindex(/[^\t\n\r ]/n))
+    return sent unless sent.match?(/[^\t -~]/n)
+
+    raise SekretoError, 'sekreto: cannot send the ' + name + ' header to ' + url.split('?')[0] +
+                        ': it holds a character that no header can carry'
+  end
+
+  # One length of digits alone, and none beside a transfer-encoding.
+  # Net::HTTP looks for digits anywhere in the first length.
+  def framed?(res)
+    lengths = res.get_fields('content-length')
+    return true if lengths.nil?
+
+    1 == lengths.size && /\A[0-9]+[ \t]*\z/.match?(lengths[0]) && !res.key?('transfer-encoding')
+  end
+
+  # A value from JSON text, as the canonical's JSON.parse reads it. Ruby's
+  # own also takes an escape that JSON has not, and a comment: a backslash
+  # is left when JSON's escapes are out, or a slash when the texts are.
+  def readjson(text)
+    plain = text.b.gsub(JSONESCAPE, '')
+
+    if plain.include?('\\') || plain.gsub(JSONTEXT, '').include?('/')
+      raise JSON::ParserError, 'not JSON'
+    end
+
+    JSON.parse(text)
+  end
+
   # One JSON round-trip, returning [status, parsed-json-or-nil]. A 404 is
   # a normal answer here, not an exception: callers decide on status
   # first. Network failure is always an error - an unreachable store is a
@@ -159,10 +198,16 @@ module VoxgigSekreto
     refused = refuse&.call(method, url)
     raise refused unless refused.nil?
 
-    uri = URI.parse(url)
+    splitaddr(url.split('?')[0])
+
+    begin
+      uri = URI.parse(url)
+    rescue URI::Error
+      raise SekretoError, 'sekreto: not a valid http(s) address: ' + url.split('?')[0]
+    end
 
     request = 'POST' == method ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
-    headers.each { |key, value| request[key] = value }
+    headers.each { |key, value| request[key] = headervalue(key, value, url) }
     request.body = body unless body.nil?
 
     # Declared out here: the streaming block below fills it, and a variable
@@ -193,11 +238,18 @@ module VoxgigSekreto
                       read_timeout: HTTP_TIMEOUT,
                       write_timeout: HTTP_TIMEOUT,
                       max_retries: 0) do |http|
+        # Left on, a body shorter than its length is handed over.
+        http.ignore_eof = false
+
         # Streamed against HTTP_MAXBODY rather than taking response.body,
         # which buffers whatever arrives. An endless body would otherwise be
         # accumulated in memory until the deadline, which on a loopback or
         # datacentre link is gigabytes.
         http.request(request) do |res|
+          unless framed?(res)
+            raise SekretoError, 'sekreto: malformed response from ' + url.split('?')[0]
+          end
+
           res.read_body do |chunk|
             text << chunk
             if HTTP_MAXBODY < text.bytesize
@@ -214,11 +266,16 @@ module VoxgigSekreto
       # weaker store on an attacker's cue.
       raise
     rescue StandardError => e
-      raise SekretoError, 'sekreto: cannot reach ' + url.split('?')[0] + ': ' + e.message
+      # The client's words where no answer had begun. Behind that they repeat
+      # the answer, so the error is named alone.
+      before = [SystemCallError, SocketError, Timeout::Error].any? { |kind| e.is_a?(kind) } ||
+               ('https' == uri.scheme && e.is_a?(OpenSSL::SSL::SSLError))
+      raise SekretoError,
+            'sekreto: cannot reach ' + url.split('?')[0] + ': ' + (before ? e.message : e.class.name)
     end
 
     parsed = begin
-      JSON.parse(text)
+      readjson(text)
     rescue JSON::ParserError, TypeError
       # A success status promised JSON; a body that does not parse means
       # the store could not answer coherently, and treating it as a miss
@@ -242,7 +299,12 @@ module VoxgigSekreto
     end
   end
 
+  # Percent-decode, and nothing else: `+` stays `+`, as on the wire.
   def uridecode(text)
-    text.gsub(/%([0-9A-Fa-f]{2})/) { [Regexp.last_match(1)].pack('H2') }
+    decoded = text.b.gsub(/%([0-9A-Fa-f]{2})/) { [Regexp.last_match(1)].pack('H2') }
+    decoded.force_encoding(Encoding::UTF_8)
+    return decoded if decoded.valid_encoding? && !text.b.match?(/%(?![0-9A-Fa-f]{2})/)
+
+    raise SekretoError, 'sekreto: sigv4: malformed escape in the query'
   end
 end

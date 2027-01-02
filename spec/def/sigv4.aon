@@ -124,4 +124,256 @@ sigv4: set: [
       'x-amz-date': '20150830T123600Z'
     }
   }
+
+  # Each escape is read, and written anew. `+` is no space here, and a zero
+  # byte is a byte like another.
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%41'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=a152cff544a6b31e90cfe828ccc8a5265fd37c6cf4dc3e120fdf6012fb2c70ce'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%C3%A9'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=9839c9e86897207ff96ec921f28ecdb93fd391b11967a80b44f84e37656726c2'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%2B'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=1366db0dd7cd1411b374a65fed84bbcc69035c7b450e6a0eedaed81171aca045'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%00'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=0781651a94339f4105098a68b665518bd473a0583feb8f9f2ab4efcdac9e84fa'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+
+  # An escape is a `%` and a byte in hex, a digit for each half, and the
+  # bytes are UTF-8 once decoded. The error names no part of the query.
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%+5'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%-5'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?%zz=a'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%5'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%4g'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%FF'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com/?a=%C3'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: sigv4: malformed escape in the query$/'
+  }
+
+  # The host is signed as a URL names it: in lower case, the port a plain
+  # number, and the scheme's own left out.
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com:443/'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com:0443/'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com:/'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'http://example.amazonaws.com:80/'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://EXAMPLE.amazonaws.com:08443/'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    out: {
+      authorization: 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=6c603abd17f7fbcfc7898db27fd6c82700a814be690b4fdeb418d9bf88d6df2c'
+      'x-amz-date': '20150830T123600Z'
+    }
+  }
+  {
+    in: {
+      method: 'GET'
+      url: 'https://example.amazonaws.com:99999/?a=b'
+      service: 'service'
+      region: 'us-east-1'
+      datetime: '20150830T123600Z'
+      keyid: 'AKIDEXAMPLE'
+      secret: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+    }
+    err: '/^sekreto: not a valid http[(]s[)] address: https://example[.]amazonaws[.]com:99999/$/'
+  }
 ]

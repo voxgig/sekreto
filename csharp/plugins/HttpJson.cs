@@ -9,7 +9,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 
 using Voxgig.Sekreto;
@@ -104,7 +106,18 @@ namespace Voxgig.Sekreto.Plugins
                 throw refused;
             }
 
-            var request = new HttpRequestMessage(new HttpMethod(method), url);
+            Addr.Split(url.Split('?')[0]);
+
+            HttpRequestMessage request;
+            try
+            {
+                request = new HttpRequestMessage(new HttpMethod(method), url);
+            }
+            catch (FormatException)
+            {
+                throw new SekretoError(
+                    "sekreto: not a valid http(s) address: " + url.Split('?')[0]);
+            }
 
             if (null != body)
             {
@@ -115,12 +128,14 @@ namespace Voxgig.Sekreto.Plugins
             {
                 foreach (var entry in headers)
                 {
+                    string sent = HeaderValue(entry.Key, entry.Value, url);
+
                     // Content headers (content-type) live on the content, not
                     // the request; try the request first and fall through.
-                    if (!request.Headers.TryAddWithoutValidation(entry.Key, entry.Value)
+                    if (!request.Headers.TryAddWithoutValidation(entry.Key, sent)
                         && null != request.Content)
                     {
-                        request.Content.Headers.TryAddWithoutValidation(entry.Key, entry.Value);
+                        request.Content.Headers.TryAddWithoutValidation(entry.Key, sent);
                     }
                 }
             }
@@ -132,6 +147,12 @@ namespace Voxgig.Sekreto.Plugins
                 using HttpResponseMessage response = Client.Send(
                     request, HttpCompletionOption.ResponseHeadersRead);
                 status = (int)response.StatusCode;
+
+                if (!Framed(response))
+                {
+                    throw new SekretoError(
+                        "sekreto: malformed response from " + url.Split('?')[0]);
+                }
 
                 // Read against MaxBody rather than ReadAsStringAsync, which
                 // buffers whatever arrives: an endless body would otherwise be
@@ -161,7 +182,7 @@ namespace Voxgig.Sekreto.Plugins
             catch (Exception err)
             {
                 throw new SekretoError(
-                    "sekreto: cannot reach " + url.Split('?')[0] + ": " + err.Message);
+                    "sekreto: cannot reach " + url.Split('?')[0] + ": " + Why(err));
             }
 
             if (!Json.TryParse(text, out object parsed) && 200 == status)
@@ -171,6 +192,54 @@ namespace Voxgig.Sekreto.Plugins
             }
 
             return (status, parsed);
+        }
+
+        // A header's value as it is sent, without the blanks at its ends.
+        // Refused where it is not printable ASCII: the client writes a line
+        // break as it is. The port's own tool sends its token so.
+        internal static string HeaderValue(string name, string value, string url)
+        {
+            string sent = (value ?? "").Trim('\t', '\n', '\r', ' ');
+
+            if (sent.Any(ch => '\t' != ch && (' ' > ch || '~' < ch)))
+            {
+                throw new SekretoError(
+                    "sekreto: cannot send the " + name + " header to " + url.Split('?')[0]
+                    + ": it holds a character that no header can carry");
+            }
+
+            return sent;
+        }
+
+        // One length of digits alone that the client can hold, and none beside
+        // a transfer-encoding. It passes over any other, and takes the first of
+        // two.
+        private static bool Framed(HttpResponseMessage response)
+        {
+            if (!response.Content.Headers.NonValidated.TryGetValues(
+                "Content-Length", out HeaderStringValues lengths))
+            {
+                return true;
+            }
+
+            return 1 == lengths.Count && lengths.ToString().All(char.IsAsciiDigit)
+                && null != response.Content.Headers.ContentLength
+                && !response.Headers.NonValidated.Contains("Transfer-Encoding");
+        }
+
+        // The client's words where no answer had begun. Behind that they
+        // repeat the answer, so the error is named alone.
+        private static string Why(Exception err)
+        {
+            bool before = err is OperationCanceledException
+                || err is HttpRequestException
+                {
+                    HttpRequestError: HttpRequestError.NameResolutionError
+                        or HttpRequestError.ConnectionError
+                        or HttpRequestError.SecureConnectionError
+                };
+
+            return before ? err.Message : err.GetType().Name;
         }
     }
     /// <summary>Text as the canonical port reads it.</summary>

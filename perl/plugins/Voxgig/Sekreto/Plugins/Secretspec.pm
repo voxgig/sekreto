@@ -78,17 +78,20 @@ sub secretspecmiss {
     sub lookup {
         my ( $self, $name ) = @_;
 
-        my $key = Voxgig::Sekreto::envkey( $name, $self->{prefix} );
+        my $key = Voxgig::Sekreto::Providers::systembytes(
+            Voxgig::Sekreto::envkey( $name, $self->{prefix} ) );
 
-        my @args;
-        push @args, '--file', $self->{file} if $self->{file};
-        push @args, 'get', $key;
+        my @args = ( 'get', $key );
         push @args, '--provider', $self->{backend} if $self->{backend};
         push @args, '--profile', $self->{profile} if $self->{profile};
         push @args, '--reason', ( $self->{reason} || 'sekreto' );
 
-        my ( $out, $err, $status ) =
-          Voxgig::Sekreto::Plugins::Proc::runcmd( $self->{command}, @args );
+        @args = map { Voxgig::Sekreto::Providers::systembytes($_) } @args;
+        unshift @args, '--file', Voxgig::Sekreto::Providers::systempath( $self->{file} )
+          if $self->{file};
+
+        my ( $out, $err, $status ) = Voxgig::Sekreto::Plugins::Proc::runcmd(
+            Voxgig::Sekreto::Providers::systempath( $self->{command} ), @args );
 
         if ( 0 == $status ) {
             # The value and one newline, and nothing else.

@@ -145,6 +145,10 @@ def parsedotenv (text : String) : Pairs String :=
         let value := (entry.drop (eq + 1)).trim.toString
         Pairs.put out key (unquote value)) []
 
+/-- A text's length in UTF-16 units, as the canonical port counts it. -/
+def units (text : String) : Nat :=
+  text.foldl (fun count char => count + if 0xFFFF < char.val then 2 else 1) 0
+
 /-- Replace known secret values in text with `[redacted]`.
 
 Only values of four characters or more are replaced: shorter ones are
@@ -157,8 +161,8 @@ it would reorder the live redaction history. The replacement is a literal
 substring pass and not a pattern, so a secret full of metacharacters is
 not interpreted. -/
 def redact (text : String) (values : List String) : String :=
-  let usable := values.filter (fun value => 4 ≤ value.length)
-  let ordered := usable.mergeSort (fun left right => right.length ≤ left.length)
+  let usable := values.filter (fun value => 4 ≤ units value)
+  let ordered := usable.mergeSort (fun left right => units right ≤ units left)
   ordered.foldl (fun out value => replaceAll out value "[redacted]") text
 
 end Sekreto

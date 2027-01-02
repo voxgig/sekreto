@@ -101,7 +101,7 @@ defmodule Sekreto.Plugins.Aws do
     useaddr = Providers.first([opts.addr, "https://" <> service <> "." <> auth.region <> suffix])
     Providers.checkaddr(useaddr)
 
-    url = Httpjson.trimslash(useaddr) <> "/"
+    url = Sigv4.plainaddr(Httpjson.trimslash(useaddr) <> "/")
 
     extras = [
       {"content-type", "application/x-amz-json-1.1"},

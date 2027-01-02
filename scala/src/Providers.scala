@@ -26,9 +26,11 @@
 package com.voxgig.sekreto
 
 import java.io.IOException
+import java.net.URI
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -91,6 +93,56 @@ object Providers:
         else from(end + 1)
 
     from(0)
+
+  /** The path of the file that `text` names, with `suffix` on its last name.
+    * Internal, as `getenv` is.
+    *
+    * A name is UTF-8 whatever the locale. The JVM writes one by the locale,
+    * and so misses the file or refuses the name. Only a URI gives it the
+    * bytes of a name.
+    */
+  def pathof(text: String, suffix: String = ""): Path =
+    if ownname(text) then Paths.get(text + suffix) else rawpath(text + suffix)
+
+  /** Is a name to be written as the JVM writes it? It is where that is UTF-8
+    * too, and where the file of that name is there and the UTF-8 one is not.
+    */
+  def ownname(text: String): Boolean =
+    val raw = text.getBytes(StandardCharsets.UTF_8)
+    if StandardCharsets.UTF_8 == written || raw.length == text.length
+      || text != String(raw, StandardCharsets.UTF_8)
+    then true
+    else
+      try
+        val own = Paths.get(text)
+        missing(rawpath(text)) && !missing(own)
+      catch case _: InvalidPathException => false
+
+  /** The encoding in which the JVM writes a name for the system. UTF-8 stands
+    * for a system whose names are no bytes as well.
+    */
+  def written: Charset =
+    if '/' != java.io.File.separatorChar then StandardCharsets.UTF_8
+    else
+      try Charset.forName(System.getProperty("sun.jnu.encoding"))
+      catch case _: IllegalArgumentException => StandardCharsets.UTF_8
+
+  private def rawpath(text: String): Path =
+    val rooted = text.startsWith("/")
+    val uri = StringBuilder(if rooted then "file://" else "file:///")
+    for one <- text.getBytes(StandardCharsets.UTF_8) do
+      uri.append(if '/' == one then "/" else String.format("%%%02X", one))
+    val path = Paths.get(URI.create(uri.toString))
+
+    if rooted then path else path.subpath(0, path.getNameCount)
+
+  private def missing(path: Path): Boolean =
+    try
+      Files.readAttributes(path, classOf[BasicFileAttributes])
+      false
+    catch
+      case _: NoSuchFileException => true
+      case _: IOException         => absent(path)
 
   /** Does this read failure mean "no secrets here", rather than "I could not
     * answer"?
@@ -180,6 +232,22 @@ object Providers:
     * is refused rather than guessed at.
     */
   def checkaddr(addr: String): Unit =
+    val (host, _) = splitaddr(addr)
+
+    if !addr.startsWith("https://")
+      && "localhost" != host && "127.0.0.1" != host && "::1" != host && "[::1]" != host
+    then
+      throw SekretoError(
+        s"sekreto: refusing to send a token in plaintext to ${safeaddr(addr)} (use https)",
+      )
+
+  private val PORT = "(?::(?:0*+([1-9][0-9]{0,4}))?)?".r
+
+  /** The host in lower case, brackets and all, and the port: the scheme's own
+    * where the address names none. Refuses all that `checkaddr` does but
+    * plaintext, for the metadata servers that are asked over http.
+    */
+  def splitaddr(addr: String): (String, Int) =
     val scheme =
       if addr.startsWith("https://") then "https://"
       else if addr.startsWith("http://") then "http://"
@@ -201,23 +269,23 @@ object Providers:
         s"sekreto: refusing an address with embedded credentials: ${safeaddr(addr)}",
       )
 
-    // An opening bracket with no closing one is not an address at all.
-    if authority.startsWith("[") && !authority.contains("]") then
-      throw SekretoError(s"sekreto: not a valid http(s) address: ${safeaddr(addr)}")
+    // A bracketed IPv6 literal keeps its brackets. Splitting the authority
+    // on the first colon yields '[', so `http://[::1]:8200` could never
+    // match - which made the '[::1]' entry above unreachable, and refused
+    // a legitimate local vault.
+    val mark =
+      if authority.startsWith("[") then authority.indexOf("]") + 1
+      else (authority + ":").indexOf(":")
 
-    if "https://" != scheme then
-      // A bracketed IPv6 literal keeps its brackets. Splitting the authority
-      // on the first colon yields '[', so `http://[::1]:8200` could never
-      // match - which made the '[::1]' entry below unreachable, and refused
-      // a legitimate local vault.
-      val host =
-        (if authority.startsWith("[") then authority.substring(0, authority.indexOf("]") + 1)
-         else authority.takeWhile(_ != ':')).toLowerCase(Locale.ROOT)
+    // An opening bracket with no closing one is not an address at all, nor
+    // is a port that no client can dial.
+    val port = authority.substring(mark) match
+      case PORT(null)                            => if "https://" == scheme then 443 else 80
+      case PORT(digits) if 65535 >= digits.toInt => digits.toInt
+      case _ =>
+        throw SekretoError(s"sekreto: not a valid http(s) address: ${safeaddr(addr)}")
 
-      if "localhost" != host && "127.0.0.1" != host && "::1" != host && "[::1]" != host then
-        throw SekretoError(
-          s"sekreto: refusing to send a token in plaintext to ${safeaddr(addr)} (use https)",
-        )
+    (authority.substring(0, mark).toLowerCase(Locale.ROOT), port)
 
   /** Environment variables: `api.token` from `API_TOKEN`. */
   class Env(prefix: Option[String] = None, source: Option[Map[String, String]] = None)
@@ -241,7 +309,7 @@ object Providers:
       values match
         case Some(loaded) => loaded
         case None =>
-          val path = Paths.get(file)
+          val path = pathof(file)
 
           val loaded: Map[String, String] =
             try parsedotenv(String(Files.readAllBytes(path), StandardCharsets.UTF_8))
@@ -288,16 +356,18 @@ object Providers:
   class File(dir: String, prefix: Option[String] = None) extends Provider:
 
     override def lookup(name: String): Option[String] =
-      val file = Paths.get(dir, envkey(name, prefix))
+      val key = envkey(name, prefix)
+      val file = if dir.isEmpty then key else java.io.File(dir, key).getPath
+      val path = pathof(file)
 
       val text =
-        try Some(String(Files.readAllBytes(file), StandardCharsets.UTF_8))
+        try Some(String(Files.readAllBytes(path), StandardCharsets.UTF_8))
         catch
           // An absent file - or an absent directory - means "no secrets
           // here", exactly like a missing .env.
           case _: NoSuchFileException => None
           case err: IOException =>
-            if absent(file) then None
+            if absent(path) then None
             else throw SekretoError(s"sekreto: file provider cannot read $file: ${err.getMessage}")
 
       text.map: body =>

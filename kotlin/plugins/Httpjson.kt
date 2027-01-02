@@ -11,18 +11,23 @@
 package com.voxgig.sekreto.plugins
 
 import com.voxgig.sekreto.Json
+import com.voxgig.sekreto.Providers.splitaddr
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.math.BigInteger
+import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import javax.net.ssl.SSLException
 
 /** How long any single vault round-trip may take before it is treated
  * as unreachable. Ports carry the same bound. */
@@ -130,9 +135,15 @@ internal fun fetchjson(
 ): Answer {
     refuse?.refuse(method, url)?.let { throw it }
 
-    val builder = HttpRequest.newBuilder()
-        .uri(URI.create(url))
-        .timeout(TIMEOUT)
+    splitaddr(bare(url))
+
+    val builder = try {
+        HttpRequest.newBuilder(URI.create(url))
+    } catch (err: IllegalArgumentException) {
+        throw SekretoError("sekreto: not a valid http(s) address: ${bare(url)}")
+    }
+
+    builder.timeout(TIMEOUT)
         .method(
             method,
             if (null == body) {
@@ -143,7 +154,7 @@ internal fun fetchjson(
         )
 
     for ((key, value) in headers) {
-        builder.header(key, value)
+        builder.header(key, headervalue(key, value, url))
     }
 
     // ofInputStream, not ofString: ofString buffers whatever arrives, so
@@ -151,15 +162,11 @@ internal fun fetchjson(
     // which on a loopback or datacentre link is gigabytes.
     val response: HttpResponse<java.io.InputStream> = try {
         CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-    } catch (err: IOException) {
-        // A refused connection arrives with a null message, so the class
-        // name stands in - "cannot reach ...: null" says nothing at all.
-        throw SekretoError(
-            "sekreto: cannot reach ${bare(url)}: ${err.message ?: err.toString()}",
-        )
     } catch (err: InterruptedException) {
         Thread.currentThread().interrupt()
         throw SekretoError("sekreto: cannot reach ${bare(url)}: interrupted")
+    } catch (err: Exception) {
+        throw SekretoError("sekreto: cannot reach ${bare(url)}: ${why(err)}")
     }
 
     // A success status promised JSON; a body that does not parse means
@@ -172,6 +179,9 @@ internal fun fetchjson(
     // weaker store on an attacker's cue.
     val text = try {
         response.body().use { stream ->
+            if (!framed(response.headers())) {
+                throw SekretoError("sekreto: malformed response from ${bare(url)}")
+            }
             val raw = stream.readNBytes(MAXBODY + 1)
             if (MAXBODY < raw.size) {
                 throw SekretoError("sekreto: oversized response from ${bare(url)}")
@@ -179,9 +189,7 @@ internal fun fetchjson(
             String(raw, StandardCharsets.UTF_8)
         }
     } catch (err: IOException) {
-        throw SekretoError(
-            "sekreto: cannot reach ${bare(url)}: ${err.message ?: err.toString()}",
-        )
+        throw SekretoError("sekreto: cannot reach ${bare(url)}: ${why(err)}")
     }
 
     val parsed = Json.parse(text)
@@ -190,6 +198,43 @@ internal fun fetchjson(
     }
 
     return Answer(response.statusCode(), parsed)
+}
+
+/**
+ * A header's value as it is sent, without the blanks at its ends. Refused
+ * where it is not printable ASCII: the client sends past it as `?`, and its
+ * own refusal quotes the value. The port's own tool sends its token so.
+ */
+internal fun headervalue(name: String, value: String, url: String): String {
+    val sent = value.trim { it in "\t\n\r " }
+    if (!sent.all { '\t' == it || it in ' '..'~' }) {
+        throw SekretoError(
+            "sekreto: cannot send the $name header to ${bare(url)}: " +
+                "it holds a character that no header can carry",
+        )
+    }
+    return sent
+}
+
+/**
+ * One length of digits alone, and none beside a transfer-encoding. The client
+ * takes a sign, and the first of two.
+ */
+private fun framed(headers: HttpHeaders): Boolean {
+    val lengths = headers.allValues("content-length")
+    return lengths.isEmpty() ||
+        (1 == lengths.size && Regex("[0-9]+").matches(lengths[0]) &&
+            headers.allValues("transfer-encoding").isEmpty())
+}
+
+/**
+ * The client's words where no answer had begun. Behind that they repeat the
+ * answer, so the error is named alone. So is one that has no words, as a
+ * refused connection has none.
+ */
+private fun why(err: Exception): String {
+    val before = err is SocketException || err is HttpTimeoutException || err is SSLException
+    return err.message.takeIf { before } ?: err.javaClass.name
 }
 
 /** A URL without its query string, for a message that must not leak one. */

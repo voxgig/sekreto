@@ -150,6 +150,16 @@ getfrom: set: [
     err: 'sekreto: refusing an address with embedded credentials: https://[redacted]@vault.example.com'
   }
 
+  # A mark that combines with the `@` leaves it where it is.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'https://user:pass@\u0301vault.example.com' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: refusing an address with embedded credentials: https://[redacted]@\u0301vault.example.com'
+  }
+
   {
     in: {
       chain: [ { kind: 'hashicorp', addr: 'http://localhost:8200/a@b', token: 't', kv: 3 } ]
@@ -201,6 +211,254 @@ getfrom: set: [
     err: 'sekreto: not a valid http(s) address: http://[::1'
   }
 
+  # Behind the host stands nothing, or a colon and the digits of a port.
+  # Each of these is a port to one language's own conversion or another.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'https://vault.example.com:80abc' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: https://vault.example.com:80abc'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:80abc' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:80abc'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:80.5' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:80.5'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:0x50' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:0x50'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:+80' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:+80'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1: 80' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1: 80'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:80 ' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:80 '
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:80\n/' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:80\n/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1e3' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:1e3'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:80_80' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:80_80'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:-1' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:-1'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:80:80' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:80:80'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:８２００' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:８２００'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:0' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:0'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:00' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:00'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:65536' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:65536'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:84136' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:84136'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:4294985896' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:4294985896'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:18446744073709570216' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:18446744073709570216'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://127.0.0.1:1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://[::1]80' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://[::1]80'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://[::1]:80abc' } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://[::1]:80abc'
+  }
+
+  # Zeros in front do not count, and a colon alone is the scheme's own port.
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:', token: 't', kv: 3 } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:08200', token: 't', kv: 3 } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008200', token: 't', kv: 3 } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://127.0.0.1:65535', token: 't', kv: 3 } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+  {
+    in: {
+      chain: [ { kind: 'hashicorp', addr: 'http://[::1]:', token: 't', kv: 3 } ]
+      store: 'hashicorp'
+      name: 'api.token'
+    }
+    err: 'unsupported kv version'
+  }
+
+  # A metadata server is asked over plain http, at an address that only its
+  # port and its credentials can have refused.
+  {
+    in: {
+      chain: [ { kind: 'gcpsecrets', project: 'p', metadataaddr: 'http://169.254.169.254:0x50' } ]
+      store: 'gcpsecrets'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://169.254.169.254:0x50/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'gcpsecrets', project: 'p', metadataaddr: 'http://user:pass@169.254.169.254' } ]
+      store: 'gcpsecrets'
+      name: 'api.token'
+    }
+    err: 'sekreto: refusing an address with embedded credentials: http://[redacted]@169.254.169.254/'
+  }
+  {
+    in: {
+      chain: [ { kind: 'azuresecrets', vault: 'https://v.example.com', imdsaddr: 'http://169.254.169.254:84136' } ]
+      store: 'azuresecrets'
+      name: 'api.token'
+    }
+    err: 'sekreto: not a valid http(s) address: http://169.254.169.254:84136/'
+  }
+
   # Every request a plugin sends asks `refuse` first: token logins as
   # well as reads. One case per kind that speaks HTTP, each refused at
   # its first request; see the resolve group for what `refuse` means.
@@ -239,6 +497,17 @@ getfrom: set: [
       name: 'api.token'
     }
     err: '/^refused POST http://127[.]0[.]0[.]1:1/$/'
+  }
+
+  # `refuse` is asked about the host that an AWS request signs and sends.
+  {
+    in: {
+      chain: [ { kind: 'awssecrets', addr: 'http://LOCALHOST:080', region: 'us-east-1', keyid: 'k', secret: 's' } ]
+      refuse: [ 'POST' ]
+      store: 'awssecrets'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://localhost/$/'
   }
   {
     in: {

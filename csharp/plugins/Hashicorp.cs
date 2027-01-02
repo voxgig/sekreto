@@ -58,14 +58,14 @@ namespace Voxgig.Sekreto.Plugins
         /// to 2 and reads "1" and true as 1.</summary>
         public static int KvOf(object given)
         {
-            if (null == given || false.Equals(given) || "".Equals(given))
-            {
-                return 0;
-            }
-
             bool isnum = given is sbyte or byte or short or ushort or int or uint or long or ulong
                 or float or double or decimal;
             double held = isnum ? Convert.ToDouble(given, CultureInfo.InvariantCulture) : double.NaN;
+
+            if (null == given || false.Equals(given) || "".Equals(given) || (isnum && double.IsNaN(held)))
+            {
+                return 0;
+            }
 
             if (0 == held || 1 == held || 2 == held)
             {
@@ -76,6 +76,7 @@ namespace Voxgig.Sekreto.Plugins
             // turn its 404s into misses; there is nothing safe to assume it
             // meant.
             string text = given is string str ? str
+                : double.IsInfinity(held) ? (0 < held ? "Infinity" : "-Infinity")
                 : held == Math.Round(held) && Math.Abs(held) < 1e18
                     ? ((long)held).ToString(CultureInfo.InvariantCulture)
                     : Json.Stringify(given);
@@ -148,7 +149,7 @@ namespace Voxgig.Sekreto.Plugins
 
                     try
                     {
-                        jwt = File.ReadAllText(file).Trim();
+                        jwt = Providers.FileText(file).TrimStart('\uFEFF').Trim();
                     }
                     catch (Exception)
                     {

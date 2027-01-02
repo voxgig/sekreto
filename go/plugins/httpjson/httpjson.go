@@ -1,12 +1,18 @@
 package httpjson
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
+	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/voxgig/sekreto/go/internal/jstext"
@@ -31,6 +37,21 @@ func SafeURL(target string) string {
 	return strings.SplitN(target, "?", 2)[0]
 }
 
+// HeaderValue takes the blanks off both ends of a header's value, and refuses
+// one that is not printable ASCII. INTERNAL: exported for the port's own tool.
+func HeaderValue(name string, value string, target string) (string, error) {
+	sent := strings.Trim(value, "\t\n\r ")
+
+	for _, char := range []byte(sent) {
+		if '\t' != char && (' ' > char || '~' < char) {
+			return "", sekreto.Fail("sekreto: cannot send the " + name + " header to " +
+				SafeURL(target) + ": it holds a character that no header can carry")
+		}
+	}
+
+	return sent, nil
+}
+
 // Call makes one JSON round-trip, returning the status and decoded
 // body. Network failure is always an error - an unreachable store is a
 // store that could not answer. A refusal is returned as refuse made it,
@@ -43,6 +64,10 @@ func Call(method string, target string, headers map[string]string, payload strin
 		}
 	}
 
+	if _, _, err := sekreto.SplitAddr(SafeURL(target)); nil != err {
+		return 0, nil, err
+	}
+
 	var reader io.Reader
 	if "" != payload {
 		reader = strings.NewReader(payload)
@@ -53,16 +78,42 @@ func Call(method string, target string, headers map[string]string, payload strin
 		return 0, nil, sekreto.Fail("sekreto: bad url: " + SafeURL(target))
 	}
 
-	for key, value := range headers {
-		request.Header.Set(key, value)
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
 	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		value, err := HeaderValue(name, headers[name], target)
+		if nil != err {
+			return 0, nil, err
+		}
+		request.Header.Set(name, value)
+	}
+
+	var begun atomic.Bool
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(),
+		&httptrace.ClientTrace{GotFirstResponseByte: func() { begun.Store(true) }}))
 
 	response, err := client.Do(request)
 	if nil != err {
-		return 0, nil, sekreto.Fail("sekreto: cannot reach " + SafeURL(target) + ": " +
-			strings.ReplaceAll(err.Error(), target, SafeURL(target)))
+		// The wrapper repeats the query. What it wraps repeats the answer
+		// once one has begun, and so can its error for the time limit.
+		why := errors.Unwrap(err)
+		if begun.Load() {
+			if !os.IsTimeout(err) {
+				return 0, nil, sekreto.Fail("sekreto: malformed response from " + SafeURL(target))
+			}
+			why = context.DeadlineExceeded
+		}
+		return 0, nil, sekreto.Fail("sekreto: cannot reach " + SafeURL(target) + ": " + why.Error())
 	}
 	defer response.Body.Close()
+
+	if _, named := response.Header["Content-Length"]; named && 0 > response.ContentLength {
+		return 0, nil, sekreto.Fail("sekreto: malformed response from " + SafeURL(target))
+	}
 
 	// LimitReader, not ReadAll: an endless body would otherwise be
 	// accumulated in memory until the deadline, which on a loopback or

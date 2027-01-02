@@ -113,7 +113,7 @@ fn awscall(
     };
     checkaddr(&addr)?;
 
-    let url = format!("{}/", trimslash(&addr));
+    let url = crate::sigv4::plainaddr(&format!("{}/", trimslash(&addr)))?;
     let body = json::stringify(payload);
 
     let mut headers = vec![

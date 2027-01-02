@@ -35,6 +35,11 @@ char sek_upper(char ch);
 char sek_lower(char ch);
 char *sek_lowercase(sek_pool *pool, const char *text);
 
+/* As sek_json_parse, for a caller that must not take `\u0000` for text
+ * that is not JSON: what holds one is read, each text cut off there, and
+ * `*nul` is 1. */
+sek_json *sek_json_read(sek_pool *pool, const char *text, int *nul);
+
 /* ---- reading a local file ------------------------------------------ */
 
 /* The whole file, or NULL with `*why` set to errno.

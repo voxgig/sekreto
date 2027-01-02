@@ -14,8 +14,11 @@ declare(strict_types=1);
 namespace Voxgig\Sekreto\Plugins;
 
 require_once __DIR__ . '/../src/Sekreto.php';
+require_once __DIR__ . '/../src/Addr.php';
 
 use Voxgig\Sekreto\SekretoError;
+
+use function Voxgig\Sekreto\splitaddr;
 
 /**
  * JavaScript's white space, which Number() trims, as the bytes of its UTF-8
@@ -119,6 +122,103 @@ function lifetime(mixed $expires): float
 }
 
 /**
+ * Join a chunked body back together, or null where its chunks do not add up:
+ * a hex size (any `;` extension dropped), CRLF, that many bytes, CRLF, until
+ * a size of zero. The http wrapper's own reader hands over what is left of a
+ * body that broke off as if it were whole.
+ */
+function dechunk(string $raw): ?string
+{
+    $out = '';
+    $at = 0;
+
+    while (false !== ($stop = strpos($raw, "\r\n", $at))) {
+        $digits = trim(explode(';', substr($raw, $at, $stop - $at), 2)[0], " \t");
+
+        // hexdec passes over what is no digit.
+        if (1 !== preg_match('/\A[0-9A-Fa-f]+\z/', $digits)) {
+            return null;
+        }
+
+        $size = hexdec($digits);
+        if (0 === $size) {
+            return $out;
+        }
+
+        // A float where it is past the largest int.
+        if (strlen($raw) - $stop - 4 < $size) {
+            return null;
+        }
+
+        $out .= substr($raw, $stop + 2, $size);
+        $at = $stop + 2 + $size + 2;
+    }
+
+    return null;
+}
+
+/**
+ * The body by the headers that say where it ends, or null where it is not
+ * what they say.
+ *
+ * @param array<int, string> $head
+ */
+function framed(array $head, string $raw): ?string
+{
+    $held = ['content-length' => [], 'transfer-encoding' => []];
+    foreach ($head as $line) {
+        [$name, $value] = explode(':', $line, 2) + [1 => ''];
+        $held[strtolower($name)][] = trim($value, " \t");
+    }
+
+    $lengths = $held['content-length'];
+    $encodings = $held['transfer-encoding'];
+
+    if ([] === $lengths) {
+        $chunked = str_contains(strtolower(implode(',', $encodings)), 'chunked');
+        return $chunked ? dechunk($raw) : $raw;
+    }
+
+    if (
+        1 !== count($lengths) || [] !== $encodings
+        || 1 !== preg_match('/\A[0-9]+\z/', $lengths[0])
+        || strlen($raw) < (float) $lengths[0]
+    ) {
+        return null;
+    }
+
+    return substr($raw, 0, (int) $lengths[0]);
+}
+
+/**
+ * The headers as they are sent, a value without the blanks at its ends.
+ * Refused where one is not printable ASCII. They come as a list, since the
+ * trace of an error shows how a text argument starts, and a list as `Array`.
+ *
+ * @param array<int, string> $headers
+ * @return array<int, string>
+ */
+function sendable(array $headers, string $url): array
+{
+    $sent = [];
+    foreach ($headers as $line) {
+        [$name, $value] = explode(':', $line, 2);
+        $value = trim($value, "\t\n\r ");
+
+        if (1 === preg_match('/[^\t -~]/', $value)) {
+            throw new SekretoError(
+                'sekreto: cannot send the ' . $name . ' header to ' . explode('?', $url)[0]
+                . ': it holds a character that no header can carry'
+            );
+        }
+
+        $sent[] = $name . ': ' . $value;
+    }
+
+    return $sent;
+}
+
+/**
  * One JSON round-trip, returning [status, decoded-json-or-null].
  *
  * A 404 is a normal answer here, not a failure: it means the store does not
@@ -143,29 +243,43 @@ function fetchjson(
         throw $refused;
     }
 
+    // Put together again, as PHP takes no port with zeros in front of it.
+    [$host, $port] = splitaddr(explode('?', $url)[0]);
+    $scheme = substr($url, 0, strpos($url, '://') + 3);
+    $path = substr($url, strlen($scheme) + strcspn($url, '/?#', strlen($scheme)));
+    $dialled = $scheme . $host . ':' . $port . $path;
+
     $options = [
         'method' => $method,
-        'header' => implode("\r\n", $headers),
+        'header' => implode("\r\n", sendable($headers, $url)),
         // Read the body of an error response rather than throwing it away.
         'ignore_errors' => true,
         'timeout' => 10,
         'follow_location' => 0,
         'max_redirects' => 0,
+        // Left on, it drops the header that names the chunks.
+        'auto_decode' => false,
     ];
 
     if (null !== $body) {
         $options['content'] = $body;
     }
 
-    $context = stream_context_create(['http' => $options]);
+    $stream = @fopen($dialled, 'rb', false, stream_context_create(['http' => $options]));
+
+    if (false === $stream) {
+        throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0]);
+    }
 
     // maxlen + 1: an endless body would otherwise be accumulated in memory
     // until the deadline, which on a loopback or datacentre link is
     // gigabytes. One byte over the bound is enough to know it was exceeded.
-    $text = @file_get_contents($url, false, $context, 0, HTTP_MAXBODY + 1);
+    $text = (string) @stream_get_contents($stream, HTTP_MAXBODY + 1);
+    $meta = stream_get_meta_data($stream);
+    fclose($stream);
 
-    if (false === $text) {
-        throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0]);
+    if ($meta['timed_out']) {
+        throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0] . ': timed out');
     }
 
     // An endless body is a store that could not answer, so this raises
@@ -175,11 +289,15 @@ function fetchjson(
         throw new SekretoError('sekreto: oversized response from ' . explode('?', $url)[0]);
     }
 
-    $status = 0;
-    foreach ($http_response_header ?? [] as $line) {
-        if (1 === preg_match('#^HTTP/\S+\s+(\d+)#', $line, $match)) {
-            $status = (int) $match[1];
-        }
+    $line = $meta['wrapper_data'][0] ?? '';
+    if (1 !== preg_match('#\AHTTP/1\.[01] ([0-9]{3})(?: |\z)#', $line, $match)) {
+        throw new SekretoError('sekreto: malformed response from ' . explode('?', $url)[0]);
+    }
+    $status = (int) $match[1];
+
+    $text = framed($meta['wrapper_data'], $text);
+    if (null === $text) {
+        throw new SekretoError('sekreto: malformed response from ' . explode('?', $url)[0]);
     }
 
     $parsed = json_decode($text, true);

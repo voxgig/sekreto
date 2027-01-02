@@ -250,9 +250,6 @@ def readmaybe (path : String) : IO (Option ByteArray) :=
       | .noFileOrDirectory _ _ _ => return none
       | _ => do if ← absentpath path then return none else throw err)
 
-/-- Bytes as text, or the empty string when they are not UTF-8. -/
-def astext (bytes : ByteArray) : String := (String.fromUTF8? bytes).getD ""
-
 -- ------------------------------- providers as voxgig/plugin definitions
 
 /-- The export key under which a provider definition publishes the

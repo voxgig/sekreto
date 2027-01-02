@@ -202,7 +202,9 @@ ProviderSpec specof(Map<String, dynamic> options) {
         )
       : null;
 
-  final kv = options['kv'];
+  // NaN is none given, as the canonical's `||` reads it.
+  final given = options['kv'];
+  final kv = given is double && given.isNaN ? null : given;
 
   return ProviderSpec(
     kind: _str(options, 'kind') ?? '',

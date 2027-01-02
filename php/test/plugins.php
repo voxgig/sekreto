@@ -35,6 +35,7 @@ use Voxgig\Sekreto\SekretoError;
 
 use function Voxgig\Sekreto\builtins;
 use function Voxgig\Sekreto\providerplugin;
+use function Voxgig\Sekreto\writejson;
 use function Voxgig\Sekreto\Plugins\allplugins;
 use function Voxgig\Sekreto\Plugins\hashicorp;
 
@@ -275,6 +276,31 @@ testcase('asekretoerrorthrownindefinecomesbackoutasitself', function (): void {
     same('sekreto: hashicorp: unsupported kv version: 3', $err->getMessage());
 });
 
+function refusalofkv(mixed $kv): string
+{
+    return threw(SekretoError::class, fn() => (new Sekreto([
+        'plugins' => [hashicorp()],
+        'providers' => [['kind' => 'hashicorp', 'addr' => 'http://127.0.0.1:1',
+                         'token' => 't', 'kv' => $kv]],
+        'refuse' => fn(string $method, string $url) => new SekretoError('asked ' . $url),
+    ]))->get('api.token'))->getMessage();
+}
+
+// Options can hold a number that JSON has no text for. An infinite kv is
+// no version, and NaN is none given, as the address asked shows.
+testcase('aninfinitekvisnoversion', function (): void {
+    $unsupported = 'sekreto: hashicorp: unsupported kv version: ';
+    same($unsupported . 'Infinity', refusalofkv(INF));
+    same($unsupported . '-Infinity', refusalofkv(-INF));
+    same('asked http://127.0.0.1:1/v1/secret/data/api', refusalofkv(NAN));
+});
+
+testcase('akvthatjsonhasnotextforisnamedbyitstype', function (): void {
+    foreach ([[[NAN], 'array'], [["\xff"], 'array'], [STDIN, 'resource (stream)']] as [$kv, $want]) {
+        same('sekreto: hashicorp: unsupported kv version: ' . $want, refusalofkv($kv));
+    }
+});
+
 // ...and any other error is not sekreto's to rewrite: it surfaces as the
 // host reports it, naming the instance and the cause.
 testcase('anyothererrorthrownindefineisthehostsreportofit', function (): void {
@@ -435,8 +461,142 @@ testcase('afunctionpassedasapluginisrefused', function (): void {
     same("sekreto: not a plugin definition: 'hashicorp'", $err->getMessage());
 });
 
+/** Texts that JSON.parse refuses. */
+const NOTJSON = [
+    '{"a":1} x', '{"a":1}{"a":2}', '{"a":1}}', '{"a":1},', '1 2', '[1]]', 'truex', 'nullx',
+    '{"a":1 "b":2}', '[1 2]', '{"a":1]', '[1}', '{"a":1,}', '[1,]', '{,"a":1}', '[,1]',
+    '{"a":1,,"b":2}', '[1,,2]', '{"a"}', '{"a" 1}', '{"a"=1}', '{"a":}', '{"a"::1}', '{a:1}',
+    "{'a':1}", "'a'", 'tru', 'True', 'undefined', '"\\q"', "\"\\'\"", '"\\x41"', '"\\U0041"',
+    '"\\0"', "\"\\\n\"", '/* c */{"a":1}', '{"a":1/* c */}', '{"a":1}//c', "{\"a\":1//c\n}",
+    "#c\n{\"a\":1}", "\"x\x01y\"", "\"x\ty\"", "\"x\ny\"", "\"x\ry\"", "\"x\x1fy\"", "\"x\x00y\"",
+    "{\"x\ty\":1}", "[\f1]", "[\v1]", "[\x001]", "[\x1c1]", "[\u{85}1]", "[\u{a0}1]", "[\u{1680}1]",
+    "[\u{2000}1]", "[\u{2028}1]", "[\u{202f}1]", "[\u{205f}1]", "[\u{3000}1]", "\f1", "1\f",
+    "1\x00", '{"a":"b', '{"a":"b"', '{"a":', '{"a"', '{"a', '{', '[1', '[', '"a', '"a\\', '"a\\u00',
+    '', ' ',
+];
+
+/** Texts that it reads, each with what it holds under `a`. */
+const ISJSON = [
+    [" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", 'x'],
+    ['{"b":{},"c":null,"d":true,"e":false,"f":-0.5e+1,"a":"x"}', 'x'],
+    ['{"a":"\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC"}', "\"\\/\x08\f\n\r\tA\u{e9}\u{20ac}"],
+    ['{"a":"\\\\q"}', '\\q'], ['{"a":"// \\"/* \\\\"}', '// "/* \\'],
+    ["{\"a\":\"\x7f\u{85}\u{2028}\"}", "\x7f\u{85}\u{2028}"], ['{"a":"x","a":"y"}', 'y'],
+    ['{"a":"x","b":1,"a":{"a":"z"},"a":"y"}', 'y'], ['{"":"x","a":"y"}', 'y'],
+];
+
+/**
+ * What a chain of one store makes of the answers, which a server in a
+ * process of its own gives, one a request. A warning fails the lookup, as
+ * it does in an application whose error handler throws.
+ *
+ * @param array<string, mixed> $spec
+ * @param array<int, string> $answers
+ * @return array<int, ?string>
+ */
+function asked(array $spec, string $name, array $answers, ?int $lookups = null): array
+{
+    $serve = <<<'CODE'
+        $answers = array_map('base64_decode', explode("\n", stream_get_contents(STDIN)));
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        echo stream_socket_get_name($server, false), "\n";
+        foreach ($answers as $answer) {
+            $conn = stream_socket_accept($server, 10);
+            $length = 0;
+            while (!in_array($line = fgets($conn), ["\r\n", false], true)) {
+                $length = 0 === stripos($line, 'content-length:') ? (int) substr($line, 15) : $length;
+            }
+            0 < $length && stream_get_contents($conn, $length);
+            fwrite($conn, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " .
+                strlen($answer) . "\r\n\r\n" . $answer);
+            fclose($conn);
+        }
+        CODE;
+
+    $child = proc_open([PHP_BINARY, '-r', $serve], [['pipe', 'r'], ['pipe', 'w']], $pipes);
+    fwrite($pipes[0], implode("\n", array_map('base64_encode', $answers)));
+    fclose($pipes[0]);
+    $addr = 'http://' . trim((string) fgets($pipes[1]));
+
+    $secrets = new Sekreto([
+        'plugins' => allplugins(), 'providers' => [$spec + ['addr' => $addr]], 'cache' => false,
+    ]);
+
+    set_error_handler(fn (int $level, string $said) => throw new \ErrorException($said));
+    $made = [];
+    for ($at = 0; $at < ($lookups ?? count($answers)); $at++) {
+        try {
+            $made[] = $secrets->try($name);
+        } catch (SekretoError | \ErrorException $err) {
+            $made[] = $err->getMessage();
+        }
+    }
+    restore_error_handler();
+
+    proc_terminate($child);
+    proc_close($child);
+    return $made;
+}
+
+testcase('atextisreadasjsonparsereadsit', function (): void {
+    $vault = ['kind' => 'hashicorp', 'token' => 't', 'kv' => 1];
+    $aws = ['kind' => 'awssecrets', 'region' => 'r', 'keyid' => 'k', 'secret' => 's'];
+    $held = fn (string $text): string => json_encode(['SecretString' => $text]);
+
+    foreach (asked($vault, 'api.a', NOTJSON) as $at => $made) {
+        same(1, preg_match('/malformed response/', (string) $made), json_encode(NOTJSON[$at]));
+    }
+
+    $plain = array_map($held, NOTJSON);
+    same(NOTJSON, asked($aws, 'api', $plain), 'a SecretString that is not JSON');
+    same(array_fill(0, count(NOTJSON), null), asked($aws, 'api.a', $plain), 'a field of it');
+
+    $texts = array_column(ISJSON, 0);
+    $wanted = array_column(ISJSON, 1);
+    $under = fn (string $text): string => '{"data":' . $text . '}';
+    same($wanted, asked($vault, 'api.a', array_map($under, $texts)), 'an answer');
+    same($wanted, asked($aws, 'api.a', array_map($held, $texts)), 'a SecretString');
+});
+
+// PHP has no property whose name starts with a NUL, and no text for an
+// object.
+testcase('afieldofasecretstringisreadasavaultsis', function (): void {
+    $vault = ['kind' => 'hashicorp', 'token' => 't', 'kv' => 1];
+    $aws = ['kind' => 'awssecrets', 'region' => 'r', 'keyid' => 'k', 'secret' => 's'];
+    $texts = [
+        '{"\u0000b":1,"a":"x"}', '{"a":{"b":1}}', '{"a":[1]}', '{"a":1}', '{"a":null}', '{}', '[]',
+        '[{"a":"x"}]', " \n{\"a\":\"x\"}",
+    ];
+
+    $want = asked($vault, 'api.a', array_map(fn ($text) => '{"data":' . $text . '}', $texts));
+    same('x', $want[0], 'a name that starts with a NUL');
+
+    $held = array_map(fn ($text) => json_encode(['SecretString' => $text]), $texts);
+    same($want, asked($aws, 'api.a', $held), 'a SecretString');
+});
+
+// An entry that is no map has no id, and an item with no list has no fields.
+testcase('a1passworditemofanothershapeholdsnosecret', function (): void {
+    $answers = ['[{"id":"v"}]'];
+    $pairs = [
+        '[$] {}', '[{"id":"i"}] $', '[{"id":"i"}] {"fields":$}', '[{"id":"i"}] {"fields":[$]}',
+    ];
+    foreach (['"x"', '1', '[1]', 'true', 'null', '{}'] as $held) {
+        foreach ($pairs as $pair) {
+            array_push($answers, ...explode(' ', str_replace('$', $held, $pair)));
+        }
+    }
+    $spec = ['kind' => 'onepassword', 'token' => 't', 'vault' => 'v'];
+
+    same(array_fill(0, 24, null), asked($spec, 'api.token', $answers, 24), 'an item');
+});
+
 // A text expiry is a lifetime only when the whole of it is a number, as
 // the canonical's Number() reads it.
+testcase('abytethatisnotutf8iswrittenasufffd', function (): void {
+    same("{\"jwt\":\"jwt-\u{FFFD}\"}", writejson(['jwt' => "jwt-\xFF"]));
+});
+
 testcase('atextexpiryisawholenumberornone', function (): void {
     require_once __DIR__ . '/../plugins/azuresecrets.php';
 

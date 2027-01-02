@@ -136,10 +136,52 @@ char *sek_safeaddr(sek_pool *pool, const char *addr) {
  * host literally, so a numeric form no parser agrees on is refused rather
  * than guessed at. */
 sek_err sek_checkaddr(sek_pool *pool, const char *addr) {
+  char *host;
+  int port;
+  sek_err err = sek_splitaddr(pool, addr, &host, &port);
+
+  if (NULL != err || sek_has_prefix(addr, "https://")) {
+    return err;
+  }
+
+  /* Literal, and exactly four entries. Nothing is normalised:
+   * `0177.0.0.1`, `2130706433`, `127.0.0.2` and `[::ffff:127.0.0.1]` are
+   * all refused, because no two URL parsers agree on what they mean. */
+  if (0 == strcmp(host, "localhost") || 0 == strcmp(host, "127.0.0.1") ||
+      0 == strcmp(host, "::1") || 0 == strcmp(host, "[::1]")) {
+    return NULL;
+  }
+
+  return sek_fmt(pool, "sekreto: refusing to send a token in plaintext to %s (use https)",
+                 sek_safeaddr(pool, addr));
+}
+
+/* What follows a host, colon and all, as a port: `own` where it names none,
+ * and 0 where no client can dial it. */
+static int portof(const char *text, int own) {
+  int port;
+
+  if ('\0' == text[0] || 0 == strcmp(text, ":")) {
+    return own;
+  }
+  if (':' != text[0]) {
+    return 0;
+  }
+
+  text += 1 + strspn(text + 1, "0");
+  if (5 < strlen(text) || '\0' != text[strspn(text, "0123456789")]) {
+    return 0;
+  }
+
+  port = atoi(text);
+  return 65535 < port ? 0 : port;
+}
+
+sek_err sek_splitaddr(sek_pool *pool, const char *addr, char **host, int *port) {
   const char *rest;
   const char *stop;
+  const char *mark;
   char *authority;
-  char *host;
   int tls;
 
   if (NULL == addr) {
@@ -175,38 +217,25 @@ sek_err sek_checkaddr(sek_pool *pool, const char *addr) {
                    sek_safeaddr(pool, addr));
   }
 
-  /* An opening bracket with no closing one is not an address at all. */
-  if ('[' == authority[0] && NULL == strchr(authority, ']')) {
+  /* A bracketed IPv6 literal keeps its brackets. Splitting the authority
+   * on the first colon yields `[`, so `http://[::1]:8200` could never
+   * match the allowlist above - which refuses a legitimate local vault. */
+  if ('[' == authority[0]) {
+    mark = strchr(authority, ']');
+    mark = NULL == mark ? authority : mark + 1;
+  } else {
+    mark = authority + strcspn(authority, ":");
+  }
+
+  /* An opening bracket with no closing one is not an address at all, nor
+   * is a port that no client can dial. */
+  *port = portof(mark, tls ? 443 : 80);
+  if (0 == *port) {
     return sek_fmt(pool, "sekreto: not a valid http(s) address: %s", sek_safeaddr(pool, addr));
   }
 
-  if (tls) {
-    return NULL;
-  }
-
-  /* A bracketed IPv6 literal keeps its brackets. Splitting the authority
-   * on the first colon yields `[`, so `http://[::1]:8200` could never
-   * match the allowlist below - which refuses a legitimate local vault. */
-  if ('[' == authority[0]) {
-    const char *close = strchr(authority, ']');
-    host = sek_strndup(pool, authority, (size_t)(close - authority) + 1);
-  } else {
-    const char *colon = strchr(authority, ':');
-    host = NULL == colon ? sek_strdup(pool, authority)
-                         : sek_strndup(pool, authority, (size_t)(colon - authority));
-  }
-  host = sek_lowercase(pool, host);
-
-  /* Literal, and exactly four entries. Nothing is normalised:
-   * `0177.0.0.1`, `2130706433`, `127.0.0.2` and `[::ffff:127.0.0.1]` are
-   * all refused, because no two URL parsers agree on what they mean. */
-  if (0 == strcmp(host, "localhost") || 0 == strcmp(host, "127.0.0.1") ||
-      0 == strcmp(host, "::1") || 0 == strcmp(host, "[::1]")) {
-    return NULL;
-  }
-
-  return sek_fmt(pool, "sekreto: refusing to send a token in plaintext to %s (use https)",
-                 sek_safeaddr(pool, addr));
+  *host = sek_lowercase(pool, sek_strndup(pool, authority, (size_t)(mark - authority)));
+  return NULL;
 }
 
 /* ---- the four built-in kinds --------------------------------------- */

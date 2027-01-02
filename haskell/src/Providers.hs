@@ -24,11 +24,14 @@
 -- A port of typescript/src/provider/support.ts and
 -- typescript/src/provider/builtin.ts, which are canonical.
 
+{-# LANGUAGE ForeignFunctionInterface #-}
+
 module Providers
   ( AuthSpec (..),
     ProviderSpec (..),
     builtinkinds,
     builtins,
+    bytesof,
     checkaddr,
     chomp,
     emptyauth,
@@ -39,13 +42,18 @@ module Providers
     holdprovider,
     first,
     loading,
+    nameof,
     optionsof,
+    pathof,
+    placeof,
     pluginkinds,
     providerexport,
     providerplugin,
     readsecret,
     safeaddr,
     specof,
+    splitaddr,
+    systemtext,
     takeprovider,
     trim,
     trimslash,
@@ -54,23 +62,27 @@ where
 
 import Bytes (utf8decode, utf8encode)
 import Control.Exception (IOException, evaluate, throwIO, try)
-import Control.Monad (when)
+import Control.Monad (msum, when)
 import qualified Data.ByteString as B
-import Data.Char (isSpace, toLower)
+import Data.Char (chr, digitToInt, isDigit, isSpace, ord, toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (elemIndex, isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
 import Foreign.C.Error (Errno (..), eNOTDIR)
+import Foreign.C.String (CString)
+import Foreign.Marshal.Utils (maybePeek)
 import qualified GHC.Foreign as Foreign
 import GHC.IO.Encoding (getFileSystemEncoding)
 import GHC.IO.Exception (ioe_errno)
 import Host (instExport)
 import Names (envkey, parsedotenv)
 import Provider (Provider (..), Refuse, SekretoError (..), forced)
-import System.Environment (getEnvironment, lookupEnv)
+import System.Directory (getModificationTime)
+import System.Environment (lookupEnv)
 import System.FilePath ((</>))
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (ioeSetFileName, isDoesNotExistError)
 import System.IO.Unsafe (unsafePerformIO)
+import System.Info (os)
 import Types (details2, raise)
 import Value (Value (..), asBool, asNum, asStr, isBool, isMap, isNum, renderJson, vget, vkeys, vset)
 
@@ -364,13 +376,31 @@ lastindex want body = case [at | (at, head) <- zip [0 ..] body, want == head] of
 -- agrees on is refused rather than guessed at.
 checkaddr :: String -> IO ()
 checkaddr addr = do
+  (host, _) <- splitaddr addr
+
+  when
+    ( not ("https://" `isPrefixOf` addr)
+        && not (elem host ["localhost", "127.0.0.1", "::1", "[::1]"])
+    )
+    $ fail'
+      ("sekreto: refusing to send a token in plaintext to " ++ safeaddr addr ++ " (use https)")
+
+-- | The host in lower case, brackets and all, and the port: the scheme's
+-- own where the address names none. Refuses all that 'checkaddr' does but
+-- plaintext, for the metadata servers that are asked over http.
+splitaddr :: String -> IO (String, Int)
+splitaddr = either fail' pure . placeof
+
+-- | What 'splitaddr' reads, or the error it raises.
+placeof :: String -> Either String (String, Int)
+placeof addr = do
   scheme <-
     if "https://" `isPrefixOf` addr
       then pure "https://"
       else
         if "http://" `isPrefixOf` addr
           then pure "http://"
-          else fail' ("sekreto: not an http(s) address: " ++ safeaddr addr)
+          else Left ("sekreto: not an http(s) address: " ++ safeaddr addr)
 
   let rest = drop (length scheme) addr
       authority = takeWhile (\head -> not (elem head "/?#")) rest
@@ -383,25 +413,28 @@ checkaddr addr = do
   -- a request to evil.example.com that reads, to anything that splits the
   -- authority on ':', as loopback.
   when (elem '@' authority) $
-    fail' ("sekreto: refusing an address with embedded credentials: " ++ safeaddr addr)
+    Left ("sekreto: refusing an address with embedded credentials: " ++ safeaddr addr)
 
-  -- An opening bracket with no closing one is not an address at all.
-  when ("[" `isPrefixOf` authority && not (elem ']' authority)) $
-    fail' ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
+  -- A bracketed IPv6 literal keeps its brackets. Splitting the
+  -- authority on the first colon yields '[', so `http://[::1]:8200`
+  -- could never match, and a legitimate local vault would be refused.
+  let mark
+        | "[" `isPrefixOf` authority = maybe 0 (+ 1) (elemIndex ']' authority)
+        | otherwise = length (takeWhile (':' /=) authority)
+      (host, port) = splitAt mark authority
+      digits = dropWhile ('0' ==) (drop 1 port)
+      number
+        | port `elem` ["", ":"] = if "https://" == scheme then 443 else 80
+        | ":" `isPrefixOf` port && all isDigit digits && null (drop 5 digits) =
+            foldl (\worth digit -> worth * 10 + digitToInt digit) 0 digits
+        | otherwise = 0
 
-  when ("https://" /= scheme) $ do
-    -- A bracketed IPv6 literal keeps its brackets. Splitting the
-    -- authority on the first colon yields '[', so `http://[::1]:8200`
-    -- could never match, and a legitimate local vault would be refused.
-    let host =
-          map toLower $
-            if "[" `isPrefixOf` authority
-              then takeWhile (']' /=) authority ++ "]"
-              else takeWhile (':' /=) authority
+  -- An opening bracket with no closing one is not an address at all, nor
+  -- is a port that no client can dial.
+  when (1 > number || 65535 < number) $
+    Left ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
 
-    when (not (elem host ["localhost", "127.0.0.1", "::1", "[::1]"])) $
-      fail'
-        ("sekreto: refusing to send a token in plaintext to " ++ safeaddr addr ++ " (use https)")
+  pure (map toLower host, number)
 
 -- | Read a whole file. Absence - of the file, or of a directory on the
 -- way to it - is a MISS, because it means "no secrets here"; anything
@@ -413,44 +446,102 @@ checkaddr addr = do
 -- there" for a permission error too, and that would turn a locked mount -
 -- the canonical "unreadable store" - into a miss.
 readsecret :: String -> IO (Either String (Maybe String))
-readsecret path = do
-  outcome <- try (B.readFile path)
+readsecret file = do
+  outcome <- try (pathof file >>= B.readFile)
 
   case outcome of
     Right raw -> pure (Right (Just (utf8decode raw)))
     Left err
-      | isDoesNotExistError err || throughafile err -> pure (Right Nothing)
-      | otherwise -> pure (Left (show (err :: IOException)))
+      | absent err -> pure (Right Nothing)
+      | otherwise -> pure (Left (show (ioeSetFileName err file)))
 
 -- | ENOTDIR: a path through a plain file, which is "no secrets here" as
 -- much as a path that is not there. The error's type cannot say so: a
 -- directory read as a file has the same one.
-throughafile :: IOException -> Bool
-throughafile err = let Errno code = eNOTDIR in Just code == ioe_errno err
+absent :: IOException -> Bool
+absent err = isDoesNotExistError err || Just code == ioe_errno err
+  where
+    Errno code = eNOTDIR
+
+-- | The path of the file that @text@ names, as the runtime is to be given
+-- it. Internal, as 'envtext' is.
+pathof :: String -> IO String
+pathof text = nameof text >>= systemtext
+
+-- | The bytes of that file's name. Internal, as 'envtext' is.
+--
+-- A name is UTF-8 whatever the locale. The runtime writes one by the
+-- locale, and so misses the file or refuses the name. The name as it writes
+-- it is taken where that file is there and the UTF-8 one is not.
+nameof :: String -> IO B.ByteString
+nameof text = do
+  own <- try (written text)
+
+  case own :: Either IOException B.ByteString of
+    Right same | raw /= same -> do
+      name <- systemtext raw
+      taken <- (&&) <$> missing name <*> (not <$> missing text)
+      pure (if taken then same else raw)
+    _ -> pure raw
+  where
+    raw = bytesof text
+    missing name = either absent (const False) <$> try (getModificationTime name)
+
+-- | Text for the system, in UTF-8. Internal, as 'envtext' is. A byte that
+-- the runtime could not read, and keeps as an escape, is that byte again.
+bytesof :: String -> B.ByteString
+bytesof = B.concat . map shape
+  where
+    shape head
+      | '\xdc80' <= head && '\xdcff' >= head = B.singleton (fromIntegral (ord head))
+      | otherwise = utf8encode [head]
+
+-- | The text that the runtime writes as these bytes: what it reads them as.
+-- Internal, as 'envtext' is.
+--
+-- Where that is not written back whole, each byte past ASCII goes as an
+-- escape. A program that sets an encoding itself may have turned the
+-- escapes off, so they come last.
+systemtext :: B.ByteString -> IO String
+systemtext raw = do
+  fs <- getFileSystemEncoding
+  outcome <- try $ do
+    text <- B.useAsCStringLen raw (Foreign.peekCStringLen fs)
+    same <- written text
+    pure (if raw == same then text else escaped)
+  pure (either (const escaped) id (outcome :: Either IOException String))
+  where
+    escaped = map shape (B.unpack raw)
+    shape byte = chr (fromIntegral byte + (if 0x80 > byte then 0 else 0xdc00))
+
+-- | Text as the runtime writes a name.
+written :: String -> IO B.ByteString
+written text = do
+  fs <- getFileSystemEncoding
+  Foreign.withCStringLen fs text B.packCStringLen
 
 -- ---------------------------------------------------------- built in
+
+foreign import ccall unsafe "getenv" c_getenv :: CString -> IO CString
 
 -- | An environment variable as UTF-8 text, or Nothing when it is not set.
 -- Internal: the kinds and this port's own tool read the environment
 -- through it, and it is no part of the API.
 --
--- The runtime reads a name and a value by the locale, and keeps a byte it
--- cannot read as an escape. So a name is looked for as the runtime would
--- have read its bytes, and a value goes back to the bytes it came from
--- and is read as UTF-8. A name that the program itself put there is found
--- as the runtime reads it. The whole environment is searched, since
--- 'lookupEnv' writes a name by an encoding that drops those escapes. A
--- name no variable can have is left to 'lookupEnv', as before.
+-- The system is asked for the bytes, since the runtime reads a name and a
+-- value by the locale, or by what the program set. A name that the program
+-- itself put there is found as the runtime writes it. A name no variable
+-- can have is left to 'lookupEnv', and so is Windows, where a variable is
+-- text.
 envtext :: String -> IO (Maybe String)
 envtext name
-  | null name || any (`elem` "=\0") name = lookupEnv name
+  | null name || any (`elem` "=\0") name || "mingw32" == os = lookupEnv name
   | otherwise = do
-      fs <- getFileSystemEncoding
-      key <- B.useAsCStringLen (utf8encode name) (Foreign.peekCStringLen fs)
-      held <- getEnvironment
-      case lookup key held of
-        Just text -> Just . utf8decode <$> Foreign.withCStringLen fs text B.packCStringLen
-        Nothing -> pure (lookup name held)
+      own <- try (written name) :: IO (Either IOException B.ByteString)
+      found <- mapM held (utf8encode name : either (const []) pure own)
+      pure (utf8decode <$> msum found)
+  where
+    held key = B.useAsCString key c_getenv >>= maybePeek B.packCString
 
 -- | Environment variables: @api.token@ from @API_TOKEN@.
 envprovider :: String -> Provider

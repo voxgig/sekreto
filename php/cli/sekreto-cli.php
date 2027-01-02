@@ -242,10 +242,15 @@ function main(array $argv): int
         return 2;
     }
 
-    [$status, $body] = httpget($url, [
-        'Authorization: Bearer ' . $token,
-        'X-Sekreto-Lang: ' . LANG,
-    ]);
+    try {
+        [$status, $body] = httpget($url, [
+            'Authorization: Bearer ' . $token,
+            'X-Sekreto-Lang: ' . LANG,
+        ]);
+    } catch (\Throwable $err) {
+        fwrite(STDERR, 'sekreto-cli: ' . $secrets->redact($err->getMessage()) . "\n");
+        return 1;
+    }
 
     if (200 !== $status) {
         // Never print the token itself, even when the call fails.

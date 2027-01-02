@@ -144,7 +144,7 @@ test: build check-core
 	$(CLJ) "$(LIBCP):test:$(OMNI)/clojure/src" clojure.main -m voxgig.sekreto.test.main
 	$(CLJ) "$(LIBCP):test" clojure.main -m voxgig.sekreto.test.plugins
 	$(CLJ) "$(LIBCP):test" clojure.main -m voxgig.sekreto.test.minivault
-	$(CLJ) "$(CORECP):test" clojure.main -m voxgig.sekreto.test.env
+	$(CLJ) "$(LIBCP):test" clojure.main -m voxgig.sekreto.test.env
 
 clean:
 	rm -rf build .cpcache

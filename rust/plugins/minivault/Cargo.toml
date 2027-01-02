@@ -27,7 +27,7 @@ license = "MIT"
 
 [dependencies]
 voxgig_sekreto = { path = "../.." }
-voxgig_plugin = { path = "../../.plugin/rust" }
+voxgig_plugin = { workspace = true }
 ring = "0.17"
 
 [lib]

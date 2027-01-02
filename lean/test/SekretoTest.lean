@@ -220,7 +220,7 @@ def SIGV4 : Subject := fun args =>
     headers := pairsof (jget entry "headers"),
     body := textof (jget entry "body"),
     session := textof (jget entry "session") }
-  .ok (some (toomni (Sekreto.sigv4 input)))
+  (Sekreto.sigv4 input).map (fun signed => some (toomni signed))
 
 def REDACT : Subject := fun args =>
   let entry := args.getD 0 none
@@ -621,6 +621,54 @@ def seamUnreached : IO Fault :=
 
     return firstfault faults
 
+/-- What a secret holds after `tok-`, and the text the canonical port reads. -/
+def TEXTS : List (String × List UInt8 × String) := [
+  ("good", [0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80], "é☃😀"),
+  ("good, then a lone FF", [0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80, 0xFF], "é☃😀\uFFFD"),
+  ("the edges", [0xC2, 0x80, 0xED, 0x9F, 0xBF, 0xEE, 0x80, 0x80, 0xFF], "\u0080\uD7FF\uE000\uFFFD"),
+  ("the last", [0xF0, 0x90, 0x80, 0x80, 0xF4, 0x8F, 0xBF, 0xBF, 0xFF],
+    String.mk [Char.ofNat 0x10000, Char.ofNat 0x10FFFF, '\uFFFD']),
+  ("a letter of Latin-1", [0xE9, 0x61], "\uFFFDa"),
+  ("cut at its end", [0xE2, 0x98], "\uFFFD"),
+  ("cut in the middle", [0xE2, 0x98, 0x61], "\uFFFDa"),
+  ("cut by another", [0xE2, 0xC3, 0xA9], "\uFFFDé"),
+  ("four bytes, cut at three", [0xF0, 0x9F, 0x98], "\uFFFD"),
+  ("no lead byte", [0x80], "\uFFFD"),
+  ("overlong, two bytes", [0xC0, 0xAF], "\uFFFD\uFFFD"),
+  ("overlong, three bytes", [0xE0, 0x80, 0xAF], "\uFFFD\uFFFD\uFFFD"),
+  ("a surrogate", [0xED, 0xA0, 0x80], "\uFFFD\uFFFD\uFFFD"),
+  ("past the last", [0xF4, 0x90, 0x80, 0x80], "\uFFFD\uFFFD\uFFFD\uFFFD"),
+  ("a lead byte of no sequence", [0xF5, 0x80, 0x80, 0x80], "\uFFFD\uFFFD\uFFFD\uFFFD")]
+
+-- A weaker store is behind each, so a text taken for an absent one shows.
+def seamTexts : IO Fault :=
+  IO.FS.withTempDir fun scratch => do
+    let dir := scratch.toString
+    let tool := dir ++ "/tool"
+    IO.FS.writeFile tool "#!/bin/sh\ncat \"$(dirname \"$0\")/API_TOKEN\"\n"
+    IO.setAccessRights tool { user := { read := true, execution := true } }
+
+    let mut faults : List Fault := []
+
+    for (label, raw, text) in TEXTS do
+      let token := "tok-".toUTF8 ++ ByteArray.mk raw.toArray ++ "\n".toUTF8
+      IO.FS.writeBinFile (dir ++ "/API_TOKEN") token
+      -- The byte in the comment must not cost the file its key.
+      IO.FS.writeBinFile (dir ++ "/.env")
+        ("#".toUTF8 ++ ByteArray.mk #[0xE9] ++ "\nAPI_TOKEN=".toUTF8 ++ token)
+
+      for kind in ["file", "dotenv"] do
+        faults := faults ++ [wants s!"{kind}, {label}" ("tok-" ++ text) (← answer kind dir)]
+
+      for kind in ["boru", "secretspec"] do
+        let secrets ← Sekreto.sekreto {
+          plugins := Sekreto.allplugins, providers := [{ kind := kind, command := tool }] }
+        let got ← tryCatch (secrets.get "api.token") (fun err => return Sekreto.why err)
+        secrets.close
+        faults := faults ++ [wants s!"{kind}, {label}" ("tok-" ++ text) got]
+
+    return firstfault faults
+
 def seamSurrogates : IO Fault := do
   let reads := fun (escaped wanted : String) =>
     wants escaped wanted (match Sekreto.Json.parse ("\"" ++ escaped ++ "\"") with
@@ -657,6 +705,65 @@ def seamJsonNumbers : IO Fault := do
     reads "0" 0.0, reads "-0" 0.0, reads "10" 10.0, reads "-1" (-1.0), reads "0.5" 0.5,
     reads "-0.5" (-0.5), reads "1e2" 100.0, reads "1E+2" 100.0, reads "1.5e-3" 0.0015,
     reads "0e0" 0.0])
+
+/-- Texts that JSON.parse refuses, and texts that it reads, each with what it
+holds under `a`. -/
+def seamJsonTexts : IO Fault := do
+  let refused := fun (text : String) =>
+    (Sekreto.Json.parse text).map (fun _ => s!"{Sekreto.Json.quote text} was read")
+  let reads := fun (row : String × String) =>
+    wants row.1 row.2 (((Sekreto.Json.parse row.1).bind (·.get? "a")).bind
+      Sekreto.Json.asstr |>.getD "<nothing>")
+
+  return firstfault ([
+    "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+    "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+    "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+    "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+    "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+    "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\x01y\"", "\"x\ty\"", "\"x\ny\"",
+    "\"x\ry\"", "\"x\x1fy\"", "\"x\x00y\"", "{\"x\ty\":1}", "[\x0c1]", "[\x0b1]", "[\x001]",
+    "[\x1c1]", "[\x851]", "[\xa01]", "[\u16801]", "[\u20001]", "[\u20281]", "[\u202f1]",
+    "[\u205f1]", "[\u30001]", "\x0c1", "1\x0c", "1\x00", "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":",
+    "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "", " "].map refused ++ [
+    (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+    ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+    ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\x08\x0c\n\r\tA\xe9\u20ac"),
+    ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+    ("{\"a\":\"\x7f\x85\u2028\"}", "\x7f\x85\u2028"), ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+    ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+    ("{\"\":\"x\",\"a\":\"y\"}", "y")].map reads)
+
+/-- Each number that is read is one JSON.parse reads, as its double's bits.
+Digits and an exponent may be as many as a store sends, so none of them may
+end the process or take its time. -/
+def seamJsonNumberSizes : IO Fault := do
+  let many := fun (count : Nat) (digit : Char) => "".pushn digit count
+  let reads := fun (row : String × UInt64) =>
+    let label := s!"{row.1.take 24} ({row.1.length})"
+    match Sekreto.Json.parse row.1 with
+    | some (.num value) =>
+      if value.toBits == row.2 then none else some s!"{label}: {row.2}, not {value.toBits}"
+    | _ => some s!"{label} was not read as a number"
+  let refused := fun (text : String) =>
+    (Sekreto.Json.parse text).map (fun _ => s!"{text} was read")
+
+  return firstfault ([
+    ("0e9999999999", 0),
+    ("-0e9999999999", 0x8000000000000000),
+    ("0.000e" ++ many 20 '9', 0),
+    ("1e-9999999999", 0),
+    ("-1e-" ++ many 20 '9', 0x8000000000000000),
+    ("1" ++ many 400 '0' ++ "e-400", 0x3ff0000000000000),
+    ("0." ++ many 400 '0' ++ "1e401", 0x3ff0000000000000),
+    ("5e-324", 1),
+    ("2.5e-324", 1),
+    ("2.4e-324", 0),
+    ("1.7976931348623157e308", 0x7fefffffffffffff),
+    ("9007199254740993", 0x4340000000000000),
+    ("0." ++ many 400000 '3', 0x3fd5555555555555)].map reads ++ [
+    "1.7976931348623159e308", "1e400", "1e9999999999", "-1e9999999999",
+    "1e" ++ many 20 '9'].map refused)
 
 /-- Each row is a text and the seconds from now to its renew time in the
 canonical port: never, a count, or 1e30 for a time past any process. -/
@@ -832,9 +939,12 @@ def SEAMS : List Seam := [
   { name := "plugins/pluginimports", check := seamPluginImports },
   { name := "json/surrogates", check := seamSurrogates },
   { name := "json/numbers", check := seamJsonNumbers },
+  { name := "json/texts", check := seamJsonTexts },
+  { name := "json/numbersizes", check := seamJsonNumberSizes },
   { name := "plugins/expiry", check := seamExpiry },
   { name := "plugins/rounding", check := seamRounding },
-  { name := "stores/unreached", check := seamUnreached }]
+  { name := "stores/unreached", check := seamUnreached },
+  { name := "stores/texts", check := seamTexts }]
 
 end Seam
 

@@ -27,7 +27,7 @@ where
 
 import Control.Exception (throwIO)
 import Control.Monad (when)
-import Data.Char (digitToInt, isDigit, isHexDigit, isOctDigit)
+import Data.Char (digitToInt, isHexDigit, isOctDigit)
 import Data.IORef (IORef, readIORef, writeIORef)
 import Data.List (stripPrefix)
 import Data.Maybe (fromMaybe, isNothing)
@@ -83,14 +83,7 @@ textnumber given = case dropWhile jsspace given of
 
     unsigned text
       | Just rest <- stripPrefix "Infinity" text = alone (1 / 0) rest
-      | null (whole ++ part) = Nothing
-      | otherwise = alone (read (whole ++ part ++ "e" ++ show (power - length part))) rest
-      where
-        (whole, pointed) = span isDigit text
-        (part, marked) = case pointed of
-          '.' : after -> span isDigit after
-          _ -> ("", pointed)
-        (power, rest) = exponentof marked
+      | otherwise = uncurry alone =<< Json.decimal text
 
 -- | The base a literal's mark names, and the test for its digits.
 radixof :: Char -> Maybe (Integer, Char -> Bool)
@@ -99,20 +92,6 @@ radixof mark
   | elem mark "oO" = Just (8, isOctDigit)
   | elem mark "bB" = Just (2, (`elem` "01"))
   | otherwise = Nothing
-
--- | The exponent at the start of a text, 0 where there is none, and what
--- follows it. It is held near a thousand million, since the language reads
--- one past an Int as infinity whatever its sign.
-exponentof :: String -> (Int, String)
-exponentof text = case text of
-  mark : '-' : after | elem mark "eE" -> held negate after
-  mark : '+' : after | elem mark "eE" -> held id after
-  mark : after | elem mark "eE" -> held id after
-  _ -> (0, text)
-  where
-    held signed after = case span isDigit after of
-      ("", _) -> (0, text)
-      (digits, rest) -> (signed (fromInteger (min 1000000000 (read digits))), rest)
 
 -- | When a logged-in token must be renewed, from its expiry in seconds -
 -- a JSON number, or a string, as Azure IMDS sends it, read as the

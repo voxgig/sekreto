@@ -18,9 +18,12 @@
 
 package com.voxgig.sekreto.plugins;
 
+import com.voxgig.sekreto.Addr;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,6 +34,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -88,26 +93,31 @@ public final class Sigv4 {
     return out.toString();
   }
 
+  private static final Pattern MALFORMED = Pattern.compile("%(?![0-9A-Fa-f]{2})");
+
   /** Percent-decode, and nothing else: `+` stays `+`, as on the wire. */
   static String uridecode(String text) {
-    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    if (!MALFORMED.matcher(text).find()) {
+      byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-    for (int index = 0; index < text.length(); index++) {
-      char head = text.charAt(index);
-      if ('%' == head && index + 2 < text.length()) {
-        try {
-          out.write(Integer.parseInt(text.substring(index + 1, index + 3), 16));
+      for (int index = 0; index < bytes.length; index++) {
+        if ('%' == bytes[index]) {
+          out.write(16 * Character.digit(bytes[index + 1], 16) + Character.digit(bytes[index + 2], 16));
           index += 2;
-          continue;
-        } catch (RuntimeException err) {
-          // A stray % is kept as-is, the way a browser would.
+        } else {
+          out.write(bytes[index]);
         }
       }
-      byte[] bytes = String.valueOf(head).getBytes(StandardCharsets.UTF_8);
-      out.write(bytes, 0, bytes.length);
+
+      try {
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString();
+      } catch (CharacterCodingException err) {
+        // Refused below.
+      }
     }
 
-    return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    throw new SekretoError("sekreto: sigv4: malformed escape in the query");
   }
 
   /**
@@ -140,6 +150,25 @@ public final class Sigv4 {
     return String.join("&", out);
   }
 
+  private static final Pattern ADDRPARTS =
+      Pattern.compile("([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)", Pattern.DOTALL);
+
+  /**
+   * The address with its host as it is signed: in lower case, the port a
+   * plain number, and the scheme's own left out.
+   */
+  static String plainaddr(String addr) {
+    Matcher parts = ADDRPARTS.matcher(addr);
+    parts.matches();
+    String scheme = null == parts.group(1) ? "" : parts.group(1).toLowerCase(Locale.ROOT);
+    String rest = parts.group(3);
+
+    Addr.Place place = Addr.splitaddr(scheme + parts.group(2) + rest.split("\\?", 2)[0]);
+    int own = "https://".equals(scheme) ? 443 : 80;
+
+    return scheme + place.host + (own == place.port ? "" : ":" + place.port) + rest;
+  }
+
   /**
    * Sign one request. Returns the headers to attach: authorization,
    * x-amz-date, and x-amz-security-token when a session token was given.
@@ -150,7 +179,18 @@ public final class Sigv4 {
    */
   @SuppressWarnings("unchecked")
   public static Map<String, Object> sigv4(Map<String, Object> input) {
-    URI url = URI.create(String.valueOf(input.get("url")));
+    String addr = plainaddr(String.valueOf(input.get("url")));
+
+    // Ahead of `URI.create`, whose error repeats the address.
+    String whole = addr.split("#", 2)[0];
+    String query = whole.contains("?") ? canonicalquery(whole.split("\\?", 2)[1]) : "";
+
+    URI url;
+    try {
+      url = URI.create(addr);
+    } catch (IllegalArgumentException err) {
+      throw new SekretoError("sekreto: not a valid http(s) address: " + addr.split("\\?", 2)[0]);
+    }
 
     String datetime = String.valueOf(input.get("datetime"));
     String date = datetime.substring(0, 8);
@@ -183,7 +223,7 @@ public final class Sigv4 {
             String.valueOf(entry.getValue()).trim().replaceAll("\\s+", " "));
       }
     }
-    headers.put("host", url.getHost() + (-1 == url.getPort() ? "" : ":" + url.getPort()));
+    headers.put("host", url.getRawAuthority());
     headers.put("x-amz-date", datetime);
     if (null != session) {
       headers.put("x-amz-security-token", session);
@@ -197,12 +237,11 @@ public final class Sigv4 {
 
     String path = null == url.getRawPath() || url.getRawPath().isEmpty()
         ? "/" : url.getRawPath();
-    String query = null == url.getRawQuery() ? "" : url.getRawQuery();
 
     String canonicalrequest = String.join("\n",
         String.valueOf(input.get("method")).toUpperCase(Locale.ROOT),
         path,
-        canonicalquery(query),
+        query,
         canonicalheaders.toString(),
         signedheaders,
         sha256hex(body));

@@ -51,24 +51,27 @@ our @EXPORT_OK = qw(hashicorp);
 
         return 2 if !defined $given;
 
+        my $text = Voxgig::Sekreto::Plugins::Httpjson::stringof($given);
+
         if ( JSON::PP::is_bool($given) ) {
             return 2 if !$given;
         }
-        elsif ( !ref $given ) {
+        elsif ( ref $given ) {
+            # What JSON has no text for is named by its type.
+            $text = eval { JSON::PP->new->canonical(1)->encode($given) } // ref $given;
+        }
+        else {
             my $flags = B::svref_2object( \$given )->FLAGS;
             my $isnum = ( $flags & ( B::SVp_IOK() | B::SVp_NOK() ) ) && !( $flags & B::SVf_POK() );
 
-            return 2 if $isnum ? 0 == $given : '' eq $given;
+            return 2 if $isnum ? 0 == $given || $given != $given : '' eq $given;
             return 0 + $given if $isnum && ( 1 == $given || 2 == $given );
+
+            $text = ( 0 < $given ? '' : '-' ) . 'Infinity' if $isnum && 9**9**9 == abs $given;
         }
 
         # A version typo like kv: 3 must not quietly behave as v2 and turn
         # its 404s into misses; there is nothing safe to assume it meant.
-        my $text =
-          ref $given && !JSON::PP::is_bool($given)
-          ? JSON::PP->new->canonical(1)->encode($given)
-          : Voxgig::Sekreto::Plugins::Httpjson::stringof($given);
-
         return Voxgig::Sekreto::fail( 'sekreto: hashicorp: unsupported kv version: ' . $text );
     }
 
@@ -125,7 +128,7 @@ our @EXPORT_OK = qw(hashicorp);
                 my $handle;
                 Voxgig::Sekreto::fail(
                     'sekreto: hashicorp: cannot read jwt file ' . $file )
-                  if !open( $handle, '<', $file );
+                  if !open( $handle, '<', Voxgig::Sekreto::Providers::systempath($file) );
                 local $/ = undef;
                 $jwt = <$handle>;
                 close($handle);

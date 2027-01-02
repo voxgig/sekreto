@@ -21,6 +21,8 @@ package com.voxgig.sekreto.plugins
 
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
@@ -31,6 +33,7 @@ import javax.crypto.spec.SecretKeySpec
 import scala.collection.immutable.ListMap
 import scala.collection.immutable.TreeMap
 
+import com.voxgig.sekreto.Providers.splitaddr
 import com.voxgig.sekreto.SekretoError
 
 /** One request to sign - the same declarative shape the shared spec uses.
@@ -91,34 +94,29 @@ private[plugins] def uriescape(text: String): String =
 
   out.toString
 
-/** Two hex digits as a byte, or None. `toIntOption` reads decimal only. */
-private def hexbyte(text: String): Option[Int] =
-  try Some(Integer.parseInt(text, 16))
-  catch case _: NumberFormatException => None
+private val MALFORMED = "%(?![0-9A-Fa-f]{2})".r
 
 /** Percent-decode, and nothing else: `+` stays `+`, as on the wire. */
 private[plugins] def uridecode(text: String): String =
+  def refused = SekretoError("sekreto: sigv4: malformed escape in the query")
+
+  if MALFORMED.findFirstIn(text).nonEmpty then throw refused
+
+  val bytes = text.getBytes(StandardCharsets.UTF_8)
   val out = ByteArrayOutputStream()
   var index = 0
 
-  while index < text.length do
-    val head = text(index)
-    var taken = false
-
-    if '%' == head && index + 2 < text.length then
-      hexbyte(text.substring(index + 1, index + 3)) match
-        case Some(code) =>
-          out.write(code)
-          index += 3
-          taken = true
-        // A stray % is kept as-is, the way a browser would.
-        case None => ()
-
-    if !taken then
-      out.write(head.toString.getBytes(StandardCharsets.UTF_8))
+  while index < bytes.length do
+    if '%' == bytes(index) then
+      val high = Character.digit(bytes(index + 1).toInt, 16)
+      out.write(16 * high + Character.digit(bytes(index + 2).toInt, 16))
+      index += 3
+    else
+      out.write(bytes(index).toInt)
       index += 1
 
-  String(out.toByteArray, StandardCharsets.UTF_8)
+  try StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray)).toString
+  catch case _: CharacterCodingException => throw refused
 
 /** The canonical query string: each pair RFC 3986-escaped, sorted by escaped
   * key then escaped value.
@@ -137,13 +135,35 @@ private[plugins] def canonicalquery(query: String): String =
       .map((key, value) => s"$key=$value")
       .mkString("&")
 
+private val ADDRPARTS = "(?s)([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)".r
+
+/** The address with its host as it is signed: in lower case, the port a plain
+  * number, and the scheme's own left out.
+  */
+private[plugins] def plainaddr(addr: String): String = addr match
+  case ADDRPARTS(mark, authority, rest) =>
+    val scheme = Option(mark).getOrElse("").toLowerCase(Locale.ROOT)
+    val (host, port) = splitaddr(scheme + authority + rest.takeWhile('?' != _))
+    val own = if "https://" == scheme then 443 else 80
+
+    scheme + host + (if own == port then "" else s":$port") + rest
+
 /** Sign one request. Returns the headers to attach: authorization,
   * x-amz-date, and x-amz-security-token when a session token was given, in
   * that order - the spec compares the result as a JSON object, and callers
   * print it field by field.
   */
 def sigv4(input: Signing): ListMap[String, String] =
-  val url = URI.create(input.url)
+  val addr = plainaddr(input.url)
+
+  // Ahead of `URI.create`, whose error repeats the address.
+  val query = canonicalquery(addr.takeWhile('#' != _).dropWhile('?' != _).drop(1))
+
+  val url =
+    try URI.create(addr)
+    catch
+      case _: IllegalArgumentException =>
+        throw SekretoError(s"sekreto: not a valid http(s) address: ${addr.takeWhile('?' != _)}")
 
   val date = input.datetime.substring(0, 8)
   val session = input.session.filter(_.nonEmpty)
@@ -161,7 +181,7 @@ def sigv4(input: Signing): ListMap[String, String] =
   for (key, value) <- input.headers do
     headers = headers.updated(key.toLowerCase(Locale.ROOT), value.trim.replaceAll("\\s+", " "))
 
-  headers = headers.updated("host", url.getHost + (if -1 == url.getPort then "" else s":${url.getPort}"))
+  headers = headers.updated("host", url.getRawAuthority)
   headers = headers.updated("x-amz-date", input.datetime)
   session.foreach(value => headers = headers.updated("x-amz-security-token", value))
 
@@ -170,12 +190,11 @@ def sigv4(input: Signing): ListMap[String, String] =
 
   val rawpath = url.getRawPath
   val path = if null == rawpath || rawpath.isEmpty then "/" else rawpath
-  val query = Option(url.getRawQuery).getOrElse("")
 
   val canonicalrequest = List(
     input.method.toUpperCase(Locale.ROOT),
     path,
-    canonicalquery(query),
+    query,
     canonicalheaders,
     signedheaders,
     sha256hex(input.body),

@@ -77,7 +77,7 @@ Answer awscall(const std::string& region, const std::string& keyid,
 
   checkaddr(useaddr);
 
-  std::string url = trimslash(useaddr) + "/";
+  std::string url = plainaddr(trimslash(useaddr) + "/");
 
   Ordered extras;
   extras.set("content-type", "application/x-amz-json-1.1");

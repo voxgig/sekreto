@@ -278,7 +278,7 @@ func unescape(_ text: String) -> String {
 /// too likely to appear in ordinary text, and redacting them would make
 /// logs unreadable without making them safer.
 public func redact(_ text: Any?, _ values: [Any?]?) -> String {
-  var out = (text as? String) ?? ""
+  var out = Array(((text as? String) ?? "").utf8)
 
   // Sorted on a COPY: `values` belongs to the caller (it is `seen` when
   // called through Sekreto.redact), and sorting in place would reorder the
@@ -293,23 +293,46 @@ public func redact(_ text: Any?, _ values: [Any?]?) -> String {
   let usable =
     (values ?? [])
     .compactMap { $0 as? String }
-    .filter { 4 <= $0.count }
+    .filter { 4 <= $0.utf16.count }
     .enumerated()
     .sorted { left, right in
-      if left.element.count != right.element.count {
-        return left.element.count > right.element.count
+      if left.element.utf16.count != right.element.utf16.count {
+        return left.element.utf16.count > right.element.utf16.count
       }
       return left.offset < right.offset
     }
     .map { $0.element }
 
   for value in usable {
-    // A literal replace-all, never a regex: a secret containing regex
-    // metacharacters must not be interpreted as a pattern.
-    out = out.replacingOccurrences(of: value, with: "[redacted]")
+    out = replaceall(out, Array(value.utf8), Array("[redacted]".utf8))
   }
 
-  return out
+  return String(decoding: out, as: UTF8.self)
+}
+
+/// A literal replace-all, never a regex: a secret containing regex
+/// metacharacters must not be interpreted as a pattern.
+///
+/// Over bytes, as Swift compares whole characters, and a mark that follows
+/// a secret in the text makes another character of its end.
+private func replaceall(_ text: [UInt8], _ value: [UInt8], _ with: [UInt8]) -> [UInt8] {
+  let first = value[0]
+  let last = text.count - value.count
+  var out: [UInt8] = []
+  var copied = 0
+
+  var index = 0
+  while index <= last {
+    if first == text[index] && text[index..<(index + value.count)].elementsEqual(value) {
+      out += text[copied..<index] + with
+      index += value.count
+      copied = index
+    } else {
+      index += 1
+    }
+  }
+
+  return 0 == copied ? text : out + text[copied...]
 }
 
 /// The store name a provider answers to when nothing says otherwise.

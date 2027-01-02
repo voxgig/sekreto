@@ -221,9 +221,16 @@ def main
     return 2
   end
 
+  begin
+    bearer = VoxgigSekreto.headervalue('Authorization', 'Bearer ' + token, url)
+  rescue StandardError => e
+    warn 'sekreto-cli: ' + e.message
+    return 1
+  end
+
   uri = URI.parse(url)
   request = Net::HTTP::Get.new(uri)
-  request['Authorization'] = 'Bearer ' + token
+  request['Authorization'] = bearer
   request['X-Sekreto-Lang'] = LANG
 
   response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: 'https' == uri.scheme) do |http|

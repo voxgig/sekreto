@@ -38,71 +38,63 @@ structure Signing where
   deriving Inhabited
 
 /-- Percent-decode, and nothing else: `+` stays `+`, as it is on the
-wire, and a malformed `%` escape is kept literally, the way a browser
-would. -/
-def uridecode (text : String) : String :=
-  let rec scan (chars : List Char) (out : ByteArray) : ByteArray :=
+wire. -/
+def uridecode (text : String) : Except String String :=
+  let rec scan (chars : List Char) (out : ByteArray) : Option ByteArray :=
     match chars with
-    | [] => out
+    | [] => some out
     | '%' :: high :: low :: rest =>
       match hexdigit high, hexdigit low with
       | some hi, some lo => scan rest (out.push (UInt8.ofNat (hi * 16 + lo)))
-      | _, _ => scan (high :: low :: rest) (out ++ "%".toUTF8)
+      | _, _ => none
+    | '%' :: _ => none
     | ch :: rest => scan rest (out ++ (String.singleton ch).toUTF8)
-  let bytes := scan text.toList ByteArray.empty
-  (String.fromUTF8? bytes).getD text
+  match (scan text.toList ByteArray.empty).bind String.fromUTF8? with
+  | some decoded => .ok decoded
+  | none => .error "sekreto: sigv4: malformed escape in the query"
 
 /-- The canonical query string: each pair RFC 3986-escaped, sorted by
 escaped key then escaped value. `?b=2&a=1` signs as `a=1&b=2`. -/
-def canonicalquery (query : String) : String :=
-  if query.isEmpty then ""
-  else
-    let pairs := (query.splitOn "&").map (fun pair =>
-      match indexOfChar pair '=' with
-      | none => (uriescape (uridecode pair), "")
-      | some eq =>
-        (uriescape (uridecode (pair.take eq).toString),
-         uriescape (uridecode (pair.drop (eq + 1)).toString)))
-    let ordered := pairs.mergeSort (fun left right =>
-      left.1 < right.1 || (left.1 == right.1 && left.2 ≤ right.2))
-    String.intercalate "&" (ordered.map (fun pair => pair.1 ++ "=" ++ pair.2))
+def canonicalquery (query : String) : Except String String := do
+  if query.isEmpty then
+    return ""
+  let pairs ← (query.splitOn "&").mapM (fun pair => do
+    let eq := (indexOfChar pair '=').getD pair.length
+    return (uriescape (← uridecode (pair.take eq).toString),
+      uriescape (← uridecode (pair.drop (eq + 1)).toString)))
+  let ordered := pairs.mergeSort (fun left right =>
+    left.1 < right.1 || (left.1 == right.1 && left.2 ≤ right.2))
+  return String.intercalate "&" (ordered.map (fun pair => pair.1 ++ "=" ++ pair.2))
 
-/-- The three parts of a URL that signing needs: the `host` header, the
-raw already-encoded path, and the raw query.
-
-Hand-split, and never through a platform URL type. The `host` header is
-what the WHATWG `URL.host` would be - hostname lowercased, userinfo
-stripped, and the port appended ONLY when it is not the scheme's default,
-because `Host: example.com:443` is not what a signature covers. -/
-def splitsigurl (url : String) : String × String × String :=
-  let scheme :=
-    if url.startsWith "https://" then "https://"
-    else if url.startsWith "http://" then "http://"
-    else ""
-  let rest := (url.drop scheme.length).toString
+/-- A URL cut where its authority begins and where it ends. -/
+private def cuturl (url : String) : String × String × String :=
+  let mark := match indexOfText url "://" with
+    | some mark => mark + 3
+    | none => 0
+  let rest := (url.drop mark).toString
   let stop := (indexWhere rest (fun ch => '/' == ch || '?' == ch || '#' == ch)).getD rest.length
-  let authority := (rest.take stop).toString
-  let tail := (rest.drop stop).toString
+  ((url.take mark).toString, (rest.take stop).toString, (rest.drop stop).toString)
 
-  let hostport := match lastIndexOfChar authority '@' with
+/-- The address with its host as it is signed: in lower case, the port a
+plain number, and the scheme's own left out. Hand-split, and never through
+a platform URL type. -/
+def plainaddr (addr : String) : Except String String := do
+  let (mark, authority, tail) := cuturl addr
+  let scheme := asciilower mark
+
+  -- Userinfo is not part of the host, and never part of a signature.
+  let naked := match lastIndexOfChar authority '@' with
     | some mark => (authority.drop (mark + 1)).toString
     | none => authority
 
-  let (bare, port) :=
-    if hostport.startsWith "[" then
-      match indexOfChar hostport ']' with
-      | some close =>
-        let after := (hostport.drop (close + 1)).toString
-        ((hostport.take (close + 1)).toString,
-         if after.startsWith ":" then (after.drop 1).toString else "")
-      | none => (hostport, "")
-    else
-      match indexOfChar hostport ':' with
-      | some mark => ((hostport.take mark).toString, (hostport.drop (mark + 1)).toString)
-      | none => (hostport, "")
+  let (host, port) ← splitaddr (scheme ++ naked ++ bareurl tail)
+  let own := if "https://" == scheme then 443 else 80
+  return scheme ++ host ++ (if own == port then "" else ":" ++ toString port) ++ tail
 
-  let defaultport := if "https://" == scheme then "443" else "80"
-  let host := asciilower bare ++ (if port.isEmpty || port == defaultport then "" else ":" ++ port)
+/-- The three parts of a `plainaddr` that signing needs: the `host`
+header, the raw already-encoded path, and the raw query. -/
+def splitsigurl (url : String) : String × String × String :=
+  let (_, host, tail) := cuturl url
 
   let hashless := match indexOfChar tail '#' with
     | some mark => (tail.take mark).toString
@@ -129,8 +121,9 @@ private def foldvalue (value : String) : String :=
 `x-amz-date`, and `x-amz-security-token` when a session token was given,
 in that order - the spec compares the result as a JSON object, and
 callers print it field by field. -/
-def sigv4 (input : Signing) : Pairs String :=
-  let (host, path, query) := splitsigurl input.url
+def sigv4 (input : Signing) : Except String (Pairs String) := do
+  let (host, path, rawquery) := splitsigurl (← plainaddr input.url)
+  let query ← canonicalquery rawquery
   let date := (input.datetime.take 8).toString
 
   -- Every header that will be signed: the caller's extras first, then
@@ -152,7 +145,7 @@ def sigv4 (input : Signing) : Pairs String :=
   let canonicalrequest := String.intercalate "\n" [
     asciiupper input.method,
     path,
-    canonicalquery query,
+    query,
     canonicalheaders,
     signedheaders,
     sha256hex input.body]
@@ -178,6 +171,6 @@ def sigv4 (input : Signing) : Pairs String :=
       ", Signature=" ++ signature),
     ("x-amz-date", input.datetime)]
 
-  if input.session.isEmpty then out else out ++ [("x-amz-security-token", input.session)]
+  return if input.session.isEmpty then out else out ++ [("x-amz-security-token", input.session)]
 
 end Sekreto

@@ -40,6 +40,15 @@ that to the spec's `true`/`false` rather than the library handing back JSON
 booleans. The redact-what-was-resolved method is `redactall`, to leave
 `redact` free as the plain function.
 
+**A setting past ASCII can hold bytes or characters.** `%ENV` and a file
+hand over bytes, while `use utf8` and a JSON decoder make characters of the
+same text. A prefix, a path, and whatever `boru` and `secretspec` are given
+mean the same in either form: they reach the system as UTF-8. Where no file
+has the UTF-8 name and one has the very bytes that were given, that file is
+read. One text stays in doubt, as Perl cannot tell its two meanings apart:
+`Ã©` is taken for the two bytes of `é`. The prefix of `memory` is compared
+with its keys as they are, since one program gives both.
+
 ## Layout
 
 | | |

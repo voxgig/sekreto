@@ -19,6 +19,9 @@
 // Secrets arrive as dotted names. `api.token=s3cr3t` is served both as
 // Secrets Manager secret "api" (field "token" of its JSON) and as SSM
 // parameter "/api/token".
+//
+// Signed for the region `textafter`, every SecretString is a map with more
+// text behind it, which JSON.parse refuses.
 
 const http = require('node:http')
 const { createHash, createHmac } = require('node:crypto')
@@ -132,6 +135,10 @@ const server = http.createServer((req, res) => {
     }
 
     const target = req.headers['x-amz-target'] || ''
+
+    if (req.headers['authorization'].includes('/textafter/')) {
+      return send(res, 200, { SecretString: '{"token":"no"} x' })
+    }
 
     if ('secretsmanager.GetSecretValue' === target) {
       const fields = {}

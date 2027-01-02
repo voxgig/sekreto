@@ -31,8 +31,8 @@ fn kvof(text: &str) -> (u32, String) {
 }
 
 fn envor(name: &str, fallback: &str) -> String {
-    match env::var(name) {
-        Ok(value) if !value.is_empty() => value,
+    match env::var_os(name) {
+        Some(value) if !value.is_empty() => value.to_string_lossy().into_owned(),
         _ => fallback.to_string(),
     }
 }

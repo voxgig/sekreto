@@ -326,12 +326,12 @@ fn run(init: std.process.Init) !u8 {
     const bearer = try std.fmt.allocPrint(alloc, "Bearer {s}", .{token});
 
     const res = switch (try plugins.httpjson.fetchjson(alloc, io, .GET, url, &.{
-        .{ .name = "authorization", .value = bearer },
+        .{ .name = "Authorization", .value = bearer },
         .{ .name = "x-sekreto-lang", .value = LANG },
     }, null, null)) {
         .err => |message| {
             complain(io, message);
-            return 2;
+            return 1;
         },
         .ok => |got| got,
     };

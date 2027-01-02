@@ -5,11 +5,11 @@ package com.voxgig.sekreto.plugins
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.nio.file.Paths
 import scala.collection.immutable.ListMap
 
 import com.voxgig.sekreto.*
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Providers.pathof
 
 /** The version a spec names. None given is 2, as are JavaScript's other
   * falsy values, and of the rest the numbers 1 and 2 alone are versions.
@@ -90,7 +90,7 @@ class Hashicorp(
       case "kubernetes" =>
         val jwt = use.jwt.getOrElse:
           val file = use.jwtfile.getOrElse("/var/run/secrets/kubernetes.io/serviceaccount/token")
-          try String(Files.readAllBytes(Paths.get(file)), StandardCharsets.UTF_8).trim
+          try String(Files.readAllBytes(pathof(file)), StandardCharsets.UTF_8).trim
           catch
             case _: IOException =>
               throw SekretoError(s"sekreto: hashicorp: cannot read jwt file $file")

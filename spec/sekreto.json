@@ -397,6 +397,19 @@
             }
           },
           {
+            "err": "sekreto: refusing an address with embedded credentials: https://[redacted]@́vault.example.com",
+            "in": {
+              "chain": [
+                {
+                  "addr": "https://user:pass@́vault.example.com",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
             "err": "unsupported kv version",
             "in": {
               "chain": [
@@ -465,6 +478,409 @@
               ],
               "name": "api.token",
               "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: https://vault.example.com:80abc",
+            "in": {
+              "chain": [
+                {
+                  "addr": "https://vault.example.com:80abc",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80abc",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80abc",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80.5",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80.5",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:0x50",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:0x50",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:+80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:+80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1: 80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1: 80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80 ",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80 ",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80\n/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80\n/",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:1e3",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1e3",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80_80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80_80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:-1",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:-1",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80:80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80:80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:８２００",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:８２００",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:0",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:0",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:00",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:00",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:65536",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:65536",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:84136",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:84136",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:4294985896",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:4294985896",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:18446744073709570216",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:18446744073709570216",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://[::1]80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://[::1]80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://[::1]:80abc",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://[::1]:80abc",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:08200",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008200",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:65535",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://[::1]:",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://169.254.169.254:0x50/",
+            "in": {
+              "chain": [
+                {
+                  "kind": "gcpsecrets",
+                  "metadataaddr": "http://169.254.169.254:0x50",
+                  "project": "p"
+                }
+              ],
+              "name": "api.token",
+              "store": "gcpsecrets"
+            }
+          },
+          {
+            "err": "sekreto: refusing an address with embedded credentials: http://[redacted]@169.254.169.254/",
+            "in": {
+              "chain": [
+                {
+                  "kind": "gcpsecrets",
+                  "metadataaddr": "http://user:pass@169.254.169.254",
+                  "project": "p"
+                }
+              ],
+              "name": "api.token",
+              "store": "gcpsecrets"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://169.254.169.254:84136/",
+            "in": {
+              "chain": [
+                {
+                  "imdsaddr": "http://169.254.169.254:84136",
+                  "kind": "azuresecrets",
+                  "vault": "https://v.example.com"
+                }
+              ],
+              "name": "api.token",
+              "store": "azuresecrets"
             }
           },
           {
@@ -541,6 +957,25 @@
                 "POST"
               ],
               "store": "awsparams"
+            }
+          },
+          {
+            "err": "/^refused POST http://localhost/$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://LOCALHOST:080",
+                  "keyid": "k",
+                  "kind": "awssecrets",
+                  "region": "us-east-1",
+                  "secret": "s"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "awssecrets"
             }
           },
           {
@@ -885,6 +1320,77 @@
               ]
             },
             "out": "pass=[redacted] token=[redacted]"
+          },
+          {
+            "id": "redact#length-utf16",
+            "in": {
+              "text": "x😀😀y",
+              "values": [
+                "😀😀"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#length-marks",
+            "in": {
+              "text": "xकिताबy",
+              "values": [
+                "किताब"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#length-decomposed",
+            "in": {
+              "text": "xééy",
+              "values": [
+                "éé"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#length-crlf",
+            "in": {
+              "text": "xab\r\ny",
+              "values": [
+                "ab\r\n"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#before-a-mark",
+            "in": {
+              "text": "xabcd́y",
+              "values": [
+                "abcd"
+              ]
+            },
+            "out": "x[redacted]́y"
+          },
+          {
+            "id": "redact#looks-the-same",
+            "in": {
+              "text": "xtok-éy",
+              "values": [
+                "tok-é"
+              ]
+            },
+            "out": "xtok-éy"
+          },
+          {
+            "id": "redact#longest-past-ascii",
+            "in": {
+              "text": "a tok-é☃ b tok-é c",
+              "values": [
+                "tok-é",
+                "tok-é☃"
+              ]
+            },
+            "out": "a [redacted] b [redacted] c"
           }
         ]
       },
@@ -1382,6 +1888,249 @@
             "out": {
               "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date;x-amz-target, Signature=19e8a3f4b467cf96fd355ae7642f439d2df7698aafd1ec373ea2c6af42b8b273",
               "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%41"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=a152cff544a6b31e90cfe828ccc8a5265fd37c6cf4dc3e120fdf6012fb2c70ce",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%C3%A9"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=9839c9e86897207ff96ec921f28ecdb93fd391b11967a80b44f84e37656726c2",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%2B"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=1366db0dd7cd1411b374a65fed84bbcc69035c7b450e6a0eedaed81171aca045",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%00"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=0781651a94339f4105098a68b665518bd473a0583feb8f9f2ab4efcdac9e84fa",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%+5"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%-5"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?%zz=a"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%5"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%4g"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%FF"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%C3"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:443/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:0443/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "http://example.amazonaws.com:80/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://EXAMPLE.amazonaws.com:08443/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=6c603abd17f7fbcfc7898db27fd6c82700a814be690b4fdeb418d9bf88d6df2c",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "err": "/^sekreto: not a valid http[(]s[)] address: https://example[.]amazonaws[.]com:99999/$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:99999/?a=b"
             }
           }
         ]

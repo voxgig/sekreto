@@ -52,7 +52,7 @@ let awscall ?refuse (region : string) (keyid : string) (secret : string) (sessio
   let useaddr = firstof [ addr; "https://" ^ service ^ "." ^ auth.aregion ^ suffix ] in
   checkaddr useaddr;
 
-  let url = trimslash useaddr ^ "/" in
+  let url = Sigv4.plainaddr (trimslash useaddr ^ "/") in
 
   let extras =
     [ ("content-type", "application/x-amz-json-1.1"); ("x-amz-target", target) ]

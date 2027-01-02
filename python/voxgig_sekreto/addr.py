@@ -5,6 +5,8 @@
 #
 # A port of typescript/src/provider/addr.ts.
 
+import re
+
 from .sekreto import SekretoError
 
 
@@ -61,6 +63,24 @@ def checkaddr(addr):
     host literally, so a numeric form no parser here agrees on is refused
     rather than guessed at.
     """
+    host, _port = splitaddr(addr)
+
+    if addr.startswith('https://'):
+        return
+
+    if host in ('localhost', '127.0.0.1', '::1', '[::1]'):
+        return
+
+    raise SekretoError(
+        'sekreto: refusing to send a token in plaintext to ' + safeaddr(addr)
+        + ' (use https)'
+    )
+
+
+def splitaddr(addr):
+    """The host in lower case, brackets and all, and the port: the scheme's
+    own where the address names none. Refuses all that `checkaddr` does but
+    plaintext, for the metadata servers that are asked over http."""
     if addr.startswith('https://'):
         scheme = 'https://'
     elif addr.startswith('http://'):
@@ -88,26 +108,17 @@ def checkaddr(addr):
             'sekreto: refusing an address with embedded credentials: ' + safeaddr(addr)
         )
 
-    # An opening bracket with no closing one is not an address at all.
-    if authority.startswith('[') and ']' not in authority:
-        raise SekretoError('sekreto: not a valid http(s) address: ' + safeaddr(addr))
-
-    if 'https://' == scheme:
-        return
-
     # A bracketed IPv6 literal keeps its brackets. Splitting the authority on
     # the first colon yields '[', so `http://[::1]:8200` could never match -
-    # which made the '[::1]' entry below unreachable, and refused a
+    # which made the '[::1]' entry above unreachable, and refused a
     # legitimate local vault.
-    if authority.startswith('['):
-        host = authority[:authority.index(']') + 1]
-    else:
-        host = authority.split(':')[0]
+    mark = authority.find(']') + 1 if authority.startswith('[') else (authority + ':').index(':')
+    port = authority[mark:]
 
-    if host.lower() in ('localhost', '127.0.0.1', '::1', '[::1]'):
-        return
+    # An opening bracket with no closing one is not an address at all, nor is
+    # a port that no client can dial.
+    named = re.fullmatch('(?::(?:0*([1-9][0-9]{0,4}))?)?', port)
+    if named is None or 65535 < int(named[1] or 0):
+        raise SekretoError('sekreto: not a valid http(s) address: ' + safeaddr(addr))
 
-    raise SekretoError(
-        'sekreto: refusing to send a token in plaintext to ' + safeaddr(addr)
-        + ' (use https)'
-    )
+    return authority[:mark].lower(), int(named[1] or (443 if 'https://' == scheme else 80))

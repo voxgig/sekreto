@@ -129,8 +129,7 @@ std::optional<std::string> textof(const Json& val);
 /// is where this differs from the encoders most standard libraries offer.
 std::string uriescape(const std::string& text);
 
-/// Percent-decode, and nothing else: `+` stays `+`, as on the wire, and a
-/// malformed escape is kept literal.
+/// Percent-decode, and nothing else: `+` stays `+`, as on the wire.
 std::string uridecode(const std::string& text);
 
 /// Decode standard (not URL-safe) base64, STRICTLY.

@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../src/addr.dart';
 import '../src/json.dart';
 import '../src/providers.dart';
 import '../src/sekreto.dart';
@@ -90,48 +91,33 @@ String uriescape(String text) {
   return out.toString();
 }
 
-/// Two hex digits as a byte, or nothing.
-int? _hexbyte(String text) {
-  var value = 0;
-
-  for (final unit in text.codeUnits) {
-    final digit = _HEX.indexOf(String.fromCharCode(unit).toLowerCase());
-    if (-1 == digit) {
-      return null;
-    }
-    value = value * 16 + digit;
-  }
-
-  return value;
-}
-
-const String _HEX = '0123456789abcdef';
+final RegExp _MALFORMED = RegExp('%(?![0-9A-Fa-f]{2})');
 
 /// Percent-decode, and nothing else: `+` stays `+`, as on the wire.
 String uridecode(String text) {
-  final out = <int>[];
-  var index = 0;
+  if (!_MALFORMED.hasMatch(text)) {
+    final bytes = utf8.encode(text);
+    final out = <int>[];
 
-  while (index < text.length) {
-    var taken = false;
-
-    if ('%' == text[index] && index + 2 < text.length) {
-      final code = _hexbyte(text.substring(index + 1, index + 3));
-      if (null != code) {
-        out.add(code);
-        index += 3;
-        taken = true;
+    for (var index = 0; index < bytes.length; index++) {
+      if (0x25 == bytes[index]) {
+        final digits = String.fromCharCodes(bytes, index + 1, index + 3);
+        out.add(int.parse(digits, radix: 16));
+        index += 2;
+      } else {
+        out.add(bytes[index]);
       }
     }
 
-    if (!taken) {
-      // A stray % is kept as-is, the way a browser would.
-      out.addAll(utf8.encode(text[index]));
-      index += 1;
+    try {
+      // A letter goes in front, as `utf8.decode` drops a byte order mark there.
+      return utf8.decode([0x61, ...out]).substring(1);
+    } on FormatException {
+      // Refused below.
     }
   }
 
-  return utf8.decode(out, allowMalformed: true);
+  throw SekretoError('sekreto: sigv4: malformed escape in the query');
 }
 
 /// What a finished child process left behind.
@@ -161,13 +147,13 @@ Ran runcmd(List<String> argv, String command, {Map<String, String>? extraenv}) {
       argv.first,
       argv.sublist(1),
       environment: extraenv,
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
+      stdoutEncoding: null,
+      stderrEncoding: null,
     );
 
     return Ran(
-      result.stdout as String,
-      (result.stderr as String).trim(),
+      textof(result.stdout as List<int>),
+      textof(result.stderr as List<int>).trim(),
       result.exitCode,
     );
   } on ProcessException catch (err) {
@@ -232,7 +218,14 @@ Future<(int, String)> _roundtrip(
   Map<String, String> headers,
   String? body,
 ) async {
-  final request = await http().openUrl(method, Uri.parse(url));
+  final Uri target;
+  try {
+    target = Uri.parse(url);
+  } on FormatException {
+    throw SekretoError('sekreto: not a valid http(s) address: ${bare(url)}');
+  }
+
+  final request = await http().openUrl(method, target);
 
   request.followRedirects = false;
 
@@ -282,7 +275,34 @@ Future<Answer> fetchjson(
   if (null != refused) {
     throw refused;
   }
-  return _fetchjson(method, url, headers, body);
+  splitaddr(bare(url));
+  final sent = headers.map((name, value) => MapEntry(name, headervalue(name, value, url)));
+  return _fetchjson(method, url, sent, body);
+}
+
+/// A header's value as it is sent, without the blanks at its ends. Refused
+/// where it is not printable ASCII: the client's own refusal quotes the value,
+/// and the connection that it opened for the request keeps the process alive.
+///
+/// Internal: the port's own tool sends its token so.
+String headervalue(String name, String value, String url) {
+  const blanks = '\t\n\r ';
+  var from = 0;
+  var upto = value.length;
+  while (from < upto && blanks.contains(value[from])) {
+    from++;
+  }
+  while (from < upto && blanks.contains(value[upto - 1])) {
+    upto--;
+  }
+
+  final sent = value.substring(from, upto);
+  if (sent.codeUnits.any((unit) => 0x09 != unit && (unit < 0x20 || 0x7e < unit))) {
+    throw SekretoError('sekreto: cannot send the $name header to ${bare(url)}: '
+        'it holds a character that no header can carry');
+  }
+
+  return sent;
 }
 
 /// [value] handed to [next] now when it is at hand, else once it arrives: a
@@ -307,7 +327,11 @@ Future<Answer> _fetchjson(
     // The body bound above; already the message it should be.
     rethrow;
   } catch (err) {
-    throw SekretoError('sekreto: cannot reach ${bare(url)}: ${why(err)}');
+    // The client's words where no answer had begun. Behind that they repeat
+    // the answer and the query, so the error is named alone.
+    final before = err is SocketException || err is TlsException || err is TimeoutException;
+    throw SekretoError(
+        'sekreto: cannot reach ${bare(url)}: ${before ? why(err) : err.runtimeType}');
   }
 
   // A success status promised JSON; a body that does not parse means the

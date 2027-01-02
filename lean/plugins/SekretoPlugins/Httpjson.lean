@@ -65,14 +65,17 @@ structure Answer where
   body : Option Json
   deriving Inhabited
 
-/-- A header value with CR and LF removed.
+/-- A header's value as it is sent, without the blanks at its ends. Refused
+where it is not printable ASCII. -/
+private def headervalue (url name value : String) : IO String := do
+  let blank (ch : Char) : Bool := "\t\n\r ".contains ch
+  let sent := ((value.toList.dropWhile blank).reverse.dropWhile blank).reverse
 
-A vault token arrives from configuration and goes out in a header. One
-containing a newline would end the header and start another, which is
-request splitting; the two characters have no legitimate place in any
-value this library sends. -/
-private def headervalue (value : String) : String :=
-  String.mk (value.toList.filter (fun ch => '\r' != ch && '\n' != ch))
+  if !sent.all (fun ch => '\t' == ch || (' ' ≤ ch && ch ≤ '~')) then
+    fail ("sekreto: cannot send the " ++ name ++ " header to " ++ bareurl url ++
+      ": it holds a character that no header can carry")
+
+  return String.mk sent
 
 /-- Extra trust roots, from the one variable every port in this
 repository agrees on. Empty means unset, and an unreadable or unusable
@@ -98,10 +101,13 @@ def fetchjson (method url : String) (headers : Pairs String := [])
     | none => pure ()
   | none => pure ()
 
-  let lines := String.intercalate "\n"
-    (headers.map (fun kv => kv.1 ++ ": " ++ headervalue kv.2))
+  let _ ← ofResult (splitaddr (bareurl url))
 
-  let raw ← curlfetch method url lines (body.getD "") body.isSome (← cabundle)
+  let lines ← headers.mapM (fun kv => do
+    return kv.1 ++ ": " ++ (← headervalue url kv.1 kv.2))
+
+  let raw ← curlfetch method url (String.intercalate "\n" lines) (body.getD "") body.isSome
+    (← cabundle)
 
   if 5 > raw.size then
     fail ("sekreto: cannot reach " ++ bareurl url ++ ": no answer")
@@ -114,6 +120,9 @@ def fetchjson (method url : String) (headers : Pairs String := [])
 
   if 'Z'.toNat.toUInt8 == tag then
     fail ("sekreto: oversized response from " ++ bareurl url)
+
+  if 'M'.toNat.toUInt8 == tag then
+    fail ("sekreto: malformed response from " ++ bareurl url)
 
   if 'E'.toNat.toUInt8 == tag then
     let why := (String.fromUTF8? payload).getD "transport failure"
@@ -186,34 +195,6 @@ def jsspace (ch : Char) : Bool :=
 
 private def isdigitof (base : Nat) (ch : Char) : Bool := (hexdigit ch).any (· < base)
 
-/-- Digits of `base` times a power of it, rounded once, half to even: the
-language's own conversions drop the bits past 64 before they round.
-
-Only the leading 800 digits are read, with one more that says whether any
-after them is not 0: the midpoint of two doubles has fewer. So the time a
-text takes grows with its length and no faster, whatever a store sends. -/
-private def rounded (base : Nat) (digits : List Char) (power : Int) : Float :=
-  let digits := digits.dropWhile ('0' == ·)
-  let size := Int.ofNat digits.length + power
-  if digits.isEmpty || size < -1100 then 0.0 else
-  if 1100 < size then 1.0 / 0.0 else
-
-  let (lead, rest) := (digits.take 800, digits.drop 800)
-  let lead := if rest.all ('0' == ·) then lead else lead ++ ['1']
-  let whole := lead.foldl (fun held ch => held * base + (hexdigit ch).getD 0) 0
-  let power := size - Int.ofNat lead.length
-  let over := whole * base ^ power.toNat
-  let under := base ^ (-power).toNat
-
-  -- 63 bits of the quotient, and one that says whether any was dropped. A
-  -- bit under 2^-1075 is dropped too, as the least double is 2^-1074.
-  let shift := 64 + under.log2 - over.log2
-  let quotient := (over <<< shift) / under
-  let dropped := max (quotient.log2 - 62) (shift - 1075)
-  let kept := quotient >>> dropped
-  let sticky := if (kept <<< dropped) * under == over <<< shift then 0 else 1
-  (2 * kept + sticky).toUInt64.toFloat.scaleB (Int.ofNat dropped - Int.ofNat shift - 1)
-
 /-- A decimal number, or `Infinity`, with no sign before it, and what
 follows it. -/
 private def decimal (text : List Char) : Option (Float × List Char) :=
@@ -233,8 +214,8 @@ private def decimal (text : List Char) : Option (Float × List Char) :=
     | 'e' :: rest | 'E' :: rest => (false, rest)
     | _ => (false, [])
   let (power, rest) := digits after
-  let size := power.foldl (fun held ch => min 1000000000 (held * 10 + (hexdigit ch).getD 0)) 0
-  let exponent := (if negative then -(Int.ofNat size) else Int.ofNat size) - Int.ofNat part.length
+  let size := Int.ofNat (exponentof power)
+  let exponent := (if negative then -size else size) - Int.ofNat part.length
 
   some (rounded 10 (whole ++ part) exponent, if power.isEmpty then marked else rest)
 

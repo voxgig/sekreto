@@ -6,7 +6,7 @@ const {
   SekretoError, awsparam, providerplugin, unbase64, vaultref,
 } = require('../src/provider/support')
 const { checkaddr } = require('../src/provider/addr')
-const { sigv4 } = require('./sigv4')
+const { plainaddr, sigv4 } = require('./sigv4')
 const { fetchjson } = require('./httpjson')
 
 /** The `YYYYMMDDTHHMMSSZ` timestamp SigV4 wants, for now. */
@@ -50,7 +50,7 @@ async function awscall(opts, service, target, payload) {
   const addr = opts.addr || 'https://' + service + '.' + auth.region + suffix
   checkaddr(addr)
 
-  const url = addr.replace(/\/$/, '') + '/'
+  const url = plainaddr(addr.replace(/\/$/, '') + '/')
   const body = JSON.stringify(payload)
   const headers = {
     'content-type': 'application/x-amz-json-1.1',

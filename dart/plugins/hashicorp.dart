@@ -12,6 +12,7 @@ import 'dart:io';
 import '../src/addr.dart';
 import '../src/json.dart';
 import '../src/provider.dart';
+import '../src/providers.dart';
 import '../src/sekreto.dart';
 import '../src/spec.dart';
 import '../src/support.dart';
@@ -88,7 +89,7 @@ class Hashicorp extends Provider {
           final file = use.jwtfile ??
               '/var/run/secrets/kubernetes.io/serviceaccount/token';
           try {
-            jwt = File(file).readAsStringSync().trim();
+            jwt = textof(File(file).readAsBytesSync()).trim();
           } on FileSystemException {
             throw SekretoError(
               'sekreto: hashicorp: cannot read jwt file $file',

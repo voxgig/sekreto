@@ -69,7 +69,7 @@ use Scalar::Util ();
 use Voxgig::Plugin::Types ();
 
 use Voxgig::Sekreto ();
-use Voxgig::Sekreto::Providers qw(PROVIDER_EXPORT ERROR_CODE);
+use Voxgig::Sekreto::Providers qw(PROVIDER_EXPORT ERROR_CODE systempath);
 
 our @EXPORT_OK = qw(minivault openvault createvault vaultof minivaultoptions);
 
@@ -608,10 +608,11 @@ sub spill {
 sub putnew {
     my ( $path, $vault ) = @_;
 
-    my $why = spill( $path, writefile($vault) );
+    my $place = systempath($path);
+    my $why = spill( $place, writefile($vault) );
     return if !defined $why;
 
-    fail( 'vault file already exists: ' . $path ) if -e $path;
+    fail( 'vault file already exists: ' . $path ) if -e $place;
     fail( 'cannot write ' . $path . ': ' . $why );
 
     return;
@@ -620,9 +621,10 @@ sub putnew {
 sub readmaybe {
     my ($path) = @_;
 
+    my $place = systempath($path);
     my $handle;
-    if ( !open( $handle, '<', $path ) ) {
-        return undef if !-e $path;
+    if ( !open( $handle, '<', $place ) ) {
+        return undef if !-e $place;
         fail( 'cannot read ' . $path . ': ' . $! );
     }
 
@@ -1328,13 +1330,14 @@ sub copyinfo {
     sub save {
         my ( $self, $vault ) = @_;
 
-        my $temp = $self->{file} . '.'
+        my $place = Voxgig::Sekreto::Plugins::Minivault::systempath( $self->{file} );
+        my $temp = $place . '.'
           . unpack( 'H*', Voxgig::Sekreto::Plugins::Minivault::randombytes(8) ) . '.tmp';
 
         my $why = Voxgig::Sekreto::Plugins::Minivault::spill( $temp,
             Voxgig::Sekreto::Plugins::Minivault::writefile($vault) );
 
-        if ( !defined $why && !rename( $temp, $self->{file} ) ) {
+        if ( !defined $why && !rename( $temp, $place ) ) {
             $why = "$!";
         }
 

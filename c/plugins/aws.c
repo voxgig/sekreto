@@ -69,7 +69,10 @@ static sek_err awscall(awsdata *data, const char *service, const char *targetnam
     return err;
   }
 
-  url = sek_fmt(pool, "%s/", sek_trimslash(pool, addr));
+  err = sek_plainaddr(pool, sek_fmt(pool, "%s/", sek_trimslash(pool, addr)), &url);
+  if (NULL != err) {
+    return err;
+  }
 
   extras = sek_map_new(pool);
   sek_map_set(extras, "content-type", "application/x-amz-json-1.1");
@@ -87,7 +90,10 @@ static sek_err awscall(awsdata *data, const char *service, const char *targetnam
   input.body = payload;
   input.session = sek_empty(session) ? NULL : session;
 
-  signed_ = sek_sigv4(pool, &input);
+  err = sek_sigv4(pool, &input, &signed_);
+  if (NULL != err) {
+    return err;
+  }
 
   /* The signed headers go on top of the caller's. */
   for (index = 0; index < signed_->len; index++) {
@@ -164,10 +170,17 @@ static sek_err awssecrets_lookup(sek_provider *self, const char *name, char **ou
   {
     /* The AWS idiom is one JSON map per secret, so the secret's own value
      * is parsed and the field taken out of it. */
-    sek_json *parsed = sek_json_parse(pool, text);
+    int nul = 0;
+    sek_json *parsed = sek_json_read(pool, text, &nul);
 
     if (NULL != parsed && SEK_JSON_OBJ == parsed->type) {
-      const char *found = sek_json_text(pool, sek_json_dig(parsed, ref.field, NULL));
+      const char *found;
+
+      if (nul) {
+        return sek_strdup(pool, "sekreto: aws secretsmanager: undecodable secret");
+      }
+
+      found = sek_json_text(pool, sek_json_dig(parsed, ref.field, NULL));
       if (NULL != found) {
         *out = sek_strdup(pool, found);
       }

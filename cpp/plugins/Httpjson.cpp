@@ -18,6 +18,7 @@
 #include <limits>
 #include <vector>
 
+#include "Providers.hpp"
 #include "Tls.hpp"
 
 namespace sekreto {
@@ -81,45 +82,20 @@ struct Target {
 
 Target split(const std::string& url) {
   Target out;
-  std::string rest;
 
-  if (0 == url.compare(0, 8, "https://")) {
-    out.tls = true;
-    out.defaultport = 443;
-    rest = url.substr(8);
-  } else if (0 == url.compare(0, 7, "http://")) {
-    out.tls = false;
-    out.defaultport = 80;
-    rest = url.substr(7);
-  } else {
-    throw SekretoError("sekreto: not an http url: " + bareurl(url));
-  }
+  std::pair<std::string, int> place = splitaddr(bareurl(url));
 
-  std::string authority = rest;
-  out.path = "/";
+  out.tls = 0 == url.compare(0, 8, "https://");
+  out.defaultport = out.tls ? 443 : 80;
+  out.port = place.second;
 
-  size_t at = rest.find('/');
-  if (std::string::npos != at) {
-    authority = rest.substr(0, at);
-    out.path = rest.substr(at);
-  }
+  size_t from = out.tls ? 8 : 7;
+  std::string rest = url.substr(from, url.find('#') - from);
+  size_t at = rest.find_first_of("/?");
+  out.path = (std::string::npos == at) ? "" : rest.substr(at);
+  if (out.path.empty() || '/' != out.path[0]) out.path = "/" + out.path;
 
-  out.port = out.defaultport;
-  std::string host = authority;
-
-  // A REVERSE search for the colon, so an IPv6 literal's own colons are
-  // not read as a port separator.
-  size_t colon = authority.rfind(':');
-  if (std::string::npos != colon && colon + 1 < authority.size() &&
-      ']' != authority[authority.size() - 1]) {
-    host = authority.substr(0, colon);
-    out.port = std::atoi(authority.c_str() + colon + 1);
-    if (0 >= out.port || 65535 < out.port) {
-      throw SekretoError("sekreto: bad port: " + bareurl(url));
-    }
-  }
-
-  std::string bare = host;
+  std::string bare = place.first;
   if (!bare.empty() && '[' == bare[0]) bare = bare.substr(1);
   if (!bare.empty() && ']' == bare[bare.size() - 1]) bare = bare.substr(0, bare.size() - 1);
 
@@ -300,23 +276,74 @@ bool dechunk(const std::string& raw, std::string& out) {
     size_t semi = header.find(';');
     if (std::string::npos != semi) header = header.substr(0, semi);
 
-    char* stop = nullptr;
-    long size = std::strtol(header.c_str(), &stop, 16);
-    // A length that is not hex at all is a malformed body, not a zero
-    // chunk: strtol answers 0 for both.
-    if (nullptr == stop || stop == header.c_str() || 0 > size) return false;
+    // Hex digits and nothing else: strtoul also takes a sign and a 0x, and
+    // answers 0 for a length that is no number.
+    size_t first = header.find_first_not_of(" \t");
+    if (std::string::npos == first) return false;
+    std::string digits = header.substr(first, header.find_last_not_of(" \t") + 1 - first);
+    if (std::string::npos != digits.find_first_not_of("0123456789abcdefABCDEF")) return false;
 
+    unsigned long size = std::strtoul(digits.c_str(), nullptr, 16);
     size_t body = at + 2;
 
     if (0 == size) return true;
 
-    if (raw.size() < body + static_cast<size_t>(size)) return false;
+    if (raw.size() - body < size) return false;
 
-    out += raw.substr(body, static_cast<size_t>(size));
+    out += raw.substr(body, size);
 
-    pos = body + static_cast<size_t>(size) + 2;
+    pos = body + size + 2;
     if (raw.size() < pos) return false;
   }
+}
+
+/// The status of "HTTP/1.1 200 OK", or -1 where the line is none: atoi
+/// alone would take a sign, and stop at the first byte that is no digit.
+int statusof(const std::string& line) {
+  std::string version = line.substr(0, 9);
+  std::string code = line.substr(version.size(), 3);
+  std::string next = line.substr(version.size() + code.size(), 1);
+
+  if (("HTTP/1.1 " != version && "HTTP/1.0 " != version) || 3 != code.size() ||
+      std::string::npos != code.find_first_not_of("0123456789") ||
+      ("" != next && " " != next)) {
+    return -1;
+  }
+
+  return std::atoi(code.c_str());
+}
+
+/// A header's value as it is sent, without the blanks at its ends. Refused
+/// where it is not printable ASCII.
+std::string headervalue(const std::string& name, const std::string& value, const std::string& url) {
+  const char* blanks = "\t\n\r ";
+  size_t first = value.find_first_not_of(blanks);
+  if (std::string::npos == first) return "";
+
+  std::string sent = value.substr(first, value.find_last_not_of(blanks) + 1 - first);
+  for (char ch : sent) {
+    if ('\t' != ch && (' ' > ch || '~' < ch)) {
+      throw SekretoError("sekreto: cannot send the " + name + " header to " + bareurl(url) +
+                         ": it holds a character that no header can carry");
+    }
+  }
+  return sent;
+}
+
+/// Cut a body to the length its head gives, or answer false where that is not
+/// digits alone, or is more than has come.
+bool cutbody(std::string& body, const std::string& length) {
+  size_t first = length.find_first_not_of(" \t");
+  if (std::string::npos == first) return false;
+  std::string digits = length.substr(first, length.find_last_not_of(" \t") + 1 - first);
+  if (std::string::npos != digits.find_first_not_of("0123456789")) return false;
+
+  // strtoull answers its largest number where the text is past it.
+  unsigned long long size = std::strtoull(digits.c_str(), nullptr, 10);
+  if (body.size() < size) return false;
+
+  body.resize(size);
+  return true;
 }
 
 }  // namespace
@@ -351,6 +378,11 @@ Response httprequest(const std::string& method, const std::string& url,
 
   Target target = split(url);
 
+  std::string lines;
+  for (const auto& entry : headers.pairs) {
+    lines += entry.first + ": " + headervalue(entry.first, entry.second, url) + "\r\n";
+  }
+
   int fd = connectto(target, url);
 
   std::unique_ptr<Stream> stream;
@@ -375,9 +407,7 @@ Response httprequest(const std::string& method, const std::string& url,
   request += "Accept: application/json\r\n";
   request += "Connection: close\r\n";
 
-  for (const auto& entry : headers.pairs) {
-    request += entry.first + ": " + entry.second + "\r\n";
-  }
+  request += lines;
 
   if (body.has_value()) {
     request += "Content-Length: " + std::to_string(body.value().size()) + "\r\n";
@@ -419,26 +449,20 @@ Response httprequest(const std::string& method, const std::string& url,
   std::string head = raw.substr(0, split_at);
   std::string rawbody = raw.substr(split_at + 4);
 
-  // "HTTP/1.1 200 OK" - the second whitespace-separated field is the
-  // status.
   size_t endline = head.find("\r\n");
-  std::string statusline = (std::string::npos == endline) ? head : head.substr(0, endline);
-
-  size_t firstspace = statusline.find(' ');
-  if (std::string::npos == firstspace) {
-    throw SekretoError("sekreto: malformed response from " + bareurl(url));
-  }
 
   Response out;
-  out.status = std::atoi(statusline.c_str() + firstspace + 1);
+  out.status = statusof(head.substr(0, endline));
 
-  if (0 == out.status) {
+  if (0 > out.status) {
     throw SekretoError("sekreto: malformed response from " + bareurl(url));
   }
 
   // A server that does not know the body length up front sends it in
   // chunks - which is what a vault answering from a store usually does.
   bool chunked = false;
+  bool encoded = false;
+  std::vector<std::string> lengths;
   size_t pos = (std::string::npos == endline) ? head.size() : endline + 2;
 
   while (pos < head.size()) {
@@ -450,13 +474,19 @@ Response httprequest(const std::string& method, const std::string& url,
     if (std::string::npos != colon) {
       std::string name = asciilower(line.substr(0, colon));
       std::string value = asciilower(line.substr(colon + 1));
-      if ("transfer-encoding" == name && std::string::npos != value.find("chunked")) {
-        chunked = true;
+      if ("transfer-encoding" == name) {
+        encoded = true;
+        chunked = chunked || std::string::npos != value.find("chunked");
       }
+      if ("content-length" == name) lengths.push_back(value);
     }
 
     if (std::string::npos == stop) break;
     pos = stop + 2;
+  }
+
+  if (!lengths.empty() && (encoded || 1 != lengths.size() || !cutbody(rawbody, lengths[0]))) {
+    throw SekretoError("sekreto: malformed response from " + bareurl(url));
   }
 
   if (chunked) {
@@ -495,44 +525,62 @@ std::string uriescape(const std::string& text) {
   return out;
 }
 
-std::string uridecode(const std::string& text) {
-  std::string out;
+namespace {
+
+int hexdigit(char ch) {
+  if ('0' <= ch && '9' >= ch) return ch - '0';
+  if ('a' <= ch && 'f' >= ch) return ch - 'a' + 10;
+  if ('A' <= ch && 'F' >= ch) return ch - 'A' + 10;
+  return -1;
+}
+
+bool isutf8(const std::string& text) {
   size_t index = 0;
 
   while (index < text.size()) {
-    bool taken = false;
+    unsigned char head = static_cast<unsigned char>(text[index++]);
+    unsigned char low = 0xE0 == head ? 0xA0 : 0xF0 == head ? 0x90 : 0x80;
+    unsigned char high = 0xED == head ? 0x9F : 0xF4 == head ? 0x8F : 0xBF;
+    int more = 0;
 
-    if ('%' == text[index] && index + 2 < text.size()) {
-      std::string digits = text.substr(index + 1, 2);
-      bool ok = true;
-      unsigned int code = 0;
-
-      for (char digit : digits) {
-        unsigned int val = 0;
-        if ('0' <= digit && '9' >= digit) {
-          val = static_cast<unsigned int>(digit - '0');
-        } else if ('a' <= digit && 'f' >= digit) {
-          val = static_cast<unsigned int>(digit - 'a' + 10);
-        } else if ('A' <= digit && 'F' >= digit) {
-          val = static_cast<unsigned int>(digit - 'A' + 10);
-        } else {
-          ok = false;
-          break;
-        }
-        code = (code << 4) | val;
-      }
-
-      if (ok) {
-        out.push_back(static_cast<char>(code));
-        index += 3;
-        taken = true;
-      }
+    if (0xC2 <= head && 0xF4 >= head) {
+      more = 0xE0 > head ? 1 : 0xF0 > head ? 2 : 3;
+    } else if (0x80 <= head) {
+      return false;
     }
 
-    if (!taken) {
+    for (; 0 < more; more--) {
+      unsigned char next = index < text.size() ? static_cast<unsigned char>(text[index++]) : 0;
+      if (low > next || high < next) return false;
+      low = 0x80;
+      high = 0xBF;
+    }
+  }
+
+  return true;
+}
+
+}  // namespace
+
+std::string uridecode(const std::string& text) {
+  std::string out;
+  bool good = true;
+
+  for (size_t index = 0; good && index < text.size(); index++) {
+    if ('%' != text[index]) {
       out.push_back(text[index]);
-      index++;
+      continue;
     }
+
+    int high = index + 2 < text.size() ? hexdigit(text[index + 1]) : -1;
+    int low = index + 2 < text.size() ? hexdigit(text[index + 2]) : -1;
+    good = 0 <= high && 0 <= low;
+    if (good) out.push_back(static_cast<char>((high << 4) | low));
+    index += 2;
+  }
+
+  if (!good || !isutf8(out)) {
+    throw SekretoError("sekreto: sigv4: malformed escape in the query");
   }
 
   return out;

@@ -24,7 +24,6 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -46,6 +45,7 @@ import voxgig.plugin.PluginError
 import voxgig.plugin.VOpaque
 import voxgig.plugin.VStr
 import com.voxgig.sekreto.*
+import com.voxgig.sekreto.Providers.pathof
 
 // --- the format ------------------------------------------------------
 //
@@ -139,11 +139,11 @@ private def mvutf8(text: String): Array[Byte] = text.getBytes(StandardCharsets.U
   * the format's answer to that is the exclusive create and the atomic
   * rename: a reader sees one whole vault or the other, never half of one.
   */
-private val MVLOCKS = java.util.concurrent.ConcurrentHashMap[String, AnyRef]()
+private val MVLOCKS = java.util.concurrent.ConcurrentHashMap[AnyRef, AnyRef]()
 
 private def mvlockfor(file: String): AnyRef =
-  val key =
-    try Paths.get(file).toAbsolutePath.normalize.toString
+  val key: AnyRef =
+    try pathof(file).toAbsolutePath.normalize
     catch case _: RuntimeException => file
 
   MVLOCKS.computeIfAbsent(key, _ => Object())
@@ -484,7 +484,7 @@ private def mvowneronly(path: Path): Unit =
   * first one's secrets.
   */
 private def mvputnew(file: String, vault: VaultFile): Unit =
-  val path = Path.of(file)
+  val path = pathof(file)
   try
     Files.write(path, mvwritefile(vault), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
     mvowneronly(path)
@@ -782,7 +782,7 @@ final class MiniVault private[plugins] (options: VaultOptions):
   // --- the inside ----------------------------------------------------
 
   private def bytes: Array[Byte] =
-    try Files.readAllBytes(Path.of(thefile))
+    try Files.readAllBytes(pathof(thefile))
     catch
       case _: NoSuchFileException =>
         // A vault is configured deliberately, with a key. Its absence is a
@@ -790,7 +790,7 @@ final class MiniVault private[plugins] (options: VaultOptions):
         // would send the chain on to a weaker store.
         if !thecreate then mvfail(s"no vault file: $thefile")
         mvputnew(thefile, mvnewvault(thekey, thephrase, theiters))
-        try Files.readAllBytes(Path.of(thefile))
+        try Files.readAllBytes(pathof(thefile))
         catch case err: IOException => mvfail(s"cannot read $thefile: ${err.getMessage}")
       case err: IOException => mvfail(s"cannot read $thefile: ${err.getMessage}")
 
@@ -904,13 +904,14 @@ final class MiniVault private[plugins] (options: VaultOptions):
     */
   private def write(vault: VaultFile): Unit =
     val suffix = mvrandom(8).map(one => f"${one & 0xff}%02x").mkString
-    val temp = Path.of(s"$thefile.$suffix.tmp")
+    val path = pathof(thefile)
+    val temp = pathof(thefile, s".$suffix.tmp")
 
     try
       Files.write(temp, mvwritefile(vault), StandardOpenOption.CREATE_NEW,
         StandardOpenOption.WRITE)
       mvowneronly(temp)
-      Files.move(temp, Path.of(thefile), StandardCopyOption.REPLACE_EXISTING)
+      Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
     catch
       case err: IOException =>
         try Files.deleteIfExists(temp)

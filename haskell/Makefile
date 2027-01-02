@@ -104,13 +104,13 @@ vaulttest: build/sekreto-minivault
 
 test: build check-core test-plugins vaulttest test-env test-spec
 
-# The environment in each locale setting. The `env` kind is built in, so
-# this is compiled WITHOUT -iplugins.
+# The environment, and the paths of every kind that has one, in each locale
+# setting.
 test-env: deps
 	@test -n "$(PLUGIN)" || { echo "sekreto: voxgig/plugin not found - run make deps" >&2; exit 1; }
 	mkdir -p build
-	$(GHC) $(COREPATH) -itest -outputdir build/env -o build/sekreto-env \
-	  --make test/EnvTest.hs $(FLAGS) -v0
+	$(GHC) $(PLUGINPATH) -itest -outputdir build/env -o build/sekreto-env \
+	  --make test/EnvTest.hs plugins/tls.c plugins/minivault.c $(TLSLIBS) $(FLAGS) -v0
 	./build/sekreto-env
 
 # The plugin seam, which the conformance suite cannot see: it hands every

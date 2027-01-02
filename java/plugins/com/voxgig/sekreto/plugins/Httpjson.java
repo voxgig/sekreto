@@ -7,20 +7,26 @@
 
 package com.voxgig.sekreto.plugins;
 
+import com.voxgig.sekreto.Addr;
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.Support;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import javax.net.ssl.SSLException;
 
 public final class Httpjson {
 
@@ -86,16 +92,23 @@ public final class Httpjson {
       }
     }
 
-    HttpRequest.Builder builder = HttpRequest.newBuilder()
-        .uri(URI.create(url))
-        .timeout(Duration.ofSeconds(10))
+    Addr.splitaddr(url.split("\\?")[0]);
+
+    HttpRequest.Builder builder;
+    try {
+      builder = HttpRequest.newBuilder(URI.create(url));
+    } catch (IllegalArgumentException err) {
+      throw new SekretoError("sekreto: not a valid http(s) address: " + url.split("\\?")[0]);
+    }
+
+    builder.timeout(Duration.ofSeconds(10))
         .method(method, null == body
             ? HttpRequest.BodyPublishers.noBody()
             : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
 
     if (null != headers) {
       for (Map.Entry<String, String> entry : headers.entrySet()) {
-        builder.header(entry.getKey(), entry.getValue());
+        builder.header(entry.getKey(), headervalue(entry.getKey(), entry.getValue(), url));
       }
     }
 
@@ -105,9 +118,8 @@ public final class Httpjson {
     HttpResponse<java.io.InputStream> response;
     try {
       response = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-    } catch (IOException err) {
-      throw new SekretoError(
-          "sekreto: cannot reach " + url.split("\\?")[0] + ": " + err.getMessage());
+    } catch (IOException | RuntimeException err) {
+      throw new SekretoError("sekreto: cannot reach " + url.split("\\?")[0] + ": " + why(err));
     } catch (InterruptedException err) {
       Thread.currentThread().interrupt();
       throw new SekretoError("sekreto: cannot reach " + url.split("\\?")[0] + ": interrupted");
@@ -115,6 +127,10 @@ public final class Httpjson {
 
     String text;
     try (java.io.InputStream stream = response.body()) {
+      if (!framed(response.headers())) {
+        throw new SekretoError("sekreto: malformed response from " + url.split("\\?")[0]);
+      }
+
       // One byte over the bound is enough to know it was exceeded. An
       // endless body is a store that could not answer, so this raises
       // rather than returning a miss - the latter would fall through to a
@@ -125,8 +141,7 @@ public final class Httpjson {
       }
       text = new String(raw, StandardCharsets.UTF_8);
     } catch (IOException err) {
-      throw new SekretoError(
-          "sekreto: cannot reach " + url.split("\\?")[0] + ": " + err.getMessage());
+      throw new SekretoError("sekreto: cannot reach " + url.split("\\?")[0] + ": " + why(err));
     }
 
     // A success status promised JSON; a body that does not parse means
@@ -136,11 +151,59 @@ public final class Httpjson {
     // null for anything unreadable, and only a literal `null` body is a
     // genuine JSON null.)
     Object parsed = Json.parse(text);
-    if (200 == response.statusCode() && null == parsed && !"null".equals(text.trim())) {
+    if (200 == response.statusCode() && null == parsed && !Json.isnull(text)) {
       throw new SekretoError("sekreto: malformed response from " + url.split("\\?")[0]);
     }
 
     return new Answer(response.statusCode(), parsed);
+  }
+
+  /**
+   * A header's value as it is sent, without the blanks at its ends. Refused
+   * where it is not printable ASCII: the client sends past it as `?`, and its
+   * own refusal quotes the value.
+   *
+   * <p>Internal: the port's own tool sends its token so.
+   */
+  public static String headervalue(String name, String value, String url) {
+    String blanks = "\t\n\r ";
+    int from = 0;
+    int upto = value.length();
+    while (from < upto && 0 <= blanks.indexOf(value.charAt(from))) {
+      from++;
+    }
+    while (from < upto && 0 <= blanks.indexOf(value.charAt(upto - 1))) {
+      upto--;
+    }
+
+    String sent = value.substring(from, upto);
+    if (!sent.chars().allMatch(ch -> '\t' == ch || (' ' <= ch && ch <= '~'))) {
+      throw new SekretoError("sekreto: cannot send the " + name + " header to "
+          + url.split("\\?")[0] + ": it holds a character that no header can carry");
+    }
+
+    return sent;
+  }
+
+  /**
+   * One length of digits alone, and none beside a transfer-encoding. The
+   * client takes a sign, and the first of two.
+   */
+  private static boolean framed(HttpHeaders headers) {
+    List<String> lengths = headers.allValues("content-length");
+    return lengths.isEmpty()
+        || (1 == lengths.size() && lengths.get(0).matches("[0-9]+")
+            && headers.allValues("transfer-encoding").isEmpty());
+  }
+
+  /**
+   * The client's words where no answer had begun. Behind that they repeat
+   * the answer, so the error is named alone.
+   */
+  private static String why(Exception err) {
+    boolean before = err instanceof SocketException || err instanceof HttpTimeoutException
+        || err instanceof SSLException;
+    return before && null != err.getMessage() ? err.getMessage() : err.getClass().getName();
   }
 
   /** A one-pair header map, the shape most requests here need. */

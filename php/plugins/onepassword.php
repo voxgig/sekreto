@@ -109,7 +109,7 @@ class OnePasswordProvider implements Provider
 
         [$status, $item] = fetchjson(
             'GET',
-            $addr . '/v1/vaults/' . $this->vaultid . '/items/' . $found[0]['id'],
+            $addr . '/v1/vaults/' . $this->vaultid . '/items/' . ($found[0]['id'] ?? ''),
             $this->auth(),
             null,
             $this->opts['refuse'] ?? null
@@ -121,7 +121,7 @@ class OnePasswordProvider implements Provider
             );
         }
 
-        $fields = $item['fields'] ?? [];
+        $fields = is_array($item['fields'] ?? null) ? $item['fields'] : [];
 
         foreach ($fields as $field) {
             if (is_array($field) && 'PASSWORD' === ($field['purpose'] ?? null)) {

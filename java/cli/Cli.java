@@ -67,14 +67,6 @@ public final class Cli {
     return null == value || value.isEmpty() ? fallback : value;
   }
 
-  // A variable that goes back to the system, as a path, a program or a
-  // child's argument, is read as the JVM reads it: the JVM writes it back
-  // the same way, so the bytes it can keep arrive as they were.
-  static String handedor(String name, String fallback) {
-    String value = System.getenv(name);
-    return null == value || value.isEmpty() ? fallback : value;
-  }
-
   static Map<String, Object> spec(Object... pairs) {
     Map<String, Object> out = new LinkedHashMap<>();
     for (int index = 0; index + 1 < pairs.length; index += 2) {
@@ -86,9 +78,9 @@ public final class Cli {
   static List<Object> chainspecs(String source) {
     Map<String, Object> envspec = spec("kind", "env", "prefix", Support.envtext("SEKRETO_PREFIX"));
     Map<String, Object> dotenvspec =
-        spec("kind", "dotenv", "file", handedor("SEKRETO_DOTENV", ".env"));
+        spec("kind", "dotenv", "file", envor("SEKRETO_DOTENV", ".env"));
     Map<String, Object> filespec =
-        spec("kind", "file", "dir", handedor("SEKRETO_FILEDIR", "/run/secrets"));
+        spec("kind", "file", "dir", envor("SEKRETO_FILEDIR", "/run/secrets"));
 
     Map<String, Object> hashicorpspec = spec(
         "kind", "hashicorp",
@@ -115,16 +107,16 @@ public final class Cli {
       hashicorpspec.put("auth", spec(
           "method", vaultauth,
           "role", Support.envtext("VAULT_ROLE"),
-          "jwtfile", System.getenv("VAULT_JWT_FILE"),
+          "jwtfile", Support.envtext("VAULT_JWT_FILE"),
           "roleid", Support.envtext("VAULT_ROLE_ID"),
           "secretid", Support.envtext("VAULT_SECRET_ID")));
     }
 
     Map<String, Object> boruspec = spec(
         "kind", "boru",
-        "command", handedor("BORU_COMMAND", "boru"),
-        "namespace", System.getenv("BORU_NAMESPACE"),
-        "home", System.getenv("BORU_HOME"));
+        "command", envor("BORU_COMMAND", "boru"),
+        "namespace", Support.envtext("BORU_NAMESPACE"),
+        "home", Support.envtext("BORU_HOME"));
 
     // The same vault over its wire protocol (`boru vault serve`) instead
     // of the CLI: an address plus a capability token from `vault grant`.
@@ -178,17 +170,17 @@ public final class Cli {
     // shell already set up for secretspec needs nothing further.
     Map<String, Object> secretspecspec = spec(
         "kind", "secretspec",
-        "command", handedor("SECRETSPEC_COMMAND", "secretspec"),
-        "file", System.getenv("SECRETSPEC_FILE"),
-        "profile", System.getenv("SECRETSPEC_PROFILE"),
-        "backend", System.getenv("SECRETSPEC_PROVIDER"),
-        "reason", System.getenv("SECRETSPEC_REASON"));
+        "command", envor("SECRETSPEC_COMMAND", "secretspec"),
+        "file", Support.envtext("SECRETSPEC_FILE"),
+        "profile", Support.envtext("SECRETSPEC_PROFILE"),
+        "backend", Support.envtext("SECRETSPEC_PROVIDER"),
+        "reason", Support.envtext("SECRETSPEC_REASON"));
 
     // The mini vault, read-only here: the CLI is an app that needs a
     // secret, and writing one is a separate act with its own API.
     Map<String, Object> minivaultspec = spec(
         "kind", "minivault",
-        "file", handedor("SEKRETO_VAULT_FILE", ""),
+        "file", envor("SEKRETO_VAULT_FILE", ""),
         "vaultkey", Support.envtext("SEKRETO_VAULT_KEY"),
         "passphrase", envor("SEKRETO_VAULT_PASSPHRASE", ""));
 
@@ -279,9 +271,17 @@ public final class Cli {
       return 2;
     }
 
+    String bearer;
+    try {
+      bearer = Httpjson.headervalue("Authorization", "Bearer " + token, url);
+    } catch (RuntimeException err) {
+      ERR.println("sekreto-cli: " + err.getMessage());
+      return 1;
+    }
+
     HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create(url))
-        .header("Authorization", "Bearer " + token)
+        .header("Authorization", bearer)
         .header("X-Sekreto-Lang", LANG)
         .GET()
         .build();

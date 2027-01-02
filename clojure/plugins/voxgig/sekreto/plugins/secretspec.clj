@@ -65,12 +65,13 @@
   ;; asked.
   (lookup [_ name]
     (let [key (core/envkey name prefix)
-          args (cond-> [command]
-                 (core/notempty file) (conj "--file" file)
-                 true (conj "get" key)
-                 (core/notempty backend) (conj "--provider" backend)
-                 (core/notempty profile) (conj "--profile" profile)
-                 true (conj "--reason" (or (core/notempty reason) "sekreto")))
+          given #(proc/childtext % command)
+          args (cond-> [(proc/childpath command command)]
+                 (core/notempty file) (conj "--file" (proc/childpath file command))
+                 true (conj "get" (given key))
+                 (core/notempty backend) (conj "--provider" (given backend))
+                 (core/notempty profile) (conj "--profile" (given profile))
+                 true (conj "--reason" (given (or (core/notempty reason) "sekreto"))))
           ran (proc/runcmd (proc/command args) command)]
 
       (cond

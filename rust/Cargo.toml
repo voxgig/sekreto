@@ -20,12 +20,9 @@ license = "MIT"
 # `make check-core` is the proof that nothing here reaches for it by hand.
 #
 # voxgig/plugin is the one Voxgig dependency AGENTS.md rule 3 permits, and
-# it takes nothing itself. It has no registry release, so it arrives the
-# way every port finds omni: a checkout, linked at `.plugin/rust` by `make
-# deps` from $PLUGIN_HOME or a sibling, and shallow-cloned when there is
-# none. The link is gitignored; the manifest names a stable path.
+# it takes nothing itself.
 [dependencies]
-voxgig_plugin = { path = ".plugin/rust" }
+voxgig_plugin = { workspace = true }
 
 [lib]
 name = "voxgig_sekreto"
@@ -42,9 +39,9 @@ path = "src/lib.rs"
 # a dev-dependency in this file broke a checkout with no omni. Omni
 # register 4.13; the same shape as voxgig/struct#97.
 #
-# `.plugin` and `vendor` are excluded because each holds a link to a WHOLE
-# sibling checkout, which can be a workspace root of its own - unexcluded,
-# Cargo reads one as a nested root of THIS workspace and refuses to build.
+# `vendor` is excluded because it may hold a link to a WHOLE sibling
+# checkout, which can be a workspace root of its own - unexcluded, Cargo
+# reads one as a nested root of THIS workspace and refuses to build.
 [workspace]
 members = [
   "plugins/httpjson",
@@ -60,4 +57,11 @@ members = [
   "plugins/minivault",
   "plugins/all",
 ]
-exclude = ["corpus", "vendor", ".plugin"]
+exclude = ["corpus", "vendor"]
+
+# plugin has no crates.io release, so Cargo takes it from git by its release
+# tag. Named here once, and inherited by the core and the eleven plugin
+# crates that use it: two tags would build two crates, whose types do not
+# meet. An application that names plugin itself writes this same line.
+[workspace.dependencies]
+voxgig_plugin = { git = "https://github.com/voxgig/plugin", tag = "rust/v0.3.0" }

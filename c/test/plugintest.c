@@ -28,12 +28,16 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <arpa/inet.h>
 #include <float.h>
 #include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* internal.h for the string helpers and the local-file read the two
  * source pins use. A test may reach for those; nothing shipped does. */
@@ -1717,6 +1721,166 @@ static const char *anumberthatisnotjsonsisrefused(void) {
   return NULL;
 }
 
+/* Texts that JSON.parse refuses, and texts that it reads, each with what it
+ * holds under `a`. */
+static const char *atextisreadasjsonparsereadsit(void) {
+  static const char *REFUSED[] = {
+      "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+      "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+      "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+      "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+      "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+      "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\001y\"", "\"x\ty\"", "\"x\ny\"",
+      "\"x\ry\"", "\"x\037y\"", "{\"x\ty\":1}", "[\f1]", "[\v1]", "[\0341]", "[\302\2051]",
+      "[\302\2401]", "[\341\232\2001]", "[\342\200\2001]", "[\342\200\2501]", "[\342\200\2571]",
+      "[\342\201\2371]", "[\343\200\2001]", "\f1", "1\f", "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":",
+      "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "", " ",
+  };
+  static const char *READ[][2] = {
+      {" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"},
+      {"{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"},
+      {"{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\303\251\342\202\254"},
+      {"{\"a\":\"\\\\q\"}", "\\q"}, {"{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"},
+      {"{\"a\":\"\177\302\205\342\200\250\"}", "\177\302\205\342\200\250"},
+      {"{\"a\":\"x\",\"a\":\"y\"}", "y"},
+      {"{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"},
+      {"{\"\":\"x\",\"a\":\"y\"}", "y"},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(REFUSED) / sizeof(REFUSED[0]); index++) {
+    if (NULL != sek_json_parse(POOL, REFUSED[index])) {
+      return sek_fmt(POOL, "%s was read", sek_json_quote(POOL, REFUSED[index]));
+    }
+  }
+
+  for (index = 0; index < sizeof(READ) / sizeof(READ[0]); index++) {
+    sek_json *read = sek_json_parse(POOL, READ[index][0]);
+
+    WHY = NULL == read ? sek_fmt(POOL, "%s was refused", READ[index][0])
+                       : same(READ[index][1], sek_json_asstr(sek_json_dig(read, "a", NULL)),
+                              READ[index][0]);
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  return NULL;
+}
+
+/* A store, in a process of its own, that gives one answer: any bytes. */
+static pid_t answering(const char *body, size_t len, const char **addr) {
+  struct sockaddr_in at;
+  socklen_t size = sizeof(at);
+  int listener = socket(AF_INET, SOCK_STREAM, 0);
+  const char *head =
+      sek_fmt(POOL, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n", (int)len);
+  pid_t child;
+
+  memset(&at, 0, sizeof(at));
+  at.sin_family = AF_INET;
+  at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+  if (0 > listener || 0 != bind(listener, (struct sockaddr *)&at, sizeof(at)) ||
+      0 != listen(listener, 1) || 0 != getsockname(listener, (struct sockaddr *)&at, &size)) {
+    return -1;
+  }
+  *addr = sek_fmt(POOL, "http://127.0.0.1:%d", (int)ntohs(at.sin_port));
+
+  child = fork();
+  if (0 == child) {
+    char dropped[1024];
+    int conn;
+
+    alarm(20);
+    conn = accept(listener, NULL, NULL);
+    if (0 > write(conn, head, strlen(head)) || 0 > write(conn, body, len) ||
+        0 != shutdown(conn, SHUT_WR)) {
+      _exit(1);
+    }
+    while (0 < read(conn, dropped, sizeof(dropped))) {
+    }
+    _exit(0);
+  }
+  close(listener);
+
+  return child;
+}
+
+/* No C text holds a NUL, so what JSON.parse reads as a text with one in it
+ * would be the piece in front: another secret, or another field's. */
+static const char *anulinatextisrefused(void) {
+  static const struct {
+    const char *kind;
+    const char *name;
+    const char *body;
+    size_t len;
+    const char *want;
+  } CASES[] = {
+#define BODY(text) text, sizeof(text) - 1
+      {"hashicorp", "api.a", BODY("{\"data\":{\"a\":\"x\"}}"), "x"},
+      {"hashicorp", "api.a", BODY("{\"data\":{\"a\":\"x\\u0000y\"}}"), "malformed response"},
+      {"hashicorp", "api.a", BODY("{\"data\":{\"a\\u0000b\":\"x\"}}"), "malformed response"},
+      {"hashicorp", "api.a", BODY("{\"data\":{\"a\":\"x\",\"b\":\"\\u0000\"}}"), "malformed response"},
+      {"hashicorp", "api.a", BODY("{\"data\":{\"a\":\"x\"}}\0"), "malformed response"},
+      {"awssecrets", "api.a", BODY("{\"SecretString\":\"{\\\"a\\\":\\\"x\\\"}\"}"), "x"},
+      {"awssecrets", "api.a", BODY("{\"SecretString\":\"{\\\"a\\\":\\\"x\\\\u0000y\\\"}\"}"),
+       "aws secretsmanager: undecodable secret"},
+      {"awssecrets", "api.b", BODY("{\"SecretString\":\"{\\\"a\\\":\\\"x\\\\u0000y\\\"}\"}"),
+       "aws secretsmanager: undecodable secret"},
+      {"awssecrets", "api", BODY("{\"SecretString\":\"{\\\"value\\\\u0000\\\":\\\"x\\\"}\"}"),
+       "aws secretsmanager: undecodable secret"},
+      {"awssecrets", "api", BODY("{\"SecretString\":\"x\\u0000y\"}"), "malformed response"},
+      {"awssecrets", "api", BODY("{\"SecretString\":\"x\\\\u0000y\"}"), "x\\u0000y"},
+#undef BODY
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(CASES) / sizeof(CASES[0]); index++) {
+    sek_options *opts = options();
+    sek_spec chain[1];
+    Definition *plugins[2];
+    sek_sekreto *secrets = NULL;
+    const char *addr = NULL;
+    char *found = NULL;
+    pid_t child = answering(CASES[index].body, CASES[index].len, &addr);
+    sek_err err;
+
+    if (0 > child) {
+      return "no store to ask";
+    }
+
+    chain[0] = sek_spec_new(CASES[index].kind);
+    chain[0].addr = addr;
+    chain[0].token = "t";
+    chain[0].kvjson = "1";
+    chain[0].region = "r";
+    chain[0].keyid = "k";
+    chain[0].secret = "s";
+
+    plugins[0] = sek_plugin_hashicorp();
+    plugins[1] = sek_plugin_awssecrets();
+    opts->providers = chain;
+    opts->count = 1;
+    opts->plugins = plugins;
+    opts->plugincount = 2;
+
+    err = sek_new(POOL, opts, &secrets);
+    if (NULL == err) {
+      err = sek_try(secrets, CASES[index].name, &found);
+    }
+    waitpid(child, NULL, 0);
+
+    if (NULL == err ? NULL == found || 0 != strcmp(CASES[index].want, found)
+                    : NULL == strstr(err, CASES[index].want)) {
+      return sek_fmt(POOL, "%s of %s: %s", CASES[index].name, CASES[index].body,
+                     NULL != err ? err : NULL != found ? found : "a miss");
+    }
+  }
+
+  return NULL;
+}
+
 /* ---- the runner ---------------------------------------------------- */
 
 static void runcase(const char *name, checkfn body) {
@@ -1774,6 +1938,8 @@ int main(int argc, char **argv) {
   runcase("locale", thelocaleistheoneasked);
   runcase("numbers", anumberisjsonsinanylocale);
   runcase("grammar", anumberthatisnotjsonsisrefused);
+  runcase("jsontext", atextisreadasjsonparsereadsit);
+  runcase("nul", anulinatextisrefused);
   runcase("textexpiry", atextexpiryisawholenumberornone);
   runcase("numberexpiry", anexpiryisreadasnumberreadsit);
   runcase("radixrounding", aliteralinanotherradixisroundedonce);

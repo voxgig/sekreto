@@ -3,7 +3,7 @@
 from ..addr import checkaddr
 from ..sekreto import SekretoError, checkname
 from ..providers import Provider, providerplugin
-from .httpjson import fetchjson, urlpart
+from .httpjson import dig, fetchjson, urlpart
 
 
 class OnepasswordProvider(Provider):
@@ -72,7 +72,7 @@ class OnepasswordProvider(Provider):
 
         status, item = fetchjson(
             'GET',
-            addr + '/v1/vaults/' + self.vaultid + '/items/' + str(found[0].get('id')),
+            addr + '/v1/vaults/' + self.vaultid + '/items/' + str(dig(found[0], 'id')),
             self.authheaders(),
             None,
             self.opts.get('refuse'),
@@ -83,7 +83,9 @@ class OnepasswordProvider(Provider):
                 'sekreto: onepassword error: ' + str(status) + ': reading ' + name
             )
 
-        fields = (item or {}).get('fields') or []
+        fields = dig(item, 'fields')
+        if not isinstance(fields, list):
+            return None
 
         for field in fields:
             if isinstance(field, dict) and 'PASSWORD' == field.get('purpose'):

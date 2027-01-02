@@ -85,8 +85,9 @@ our @EXPORT_OK = qw(onepassword);
 
         return undef if 0 == scalar(@$found);
 
+        my $itemid = ( 'HASH' eq ref( $found->[0] || '' ) ? $found->[0]{id} : undef ) // '';
         my ( $itemstatus, $item ) = Voxgig::Sekreto::Plugins::Httpjson::fetchjson( 'GET',
-            $addr . '/v1/vaults/' . $self->{vaultid} . '/items/' . $found->[0]{id},
+            $addr . '/v1/vaults/' . $self->{vaultid} . '/items/' . $itemid,
             $self->authheaders(), undef, $self->{opts}{refuse} );
 
         Voxgig::Sekreto::fail(

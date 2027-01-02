@@ -59,4 +59,40 @@ redact: set: [
     in: { text: 'pass=abcd token=abcd1234', values: [ 'abcd', 'abcd1234' ] }
     out: 'pass=[redacted] token=[redacted]'
   }
+
+  {
+    id: 'redact#length-utf16'
+    in: { text: 'x\uD83D\uDE00\uD83D\uDE00y', values: [ '\uD83D\uDE00\uD83D\uDE00' ] }
+    out: 'x[redacted]y'
+  }
+  {
+    id: 'redact#length-marks'
+    in: { text: 'x\u0915\u093F\u0924\u093E\u092Cy', values: [ '\u0915\u093F\u0924\u093E\u092C' ] }
+    out: 'x[redacted]y'
+  }
+  {
+    id: 'redact#length-decomposed'
+    in: { text: 'xe\u0301e\u0301y', values: [ 'e\u0301e\u0301' ] }
+    out: 'x[redacted]y'
+  }
+  {
+    id: 'redact#length-crlf'
+    in: { text: 'xab\r\ny', values: [ 'ab\r\n' ] }
+    out: 'x[redacted]y'
+  }
+  {
+    id: 'redact#before-a-mark'
+    in: { text: 'xabcd\u0301y', values: [ 'abcd' ] }
+    out: 'x[redacted]\u0301y'
+  }
+  {
+    id: 'redact#looks-the-same'
+    in: { text: 'xtok-e\u0301y', values: [ 'tok-\u00E9' ] }
+    out: 'xtok-e\u0301y'
+  }
+  {
+    id: 'redact#longest-past-ascii'
+    in: { text: 'a tok-\u00E9\u2603 b tok-\u00E9 c', values: [ 'tok-\u00E9', 'tok-\u00E9\u2603' ] }
+    out: 'a [redacted] b [redacted] c'
+  }
 ]
