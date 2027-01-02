@@ -277,10 +277,17 @@ defmodule Sekreto do
     out = if is_binary(text), do: text, else: ""
 
     (values || [])
-    |> Enum.filter(fn value -> is_binary(value) and 4 <= String.length(value) end)
-    |> Enum.sort_by(&String.length/1, :desc)
+    |> Enum.filter(fn value -> is_binary(value) and 4 <= units(value, 0) end)
+    |> Enum.sort_by(&units(&1, 0), :desc)
     |> Enum.reduce(out, fn value, acc -> String.replace(acc, value, "[redacted]") end)
   end
+
+  # A text's length in UTF-16 units, as the canonical port counts it. A
+  # byte that is not UTF-8 counts as one.
+  defp units(<<char::utf8, rest::binary>>, count) when 0xFFFF < char, do: units(rest, count + 2)
+  defp units(<<_::utf8, rest::binary>>, count), do: units(rest, count + 1)
+  defp units(<<_, rest::binary>>, count), do: units(rest, count + 1)
+  defp units(<<>>, count), do: count
 
   @doc """
   The store name a provider answers to when nothing says otherwise.

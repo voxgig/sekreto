@@ -200,6 +200,11 @@ def _unescape(text):
     return out
 
 
+def _units(text):
+    """A text's length in UTF-16 units, as the canonical port counts it."""
+    return len(text.encode('utf-16-le', 'surrogatepass')) // 2
+
+
 def redact(text, values):
     """Replace known secret values in text with `[redacted]`.
 
@@ -211,13 +216,13 @@ def redact(text, values):
 
     usable = [
         value for value in (values or [])
-        if isinstance(value, str) and 4 <= len(value)
+        if isinstance(value, str) and 4 <= _units(value)
     ]
 
     # sorted() returns a new list: `values` belongs to the caller (it is
     # `seen` when called through Sekreto.redact), and sorting in place
     # would reorder it.
-    for value in sorted(usable, key=len, reverse=True):
+    for value in sorted(usable, key=_units, reverse=True):
         out = '[redacted]'.join(out.split(value))
 
     return out

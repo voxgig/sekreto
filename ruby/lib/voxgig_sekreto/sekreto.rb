@@ -156,18 +156,38 @@ module VoxgigSekreto
   # too likely to appear in ordinary text, and redacting them would make
   # logs unreadable without making them safer.
   def redact(text, values)
-    out = text.is_a?(String) ? text : ''
+    return '' if !text.is_a?(String)
 
-    usable = (values || []).select { |value| value.is_a?(String) && 4 <= value.length }
+    usable = (values || []).select { |value| value.is_a?(String) && 4 <= units(value) }
+
+    # Bytes against bytes: Ruby raises where the encodings of two texts do
+    # not go together, and where a text holds a byte that its own does not.
+    out = text.b
+    marker = recoded('[redacted]', text.encoding)
 
     # sort_by returns a new array: `values` belongs to the caller (it is
     # @seen when called through Sekreto#redact), and sorting in place
     # would reorder it.
-    usable.sort_by { |value| -value.length }.each do |value|
-      out = out.split(value, -1).join('[redacted]')
+    usable.sort_by { |value| -units(value) }.each do |value|
+      [value.b, recoded(value, text.encoding)].uniq.each do |bytes|
+        out = out.split(bytes, -1).join(marker)
+      end
     end
 
-    out
+    out.force_encoding(text.encoding)
+  end
+
+  # A text's length in UTF-16 units, as the canonical port counts it.
+  def units(text)
+    text.b.force_encoding('UTF-8').scrub.encode('UTF-16LE').bytesize / 2
+  end
+
+  # A text's bytes in another encoding, or its own where it has none there.
+  def recoded(text, encoding)
+    text = text.dup.force_encoding('UTF-8') if Encoding::BINARY == text.encoding
+    text.encode(encoding).b
+  rescue EncodingError
+    text.b
   end
 
   # Is this optional config value actually set? Both nil and the empty

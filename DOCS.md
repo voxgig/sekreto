@@ -97,6 +97,11 @@ Only values of **four characters or more** are replaced. Shorter ones are
 too likely to appear in ordinary text, and redacting them would make logs
 unreadable without making them safer.
 
+A length is counted in UTF-16 code units, as JavaScript counts it, so two
+emoji are four characters. The ports whose text is bytes count bytes, and so
+replace a few shorter values as well: c, cpp, go, lua, ocaml, php, rust, zig,
+and perl where a value holds bytes.
+
 ---
 
 ## `sigv4(input): headers`

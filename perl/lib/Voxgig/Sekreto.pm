@@ -245,16 +245,37 @@ sub redact {
 
     my $out = defined $text && !ref($text) ? $text : '';
 
-    my @usable = grep { defined $_ && !ref($_) && 4 <= length($_) } @{ $values || [] };
+    my %seen;
+    my @usable = grep { !$seen{$_}++ } map { forms($_) }
+      grep { defined $_ && !ref($_) && 4 <= units($_) } @{ $values || [] };
 
     # Longest first: a shorter secret that prefixes a longer one used to eat
     # the prefix and leave the rest in the log. @usable is our own list, so
     # sorting it does not reorder the caller's.
-    for my $value ( sort { length($b) <=> length($a) } @usable ) {
+    for my $value ( sort { units($b) <=> units($a) } @usable ) {
         $out = join( '[redacted]', split( /\Q$value\E/, $out, -1 ) );
     }
 
     return $out;
+}
+
+# A text holds bytes or characters, and so does a value, and one past ASCII
+# matches only its own kind: a value as it is, as its UTF-8 bytes, and as the
+# characters that its bytes spell.
+sub forms {
+    my ($value) = @_;
+
+    my ( $bytes, $chars ) = ( $value, $value );
+    utf8::encode($bytes);
+
+    return ( $value, $bytes, utf8::decode($chars) ? $chars : () );
+}
+
+# A text's length in UTF-16 units, as the canonical port counts it. A text in
+# bytes is counted in bytes.
+sub units {
+    my ($text) = @_;
+    return length($text) + ( $text =~ tr/\x{10000}-\x{10FFFF}// );
 }
 
 # The store name a provider handed in ALREADY BUILT answers to.

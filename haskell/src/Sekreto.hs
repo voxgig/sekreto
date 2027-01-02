@@ -104,7 +104,11 @@ import Value (Value (..), asStr, isStr, vget, vitems)
 redact :: String -> [String] -> String
 redact body values = foldl replace body ordered
   where
-    ordered = sortBy (comparing (negate . length)) (filter ((4 <=) . length) values)
+    ordered = sortBy (comparing (negate . units)) (filter ((4 <=) . units) values)
+
+-- | A text's length in UTF-16 units, as the canonical port counts it.
+units :: String -> Int
+units = sum . map (\char -> if '\xffff' < char then 2 else 1)
 
 -- | Literal substring replacement, never a regex: a secret containing
 -- metacharacters must not be interpreted.

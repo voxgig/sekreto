@@ -1320,6 +1320,77 @@
               ]
             },
             "out": "pass=[redacted] token=[redacted]"
+          },
+          {
+            "id": "redact#length-utf16",
+            "in": {
+              "text": "x😀😀y",
+              "values": [
+                "😀😀"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#length-marks",
+            "in": {
+              "text": "xकिताबy",
+              "values": [
+                "किताब"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#length-decomposed",
+            "in": {
+              "text": "xééy",
+              "values": [
+                "éé"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#length-crlf",
+            "in": {
+              "text": "xab\r\ny",
+              "values": [
+                "ab\r\n"
+              ]
+            },
+            "out": "x[redacted]y"
+          },
+          {
+            "id": "redact#before-a-mark",
+            "in": {
+              "text": "xabcd́y",
+              "values": [
+                "abcd"
+              ]
+            },
+            "out": "x[redacted]́y"
+          },
+          {
+            "id": "redact#looks-the-same",
+            "in": {
+              "text": "xtok-éy",
+              "values": [
+                "tok-é"
+              ]
+            },
+            "out": "xtok-éy"
+          },
+          {
+            "id": "redact#longest-past-ascii",
+            "in": {
+              "text": "a tok-é☃ b tok-é c",
+              "values": [
+                "tok-é",
+                "tok-é☃"
+              ]
+            },
+            "out": "a [redacted] b [redacted] c"
           }
         ]
       },
