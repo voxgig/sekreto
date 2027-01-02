@@ -95,6 +95,7 @@ function sized(...lengths) {
 }
 
 const BROKEN = {
+  status599: 'HTTP/1.1 599 Odd\r\n' + HEAD + "\r\nCould not connect to '" + GOOD,
   chunkopen: 'HTTP/1.1 200 OK\r\n' + HEAD + 'transfer-encoding: chunked\r\n\r\n' +
     SIZE.toString(16) + '\r\n' + GOOD + '0\r\n\r\n',
   statusnone: GOOD,

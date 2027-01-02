@@ -153,19 +153,17 @@ sub fetchjson {
         https_proxy  => undef,
     )->request( $method, $url, $options );
 
-    # HTTP::Tiny reports an over-size body as a 599 with this text. An
-    # endless body is a store that could not answer, so it must raise
-    # rather than become a miss - the latter would fall through to a
-    # weaker store on an attacker's cue.
-    if ( 599 == $response->{status}
-        && 0 == index( $response->{content} || '', 'Size of response body exceeds' ) )
-    {
-        fail( 'sekreto: oversized response from ' . $plain );
-    }
-
-    # HTTP::Tiny reports transport failures as a synthetic 599.
-    if ( 599 == $response->{status} ) {
+    # HTTP::Tiny reports its own failures as a 599 without a protocol. A 599
+    # with one came from the store, and is a status like another.
+    if ( 599 == $response->{status} && !defined $response->{protocol} ) {
         my $why = $response->{content} || '';
+
+        # An endless body is a store that could not answer, so it must raise
+        # rather than become a miss - the latter would fall through to a
+        # weaker store on an attacker's cue.
+        fail( 'sekreto: oversized response from ' . $plain )
+            if 0 == index( $why, 'Size of response body exceeds' );
+
         fail( 'sekreto: cannot reach ' . $plain . ': ' . $why ) if $why =~ $UNANSWERED;
         fail( 'sekreto: malformed response from ' . $plain );
     }

@@ -507,6 +507,16 @@ for lang in $LANGS; do
     LABEL="$lang/env secret: line break" STORE= check "$lang" env deny \
     API_TOKEN="$TOKEN"$'\r\nX-Injected: yes'
 
+  # 3h. A 599 FROM THE STORE IS A STATUS LIKE ANOTHER. perl's client has the
+  #     same number for a failure of its own, with the reason as the body, so
+  #     what a store says behind one could pass for a reason.
+  WHY="sekreto: hashicorp error: 599: http://127.0.0.1:$VAULT_PORT/v1/status599/data/api" \
+    LABEL="$lang/hashicorp 599" LIMIT=20 \
+    STORE= check "$lang" hashicorp denied \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=status599
+
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
     STORE= check "$lang" boru ok \
