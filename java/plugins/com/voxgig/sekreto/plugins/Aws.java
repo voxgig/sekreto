@@ -79,10 +79,10 @@ public final class Aws {
    */
   static Awsauth awsauth(String region, String keyid, String secret, String session) {
     String useregion =
-        first(region, System.getenv("AWS_REGION"), System.getenv("AWS_DEFAULT_REGION"));
-    String usekeyid = first(keyid, System.getenv("AWS_ACCESS_KEY_ID"));
-    String usesecret = first(secret, System.getenv("AWS_SECRET_ACCESS_KEY"));
-    String usesession = first(session, System.getenv("AWS_SESSION_TOKEN"));
+        first(region, Support.envtext("AWS_REGION"), Support.envtext("AWS_DEFAULT_REGION"));
+    String usekeyid = first(keyid, Support.envtext("AWS_ACCESS_KEY_ID"));
+    String usesecret = first(secret, Support.envtext("AWS_SECRET_ACCESS_KEY"));
+    String usesession = first(session, Support.envtext("AWS_SESSION_TOKEN"));
 
     if (useregion.isEmpty()) {
       throw new SekretoError("sekreto: aws: no region (set region or AWS_REGION)");

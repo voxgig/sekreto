@@ -392,6 +392,15 @@
         (mv/createvault (asked path iterations))
         (same 210000 (:iters (first (keyrecords path))) (str "none given: " (pr-str iterations)))))
 
+    (let [path (vaultpath)]
+      (mv/vaultlist (mv/openvault (assoc (asked path 0) :create true)))
+      (same 210000 (:iters (first (keyrecords path))) "a store that creates with 0"))
+
+    (let [vault (fresh)]
+      (mv/vaultgrant vault {:key "zero" :passphrase "zero-phrase"
+                            :names ["api.token"] :iterations 0})
+      (same ROUNDS (:iters (recordof (mv/vaultfile vault) "zero")) "grant with 0"))
+
     (doseq [[iterations rounds] [[1 1] [2 2] [1000 1000] [1000.0 1000]]]
       (let [path (vaultpath)]
         (mv/createvault (asked path iterations))

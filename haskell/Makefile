@@ -1,4 +1,5 @@
-.PHONY: build build-core build-one check-core clean deps inspect test test-plugins test-spec vaulttest
+.PHONY: build build-core build-one check-core clean deps inspect test test-env test-plugins test-spec \
+  vaulttest
 
 # voxgig/plugin is a RUNTIME dependency of this port - the core is built on
 # it. It has no Hackage release and there is no cabal file to name one from,
@@ -101,7 +102,16 @@ build/sekreto-minivault: deps
 vaulttest: build/sekreto-minivault
 	./build/sekreto-minivault $(CASE)
 
-test: build check-core test-plugins vaulttest test-spec
+test: build check-core test-plugins vaulttest test-env test-spec
+
+# The environment in each locale setting. The `env` kind is built in, so
+# this is compiled WITHOUT -iplugins.
+test-env: deps
+	@test -n "$(PLUGIN)" || { echo "sekreto: voxgig/plugin not found - run make deps" >&2; exit 1; }
+	mkdir -p build
+	$(GHC) $(COREPATH) -itest -outputdir build/env -o build/sekreto-env \
+	  --make test/EnvTest.hs $(FLAGS) -v0
+	./build/sekreto-env
 
 # The plugin seam, which the conformance suite cannot see: it hands every
 # plugin to every chain it builds, so it can never notice a missing one.

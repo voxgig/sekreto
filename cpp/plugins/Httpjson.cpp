@@ -10,8 +10,11 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -646,6 +649,111 @@ double nowms() {
                                  .count());
 }
 
+const char* pastspace(const char* text) {
+  const unsigned char* at = reinterpret_cast<const unsigned char*>(text);
+
+  for (;;) {
+    if (' ' == at[0] || ('\t' <= at[0] && at[0] <= '\r')) {
+      at += 1;
+    } else if (0xC2 == at[0] && 0xA0 == at[1]) {
+      at += 2;
+    } else if ((0xE1 == at[0] && 0x9A == at[1] && 0x80 == at[2]) ||
+               (0xE2 == at[0] && 0x80 == at[1] &&
+                ((0x80 <= at[2] && at[2] <= 0x8A) || 0xA8 == at[2] || 0xA9 == at[2] ||
+                 0xAF == at[2])) ||
+               (0xE2 == at[0] && 0x81 == at[1] && 0x9F == at[2]) ||
+               (0xE3 == at[0] && 0x80 == at[1] && 0x80 == at[2]) ||
+               (0xEF == at[0] && 0xBB == at[1] && 0xBF == at[2])) {
+      at += 3;
+    } else {
+      return reinterpret_cast<const char*>(at);
+    }
+  }
+}
+
+namespace {
+
+int digitof(char ch) {
+  if ('0' <= ch && ch <= '9') return ch - '0';
+  if ('a' <= ch && ch <= 'f') return ch - 'a' + 10;
+  return 'A' <= ch && ch <= 'F' ? ch - 'A' + 10 : 16;
+}
+
+// The bits in one digit of a literal that starts 0x, 0o or 0b.
+int bitsof(char kind) {
+  switch (kind) {
+    case 'x':
+    case 'X': return 4;
+    case 'o':
+    case 'O': return 3;
+    case 'b':
+    case 'B': return 1;
+    default: return 0;
+  }
+}
+
+// Rounded once: the leading bits an integer holds, with one more that says
+// whether any bit after them was set, times a power of two.
+double radixed(const char* digits, int bits, const char** stop) {
+  unsigned long long kept = 0;
+  unsigned long long sticky = 0;
+  size_t dropped = 0;
+
+  for (; digitof(*digits) < 1 << bits; digits++) {
+    for (int bit = bits - 1; 0 <= bit; bit--) {
+      unsigned long long set = (digitof(*digits) >> bit) & 1;
+      if (0 == kept >> 63) {
+        kept = (kept << 1) | set;
+      } else {
+        dropped++;
+        sticky |= set;
+      }
+    }
+  }
+
+  *stop = digits;
+
+  // A power this large is past a double whatever it multiplies.
+  int power = static_cast<int>(std::min<size_t>(dropped, 4096));
+  return std::ldexp(static_cast<double>(kept | sticky), power);
+}
+
+}  // namespace
+
+double textnumber(const std::string& text) {
+  const double none = std::numeric_limits<double>::quiet_NaN();
+  const char* const end = text.c_str() + text.size();
+  const char* at = pastspace(text.c_str());
+
+  if (end == at) return 0;
+
+  const char* from = at;
+  double sign = 1;
+  double value = 0;
+
+  if ('0' == at[0] && 0 < bitsof(at[1])) {
+    from = at + 2;
+    value = radixed(from, bitsof(at[1]), &at);
+  } else {
+    if ('-' == *at || '+' == *at) {
+      sign = '-' == *at ? -1 : 1;
+      at++;
+    }
+
+    from = at;
+    if (0 == std::strncmp(at, "Infinity", 8)) {
+      value = std::numeric_limits<double>::infinity();
+      at += 8;
+    } else if ('.' == *at || 10 > digitof(*at)) {
+      char* stop = nullptr;
+      value = Json::numread(at, &stop);
+      at = stop;
+    }
+  }
+
+  return at != from && end == pastspace(at) ? sign * value : none;
+}
+
 double renewtime(const Json& expires) {
   double seconds = 0;
   std::string text;
@@ -653,12 +761,10 @@ double renewtime(const Json& expires) {
   if (expires.asnum(seconds)) {
     // Taken as it stands.
   } else if (expires.asstr(text)) {
-    char* stop = nullptr;
-    seconds = Json::numread(text.c_str(), &stop);
-    if (nullptr == stop || '\0' != *stop) seconds = 0;
+    seconds = textnumber(text);
   }
 
-  if (0 >= seconds) return NEVER;
+  if (!(0 < seconds)) return NEVER;
 
   double lead = seconds - 60;
   if (1 > lead) lead = 1;

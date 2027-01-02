@@ -26,10 +26,10 @@ module VoxgigSekreto
   # pod or CI job that has them set should just work. Missing either is
   # an error: an AWS store with no credentials could not answer.
   def awsauth(opts)
-    region = opts['region'] || ENV['AWS_REGION'] || ENV['AWS_DEFAULT_REGION'] || ''
-    keyid = opts['keyid'] || ENV['AWS_ACCESS_KEY_ID'] || ''
-    secret = opts['secret'] || ENV['AWS_SECRET_ACCESS_KEY'] || ''
-    session = opts['session'] || ENV.fetch('AWS_SESSION_TOKEN', nil)
+    region = opts['region'] || Environ['AWS_REGION'] || Environ['AWS_DEFAULT_REGION'] || ''
+    keyid = opts['keyid'] || Environ['AWS_ACCESS_KEY_ID'] || ''
+    secret = opts['secret'] || Environ['AWS_SECRET_ACCESS_KEY'] || ''
+    session = opts['session'] || Environ.fetch('AWS_SESSION_TOKEN', nil)
 
     raise SekretoError, 'sekreto: aws: no region (set region or AWS_REGION)' if '' == region
 

@@ -332,6 +332,11 @@ lua5.4 cli/sekreto-cli.lua \
   keep their insertion order, because an AWS payload's field order is
   signed, and the parser caps recursion at 128 levels, because a response
   body arrives before any trust check has been made.
+- **A number does not follow the host's locale.** A program may call
+  `os.setlocale`, and under a locale whose decimal point is a comma
+  `tonumber` and `string.format` read and write a comma. The JSON reader
+  and writer and the reader of an expiry hand `tonumber` a number with no
+  point in it, and write a point whatever the locale.
 - **`checkaddr` parses the address**; it does not split the authority on
   `:`, which would read `[` as the host of `http://[::1]:8200` and refuse
   a legitimate local vault, and it refuses userinfo outright on https as

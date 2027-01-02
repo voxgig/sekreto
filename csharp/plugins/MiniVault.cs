@@ -628,6 +628,12 @@ namespace Voxgig.Sekreto.Plugins
             public int? Iterations { get; set; }
         }
 
+        // A count of 0 is none given, as the canonical's `||` reads it.
+        private static int WantRounds(int asked, int otherwise)
+        {
+            return 0 == asked ? otherwise : asked;
+        }
+
         /// <summary>How a vault handle is configured.</summary>
         public sealed class Options
         {
@@ -764,7 +770,7 @@ namespace Voxgig.Sekreto.Plugins
                 file = opts.File;
                 passphrase = opts.Passphrase;
                 keyid = CheckId(WantKey(opts.Key), "a vault needs a key id");
-                iterations = opts.Iterations;
+                iterations = WantRounds(opts.Iterations, Iterations);
                 create = opts.Create;
             }
 
@@ -1047,7 +1053,7 @@ namespace Voxgig.Sekreto.Plugins
                     };
 
                     vault.Keys.Add(SealKey(root, id, want.Passphrase,
-                        want.Iterations ?? iterations, ring, meta));
+                        WantRounds(want.Iterations ?? 0, iterations), ring, meta));
 
                     Save(vault);
                 }
@@ -1479,7 +1485,8 @@ namespace Voxgig.Sekreto.Plugins
 
             // No existence check first: the check and the write would be two
             // steps, and `PutNew` refuses an existing file in ONE.
-            PutNew(opts.File, NewVault(keyid, opts.Passphrase, opts.Iterations));
+            PutNew(opts.File,
+                NewVault(keyid, opts.Passphrase, WantRounds(opts.Iterations, Iterations)));
 
             return new Vault(opts);
         }

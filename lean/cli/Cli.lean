@@ -39,12 +39,6 @@ private def envor (name fallback : String) : IO String := do
   let value ← getenv name
   return (if value.isEmpty then fallback else value)
 
-/-- JavaScript's white space, which is not Unicode's. -/
-def jsspace (ch : Char) : Bool :=
-  let code := ch.toNat
-  (0x09 ≤ code && code ≤ 0x0D) || (0x2000 ≤ code && code ≤ 0x200A) ||
-    [0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF].contains code
-
 /-- VAULT_KV as the canonical's parseInt(text, 10) reads it: whether a minus
 stands before the number, and its size. None when it holds no number. -/
 def kvof (text : String) : Option (Bool × Nat) :=

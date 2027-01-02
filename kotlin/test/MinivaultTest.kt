@@ -472,6 +472,40 @@ fun main(args: Array<String>) {
         )
     }
 
+    // The count is read back off the file's bytes.
+    testcase("a typed count of zero is none given") {
+        val made = vaultpath()
+        createvault(VaultOptions(file = made, passphrase = MASTER, iterations = 0))
+        eq(210000L, recordof(made, "master")!!.iters, "create")
+
+        val opened = vaultpath()
+        openvault(VaultOptions(file = opened, passphrase = MASTER, iterations = 0, create = true))
+            .list()
+        eq(210000L, recordof(opened, "master")!!.iters, "a store that creates")
+
+        val vault = fresh()
+        vault.grant(GrantSpec("ci", "ci-phrase", listOf("api.token"), iterations = 0))
+        eq(1000L, recordof(vault.file(), "ci")!!.iters, "grant")
+        eq(1000L, recordof(vault.file(), "master")!!.iters, "the handle's own")
+
+        for (below in listOf(-1, Int.MIN_VALUE)) {
+            val want = "sekreto: minivault: unusable round count: $below"
+            val path = vaultpath()
+            val options =
+                VaultOptions(file = path, passphrase = MASTER, iterations = below, create = true)
+
+            eq(want, threw { createvault(options) }, "create: $below")
+            eq(want, threw { openvault(options).list() }, "a store: $below")
+            eq(false, File(path).exists(), "no file of $below")
+            eq(
+                want,
+                threw { vault.grant(GrantSpec("low", "low-phrase", iterations = below)) },
+                "grant: $below",
+            )
+        }
+        eq(listOf("master", "ci"), keyrecords(vault.file()).map { it.id }, "no key below zero")
+    }
+
     testcase("create makes the file only when asked") {
         val path = vaultpath()
 

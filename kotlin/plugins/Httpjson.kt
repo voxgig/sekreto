@@ -16,6 +16,7 @@ import com.voxgig.sekreto.SekretoError
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -201,20 +202,117 @@ internal fun first(vararg candidates: String?): String =
 internal fun trimslash(text: String): String = text.removeSuffix("/")
 
 /**
+ * JavaScript's white space, which Number() trims. U+FEFF is in it, and
+ * U+0085 is not. The port's own tool reads VAULT_KV with it.
+ */
+internal fun jsspace(ch: Char): Boolean =
+    ch in '\u0009'..'\u000D' || ch in '\u2000'..'\u200A' ||
+        ch in " \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\uFEFF"
+
+private fun digitof(ch: Char): Int = if (ch < '\u0080') Character.digit(ch, 16) else -1
+
+private fun digitrun(text: String, from: Int): Int {
+    var at = from
+    while (at < text.length && text[at] in '0'..'9') {
+        at++
+    }
+    return at
+}
+
+private fun decimal(literal: String): Boolean {
+    var at = digitrun(literal, 0)
+    var digits = at
+
+    if (at < literal.length && '.' == literal[at]) {
+        val end = digitrun(literal, at + 1)
+        digits += end - (at + 1)
+        at = end
+    }
+
+    if (0 == digits) {
+        return false
+    }
+
+    if (at < literal.length && literal[at] in "eE") {
+        var from = at + 1
+        if (from < literal.length && literal[from] in "+-") {
+            from++
+        }
+
+        at = digitrun(literal, from)
+        if (at == from) {
+            return false
+        }
+    }
+
+    return at == literal.length
+}
+
+private fun radixof(kind: Char): Int = when (kind) {
+    'x', 'X' -> 16
+    'o', 'O' -> 8
+    'b', 'B' -> 2
+    else -> 0
+}
+
+private fun radixed(digits: String, radix: Int): Double {
+    if (digits.any { digitof(it) !in 0 until radix }) {
+        return Double.NaN
+    }
+
+    val kept = digits.trimStart('0')
+
+    // A run this long is past a Double in any radix.
+    return when {
+        kept.isEmpty() -> 0.0
+        1100 < kept.length -> Double.POSITIVE_INFINITY
+        else -> BigInteger(kept, radix).toDouble()
+    }
+}
+
+/** Text as the canonical's Number() reads it: NaN where it is no number there. */
+internal fun textnumber(text: String): Double {
+    var literal = text.dropWhile { jsspace(it) }.dropLastWhile { jsspace(it) }
+    if (literal.isEmpty()) {
+        return 0.0
+    }
+
+    if (2 < literal.length && '0' == literal[0] && 0 != radixof(literal[1])) {
+        return radixed(literal.substring(2), radixof(literal[1]))
+    }
+
+    val sign = if ('-' == literal[0]) -1.0 else 1.0
+    if (literal[0] in "+-") {
+        literal = literal.substring(1)
+    }
+
+    return when {
+        "Infinity" == literal -> sign * Double.POSITIVE_INFINITY
+        decimal(literal) -> sign * literal.toDouble()
+        else -> Double.NaN
+    }
+}
+
+/**
  * When a logged-in token must be renewed, from its expiry in seconds (a
- * JSON number, or a string as Azure IMDS sends it): now + max(seconds -
- * 60, 1). A missing or zero expiry means never renew.
+ * JSON number, or a string as Azure IMDS sends it, read as the canonical's
+ * Number() reads it): now + max(seconds - 60, 1). A missing or zero expiry
+ * means never renew, and so does a time past the clock.
  */
 internal fun renewtime(expires: Json?): Long {
     val seconds = when (expires) {
         is Json.Num -> expires.value
-        is Json.Str -> expires.value.toDoubleOrNull() ?: 0.0
+        is Json.Str -> textnumber(expires.value)
         else -> 0.0
     }
 
-    if (seconds.isNaN() || 0 >= seconds) {
+    if (!(0 < seconds)) {
         return Long.MAX_VALUE
     }
 
-    return System.currentTimeMillis() + (maxOf(seconds - 60, 1.0) * 1000).toLong()
+    // toLong holds a wait past a Long at the largest Long.
+    val now = System.currentTimeMillis()
+    val wait = (maxOf(seconds - 60, 1.0) * 1000).toLong()
+
+    return if (Long.MAX_VALUE - now < wait) Long.MAX_VALUE else now + wait
 }

@@ -101,6 +101,7 @@ Three modules, and the middle one is the boundary.
 | `plugins/Crypto.swift` | SHA-256, HMAC-SHA256, hex |
 | `test/SekretoTest.swift` | the conformance suite |
 | `test/PluginTest.swift` | the plugin seam, from both sides |
+| `test/ExpiryTest.swift` | a token's expiry, read as `Number()` reads it |
 | `cli/Cli.swift` | the app that needs a secret |
 
 ## The split

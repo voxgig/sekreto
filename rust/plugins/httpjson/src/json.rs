@@ -260,10 +260,11 @@ fn unicode(chars: &[char], at: &mut usize) -> Option<char> {
     Some(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER))
 }
 
-/// The hex digits of one UTF-16 code unit.
+/// The hex digits of one UTF-16 code unit. `from_str_radix` takes a sign
+/// before them.
 fn hexunit(chars: &[char], at: usize) -> Option<u32> {
-    let digits: String = chars.get(at..at + 4)?.iter().collect();
-    u32::from_str_radix(&digits, 16).ok()
+    let digits = chars.get(at..at + 4)?;
+    digits.iter().try_fold(0, |code, digit| Some(code * 16 + digit.to_digit(16)?))
 }
 
 /// JSON's own grammar for a number. `str::parse` reads more: "+1", "01",
@@ -381,5 +382,20 @@ mod tests {
         }
 
         assert!(parse("[0,10,0.5]").is_some());
+    }
+
+    #[test]
+    fn an_escape_is_four_hex_digits() {
+        let refused = [
+            r#""\u+041""#, r#""\u-041""#, r#""\u 041""#, r#""\u00_1""#, r#""\u0x41""#, r#""\u004""#,
+            "\"\\u004\u{ff11}\"", "\"\\u\u{660}\u{660}\u{664}\u{661}\"", r#""\u004"#,
+        ];
+
+        for text in refused {
+            assert!(parse(text).is_none(), "{} was read", text);
+        }
+
+        let read = parse(r#""\u0041\u0061\u005A\u00fc\uAbCd""#);
+        assert_eq!(read, Some(Json::Str("AaZ\u{fc}\u{abcd}".to_string())));
     }
 }

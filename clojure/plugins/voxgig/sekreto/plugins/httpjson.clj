@@ -14,7 +14,8 @@
 ;; A port of typescript/plugins/httpjson.ts, which is canonical.
 
 (ns voxgig.sekreto.plugins.httpjson
-  (:require [voxgig.sekreto.core :as core]
+  (:require [clojure.string :as string]
+            [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json])
   (:import [java.io ByteArrayOutputStream IOException]
            [java.net URI]
@@ -188,18 +189,68 @@
 
      {:status (.statusCode ^HttpResponse response) :body parsed})))
 
+(defn jsspace?
+  "Internal: JavaScript's white space, which Number() trims. U+FEFF is in
+  it, and U+0085 is not. The port's own tool reads VAULT_KV with it."
+  [ch]
+  (let [code (int ch)]
+    (or (<= 0x09 code 0x0D)
+        (<= 0x2000 code 0x200A)
+        (contains? #{0x20 0xA0 0x1680 0x2028 0x2029 0x202F 0x205F 0x3000 0xFEFF} code))))
+
+;; Possessive, so that a long run of digits before a character that ends
+;; the match is read once.
+(def ^:private DECIMAL #"(?:[0-9]++(?:\.[0-9]*+)?+|\.[0-9]++)(?:[eE][+-]?+[0-9]++)?+")
+
+(def ^:private RADIXES {\x 16 \X 16 \o 8 \O 8 \b 2 \B 2})
+
+(def ^:private RADIXED {16 #"[0-9a-fA-F]++" 8 #"[0-7]++" 2 #"[01]++"})
+
+(defn- radixed [^String digits radix]
+  (let [kept (string/replace-first digits #"^0++" "")]
+    (cond
+      (not (re-matches (RADIXED radix) digits)) Double/NaN
+      (= "" kept) 0.0
+      ;; A run this long is past a double in any radix.
+      (< 1100 (count kept)) Double/POSITIVE_INFINITY
+      :else (.doubleValue (BigInteger. kept (int radix))))))
+
+(defn textnumber
+  "Text as the canonical's Number() reads it: NaN where it is no number
+  there."
+  [^String text]
+  (let [from (loop [at 0]
+               (if (and (< at (.length text)) (jsspace? (.charAt text at))) (recur (inc at)) at))
+        upto (loop [at (.length text)]
+               (if (and (< from at) (jsspace? (.charAt text (dec at)))) (recur (dec at)) at))
+        literal (subs text from upto)
+        radix (when (and (< 2 (count literal)) (= \0 (.charAt literal 0)))
+                (RADIXES (.charAt literal 1)))
+        sign (if (string/starts-with? literal "-") -1.0 1.0)
+        unsigned (if (re-find #"^[+-]" literal) (subs literal 1) literal)]
+    (cond
+      (= "" literal) 0.0
+      radix (radixed (subs literal 2) radix)
+      (= "Infinity" unsigned) (* sign Double/POSITIVE_INFINITY)
+      (re-matches DECIMAL unsigned) (* sign (Double/parseDouble unsigned))
+      :else Double/NaN)))
+
 (defn renewtime
   "When a logged-in token must be renewed, from its expiry in seconds (a
-  JSON number, or a string as Azure IMDS sends it): now + max(seconds - 60,
-  1). A missing or zero expiry means never renew."
+  JSON number, or a string as Azure IMDS sends it, read as the canonical's
+  Number() reads it): now + max(seconds - 60, 1). A missing or zero expiry
+  means never renew, and so does a time past the clock."
   [expires]
   (let [seconds (cond
                   (json/asnum expires) (double expires)
-                  (string? expires) (or (parse-double expires) 0.0)
+                  (string? expires) (textnumber expires)
                   :else 0.0)]
-    (if (or (Double/isNaN seconds) (>= 0 seconds))
+    (if-not (< 0 seconds)
       Long/MAX_VALUE
-      (+ (System/currentTimeMillis) (long (* 1000 (max (- seconds 60) 1.0)))))))
+      (let [now (System/currentTimeMillis)
+            ;; `long` raises past a long, where this holds at the largest.
+            wait (unchecked-long (* 1000 (max (- seconds 60) 1.0)))]
+        (if (< (- Long/MAX_VALUE now) wait) Long/MAX_VALUE (+ now wait))))))
 
 (defn withtoken
   "The working token. `state` is an atom holding `{:token :renewat}`: a

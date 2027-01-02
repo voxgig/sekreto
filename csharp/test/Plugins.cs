@@ -19,6 +19,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -173,6 +174,114 @@ internal static class Seam
         {
             return "memory";
         }
+    }
+
+    // An expiry is read as the canonical's Number() reads it. Each row is a
+    // text and the seconds from now to its renew time there: never, a count,
+    // or 1e30 for a time past any process, which this port holds as never.
+    private static readonly (string, string, string)[] EXPIRIES =
+    {
+        ("plain", "3600", "3540"),
+        ("spaces", " 3600 ", "3540"),
+        ("tabnl", "\t3600\n", "3540"),
+        ("lead-nbsp", "\u00a03600", "3540"),
+        ("trail-ideosp", "3600\u3000", "3540"),
+        ("lead-feff", "\ufeff3600", "3540"),
+        ("lead-ls", "\u20283600", "3540"),
+        ("lead-nel", "\u00853600", "never"),
+        ("trail-nel", "3600\u0085", "never"),
+        ("lead-zwsp", "\u200b3600", "never"),
+        ("hex", "0x10", "1"),
+        ("hex-upper", "0X1F4", "440"),
+        ("hex-spaces", " 0x1F4 ", "440"),
+        ("octal", "0o1750", "940"),
+        ("binary", "0b1111101000", "940"),
+        ("hex-neg", "-0x10", "never"),
+        ("hex-plus", "+0x10", "never"),
+        ("hex-empty", "0x", "never"),
+        ("hex-float", "0x1p10", "never"),
+        ("octal-bad", "0o8", "never"),
+        ("binary-bad", "0b2", "never"),
+        ("exp", "1e3", "940"),
+        ("exp-upper", "1E3", "940"),
+        ("exp-plus", "1e+3", "940"),
+        ("exp-neg", "1e-3", "1"),
+        ("exp-empty", "1e", "never"),
+        ("exp-only", "e3", "never"),
+        ("point-lead", ".5e4", "4940"),
+        ("point-trail", "5000.", "4940"),
+        ("point-trail-exp", "5.e3", "4940"),
+        ("point-only", ".", "never"),
+        ("half", "0.5", "1"),
+        ("plus", "+3600", "3540"),
+        ("minus", "-3600", "never"),
+        ("plus-only", "+", "never"),
+        ("plus-space", "+ 3600", "never"),
+        ("two-signs", "--3600", "never"),
+        ("infinity", "Infinity", "never"),
+        ("plus-infinity", "+Infinity", "never"),
+        ("minus-infinity", "-Infinity", "never"),
+        ("infinity-lower", "infinity", "never"),
+        ("inf", "inf", "never"),
+        ("nan-lower", "nan", "never"),
+        ("nan", "NaN", "never"),
+        ("underscore", "1_000", "never"),
+        ("suffix-d", "1000d", "never"),
+        ("suffix-f", "1000f", "never"),
+        ("suffix-n", "1000n", "never"),
+        ("suffix-l", "1000L", "never"),
+        ("arabic-digits", "\u0661\u0660\u0660\u0660", "never"),
+        ("fullwidth-digits", "\uff11\uff10\uff10\uff10", "never"),
+        ("empty", "", "never"),
+        ("blank", "   ", "never"),
+        ("comma-group", "1,000", "never"),
+        ("comma-point", "1000,5", "never"),
+        ("trailing-text", "3600abc", "never"),
+        ("inner-space", "36 00", "never"),
+        ("huge-exp", "1e400", "never"),
+        ("big", "1e30", "1e30"),
+        ("big-digits", "1000000000000000000000000000000", "1e30"),
+        ("lead-zeros", "00500", "440"),
+        ("zero", "0", "never"),
+        ("neg-zero", "-0", "never"),
+        ("true-text", "true", "never"),
+        ("null-text", "null", "never"),
+    };
+
+    // The reader is internal to the plugins' assembly.
+    private static object Internal(string type, string method, object argument)
+    {
+        MethodInfo found = typeof(Hashicorp).Assembly
+            .GetType("Voxgig.Sekreto.Plugins." + type)
+            .GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic);
+
+        return found.Invoke(null, new[] { argument });
+    }
+
+    private static string LeadOf(object value)
+    {
+        DateTimeOffset at;
+        try
+        {
+            at = (DateTimeOffset)Internal("Renew", "At", value);
+        }
+        catch (TargetInvocationException err)
+        {
+            return "raised " + err.InnerException.GetType().Name;
+        }
+
+        if (DateTimeOffset.MaxValue == at)
+        {
+            return "never";
+        }
+
+        double ahead = (at - DateTimeOffset.UtcNow).TotalSeconds;
+        if (!(0 < ahead))
+        {
+            return "past";
+        }
+
+        return 1e9 <= ahead ? "1e30" : Math.Round(ahead).ToString(CultureInfo.InvariantCulture);
     }
 
     // --- the cases --------------------------------------------------------
@@ -549,6 +658,94 @@ internal static class Seam
                 "sekreto: not a plugin definition: null"
                 + " - a plugin is what Support.ProviderPlugin(kind, make) returns",
                 "the message names the fix");
+        });
+
+        Case("an expiry is read as Number() reads it", () =>
+        {
+            string nines = new string('9', 1000);
+            string zeros = new string('0', 1000);
+            var rows = EXPIRIES.Select(row => (row.Item1, (object)row.Item2, row.Item3)).ToList();
+            rows.AddRange(new (string, object, string)[]
+            {
+                ("num-3600", 3600.0, "3540"), ("num-1.5", 1.5, "1"), ("num-1e30", 1e30, "1e30"),
+                ("num-0", 0.0, "never"), ("num-neg", -5.0, "never"),
+                ("num-inf", double.PositiveInfinity, "never"),
+                ("num-neginf", double.NegativeInfinity, "never"),
+                ("num-nan", double.NaN, "never"), ("num-negzero", -0.0, "never"),
+                ("num-max", double.MaxValue, "1e30"), ("num-least", double.Epsilon, "1"),
+                ("num-long", (double)long.MaxValue, "1e30"), ("num-past-long", 9.3e18, "1e30"),
+                ("num-ulong", (double)ulong.MaxValue, "1e30"),
+                ("num-century", 3153600000.0, "1e30"), ("num-past-century", 3153600001.0, "1e30"),
+                ("num-whole", 3600, "3540"), ("num-whole-long", long.MaxValue, "1e30"),
+                ("num-whole-least", long.MinValue, "never"),
+                ("num-decimal", 3600.25m, "3540"), ("num-decimal-max", decimal.MaxValue, "1e30"),
+                ("a thousand digits", nines, "never"),
+                ("a thousand digits below zero", "-" + nines, "never"),
+                ("a thousand hex digits", "0x" + new string('f', 1000), "never"),
+                ("256 hex digits", "0x" + new string('f', 256), "never"),
+                ("255 hex digits", "0x" + new string('f', 255), "1e30"),
+                ("an exponent of a thousand digits", "1e" + nines, "never"),
+                ("an exponent of a thousand digits below zero", "1e-" + nines, "never"),
+                ("a thousand zeros after the point", "0." + zeros + "36e1004", "3540"),
+                ("a thousand zeros before it", "36" + zeros + "e-998", "3540"),
+                ("the largest double", "1.7976931348623157e308", "1e30"),
+                ("past the largest double", "1.7976931348623159e308", "never"),
+                ("the least double", "4.9e-324", "1"),
+                ("below the least double", "2e-324", "never"),
+                ("a lone surrogate", "3600\ud800", "never"),
+            });
+
+            var apart = new List<string>();
+            foreach ((string label, object value, string wanted) in rows)
+            {
+                string got = LeadOf(value);
+                if (wanted != got && !("1e30" == wanted && "never" == got))
+                {
+                    apart.Add(label + ": " + wanted + ", not " + got);
+                }
+            }
+
+            Eq(apart, new List<string>(), "the rows apart from the canonical");
+        });
+
+        // The language has no whole number of any size that rounds as a
+        // double does, so the port rounds a literal in another radix itself.
+        Case("a literal in another radix is rounded once", () =>
+        {
+            var rows = new (string, long)[]
+            {
+                ("0x1fffffffffffff", 0x433fffffffffffff),
+                ("0x20000000000001", 0x4340000000000000),
+                ("0x20000000000003", 0x4340000000000002),
+                ("0x3fffffffffffff", 0x4350000000000000),
+                ("0x8000000000000400", 0x43e0000000000000),
+                ("0x8000000000000401", 0x43e0000000000001),
+                ("0x800000000000040000000000", 0x45e0000000000000),
+                ("0x800000000000040000000001", 0x45e0000000000001),
+                ("0o400000000000000001", 0x4340000000000000),
+                ("0o400000000000000003", 0x4340000000000002),
+                ("0x" + new string('f', 255), 0x7fb0000000000000),
+                ("0x" + new string('f', 256), 0x7ff0000000000000),
+                ("0x" + new string('0', 300) + "10", 0x4030000000000000),
+                ("0xfffffffffffff8" + new string('0', 242), 0x7fefffffffffffff),
+                ("0xfffffffffffffc" + new string('0', 242), 0x7ff0000000000000),
+                ("0b" + new string('1', 1024), 0x7ff0000000000000),
+            };
+            foreach ((string text, long bits) in rows)
+            {
+                double read = (double)Internal("JsText", "Number", text);
+                Eq(BitConverter.DoubleToInt64Bits(read).ToString("x"), bits.ToString("x"), text);
+            }
+
+            string[] refused =
+            {
+                "0x", "0x-1", "-0x10", "+0x10", "0x1g", "0b102", "0o8", "0x\uff11",
+            };
+            foreach (string text in refused)
+            {
+                double read = (double)Internal("JsText", "Number", text);
+                True(double.IsNaN(read), text + " is a number");
+            }
         });
 
         return cases;

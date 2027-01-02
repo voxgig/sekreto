@@ -11,26 +11,25 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/voxgig/sekreto/go/internal/jstext"
 	"github.com/voxgig/sekreto/go/plugins"
 	"github.com/voxgig/sekreto/go/sekreto"
 )
 
 const lang = "go"
 
-// The class is JavaScript's white space, which is not Unicode's.
-var kvshape = regexp.MustCompile(`^[\t\n\v\f\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}` +
-	`\x{202F}\x{205F}\x{3000}\x{FEFF}]*([+-]?[0-9]+)`)
+var kvshape = regexp.MustCompile(`^[+-]?[0-9]+`)
 
-// kvof reads VAULT_KV as the canonical's parseInt(text, 10) does. No
-// number is 0, which is none given.
+// kvof reads VAULT_KV as the canonical's parseInt(text, 10) does, past
+// JavaScript's white space. No number is 0, which is none given.
 func kvof(text string) int {
-	found := kvshape.FindStringSubmatch(text)
-	if nil == found {
+	found := kvshape.FindString(jstext.PastSpace(text))
+	if "" == found {
 		return 0
 	}
 
 	// Past its range Atoi gives the limit, which the store refuses.
-	kv, _ := strconv.Atoi(found[1])
+	kv, _ := strconv.Atoi(found)
 	return kv
 }
 

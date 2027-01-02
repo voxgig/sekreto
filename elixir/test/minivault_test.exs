@@ -860,6 +860,25 @@ roundcount = fn ->
     MiniVaultTest.same(210_000, hd(keyrecords.(path))["iters"], "none: #{inspect(iterations)}")
   end
 
+  opened = vaultpath.()
+  MV.list(MV.openvault(Map.put(asked.(opened, 0), "create", true)))
+  MiniVaultTest.same(210_000, hd(keyrecords.(opened))["iters"], "a store that creates with 0")
+
+  granted = fresh.()
+
+  MV.grant(granted, %{
+    "key" => "zero",
+    "passphrase" => "zero-phrase",
+    "names" => ["api.token"],
+    "iterations" => 0
+  })
+
+  MiniVaultTest.same(
+    MiniVaultTest.rounds(),
+    recordof.(MV.file(granted), "zero")["iters"],
+    "grant with 0"
+  )
+
   for {iterations, rounds} <- [{1, 1}, {2, 2}, {1000, 1000}, {1000.0, 1000}] do
     path = vaultpath.()
     MV.createvault(asked.(path, iterations))

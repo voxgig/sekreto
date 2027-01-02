@@ -38,13 +38,25 @@ require_once __DIR__ . '/../plugins/httpjson.php';
 use function Voxgig\Sekreto\writejson;
 use function Voxgig\Sekreto\Plugins\allplugins;
 use function Voxgig\Sekreto\Plugins\httpget;
+use function Voxgig\Sekreto\Plugins\spaceend;
 
 const LANG = 'php';
 
-// A number after JavaScript's white space, which is matched as the bytes
-// of its UTF-8 form.
-const KVSHAPE = '/\A(?:[ \t\n\x0B\f\r]|\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]'
-    . '|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)*([+-]?[0-9]+)/';
+/**
+ * VAULT_KV as the canonical's parseInt(text, 10) reads it: null when it
+ * holds no number. The white space before it is JavaScript's, and a
+ * number past an int is still one, which the store refuses.
+ */
+function kvof(string $text): int|float|null
+{
+    if (1 !== preg_match('/\A[+-]?[0-9]++/', substr($text, spaceend($text)), $found)) {
+        return null;
+    }
+
+    $number = (float) $found[0];
+
+    return -9.0e18 < $number && $number < 9.0e18 ? (int) $found[0] : $number;
+}
 
 /** @return array<int, array<string, mixed>> */
 function chainfor(string $source): array
@@ -59,10 +71,7 @@ function chainfor(string $source): array
         'addr' => getenv('VAULT_ADDR') ?: '',
         'token' => getenv('VAULT_TOKEN') ?: '',
         'mount' => getenv('VAULT_MOUNT') ?: null,
-        // As the canonical's parseInt(text, 10) reads it: null when it holds no number.
-        'kv' => 1 === preg_match(KVSHAPE, (string) getenv('VAULT_KV'), $kvfound)
-            ? (int) $kvfound[1]
-            : null,
+        'kv' => kvof((string) getenv('VAULT_KV')),
         'vaultnamespace' => getenv('VAULT_NAMESPACE') ?: null,
         'auth' => null === $vaultauth ? null : [
             'method' => $vaultauth,

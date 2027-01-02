@@ -3,11 +3,13 @@ package httpjson
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/voxgig/sekreto/go/internal/jstext"
 	"github.com/voxgig/sekreto/go/sekreto"
 )
 
@@ -117,25 +119,23 @@ func ToNumber(value any) float64 {
 	case float64:
 		return typed
 	case string:
-		number, err := strconv.ParseFloat(typed, 64)
-		if nil != err {
-			return 0
-		}
-		return number
+		return jstext.Number(typed)
 	default:
 		return 0
 	}
 }
 
+const secondsinacentury = 100 * 365 * 24 * 3600.0
+
 func Expiry(lifetime any) time.Time {
 	seconds := ToNumber(lifetime)
-	if 0 >= seconds {
+	if !(0 < seconds) || math.IsInf(seconds, 1) {
 		return time.Time{}
 	}
 
-	wait := seconds - 60
-	if 1 > wait {
-		wait = 1
+	wait := math.Max(seconds-60, 1)
+	if secondsinacentury < wait {
+		wait = secondsinacentury
 	}
 
 	return time.Now().Add(time.Duration(wait * float64(time.Second)))

@@ -9,6 +9,7 @@ import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Providers.envtext
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.awsparam
@@ -48,10 +49,10 @@ internal fun awsauth(
     session: String?,
 ): Awsauth {
     val useregion =
-        first(region, System.getenv("AWS_REGION"), System.getenv("AWS_DEFAULT_REGION"))
-    val usekeyid = first(keyid, System.getenv("AWS_ACCESS_KEY_ID"))
-    val usesecret = first(secret, System.getenv("AWS_SECRET_ACCESS_KEY"))
-    val usesession = first(session, System.getenv("AWS_SESSION_TOKEN"))
+        first(region, envtext("AWS_REGION"), envtext("AWS_DEFAULT_REGION"))
+    val usekeyid = first(keyid, envtext("AWS_ACCESS_KEY_ID"))
+    val usesecret = first(secret, envtext("AWS_SECRET_ACCESS_KEY"))
+    val usesession = first(session, envtext("AWS_SESSION_TOKEN"))
 
     if (useregion.isEmpty()) {
         throw SekretoError("sekreto: aws: no region (set region or AWS_REGION)")

@@ -614,6 +614,20 @@ describe('minivault', () => {
     assert.equal(openvault({ file, passphrase: MASTER }).get('api.token'), 'tok01')
   })
 
+  test('a count of 0 is none given, wherever a key is made', () => {
+    const made = vaultpath()
+    createvault({ file: made, passphrase: MASTER, iterations: 0 })
+    assert.equal(recordof(made, 'master')!.iters, 210000)
+
+    const opened = vaultpath()
+    openvault({ file: opened, passphrase: MASTER, iterations: 0, create: true }).list()
+    assert.equal(recordof(opened, 'master')!.iters, 210000)
+
+    const vault = fresh()
+    vault.grant({ key: 'ci', passphrase: 'ci-phrase', names: ['api.token'], iterations: 0 })
+    assert.equal(recordof(vault.file(), 'ci')!.iters, 1000)
+  })
+
   // --- the format, across ports ---------------------------------------
 
   for (const name of fixtures()) {

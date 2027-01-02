@@ -328,14 +328,14 @@ defmodule Sekreto.Json do
     end
   end
 
-  defp hex4(<<digits::binary-size(4), rest::binary>>) do
-    case Integer.parse(digits, 16) do
-      {value, ""} -> {value, rest}
-      _other -> throw(:badjson)
-    end
-  end
+  defguardp hexdigit(ch) when ch in ?0..?9 or ch in ?a..?f or ch in ?A..?F
 
-  defp hex4(_short), do: throw(:badjson)
+  # Four hex digits and nothing else: Integer.parse takes a sign too.
+  defp hex4(<<a, b, c, d, rest::binary>>)
+       when hexdigit(a) and hexdigit(b) and hexdigit(c) and hexdigit(d),
+       do: {String.to_integer(<<a, b, c, d>>, 16), rest}
+
+  defp hex4(_other), do: throw(:badjson)
 
   defp pnum(text) do
     taken = numlen(text, 0)

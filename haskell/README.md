@@ -195,6 +195,7 @@ make vaulttest                        # all of it
 | `test/SekretoTest.hs` | the conformance suite |
 | `test/PluginTest.hs` | the plugin seam, from both sides |
 | `test/MinivaultTest.hs` | the mini vault, and the committed files every port reads |
+| `test/EnvTest.hs` | the environment, read the same in every locale |
 | `test/checkcore.py` | the split, read out of the built binaries |
 | `cli/Main.hs` | the app that needs a secret |
 
@@ -358,6 +359,10 @@ make build
   rather than printing anything at all. `main` calls `hSetEncoding` on
   both handles first, so the output does not depend on how the caller was
   started.
+- **The environment is read as UTF-8 whatever the locale.** The runtime
+  decodes a variable by the locale, and keeps a byte it cannot read as an
+  escape. The port takes the bytes back and reads them as UTF-8, and a
+  byte that is not UTF-8 becomes U+FFFD.
 
 ## API
 

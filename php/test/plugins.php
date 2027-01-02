@@ -457,5 +457,130 @@ testcase('atextexpiryisawholenumberornone', function (): void {
     }
 });
 
+// An expiry is read as the canonical's Number() reads it. Each row is a
+// text and the seconds from now to its renew time there: `never`, a count,
+// or `1e30` for a time past any process.
+testcase('anexpiryisreadasnumberreadsit', function (): void {
+    require_once __DIR__ . '/../plugins/azuresecrets.php';
+
+    $store = new \Voxgig\Sekreto\Plugins\AzureSecretsProvider();
+    $expiry = new \ReflectionMethod($store, 'expiry');
+    $lead = function (mixed $value) use ($store, $expiry): string {
+        $at = $expiry->invoke($store, $value);
+        $ahead = $at - microtime(true);
+        if (is_infinite($at) && 0 < $at) {
+            return 'never';
+        }
+        if (!(0 < $ahead)) {
+            return 'past';
+        }
+
+        return 1e9 <= $ahead ? '1e30' : (string) (int) round($ahead);
+    };
+
+    $rows = [
+        ['plain', "3600", '3540'],
+        ['spaces', " 3600 ", '3540'],
+        ['tabnl', "\t3600\n", '3540'],
+        ['lead-nbsp', "\u{a0}3600", '3540'],
+        ['trail-ideosp', "3600\u{3000}", '3540'],
+        ['lead-feff', "\u{feff}3600", '3540'],
+        ['lead-ls', "\u{2028}3600", '3540'],
+        ['lead-nel', "\u{85}3600", 'never'],
+        ['trail-nel', "3600\u{85}", 'never'],
+        ['lead-zwsp', "\u{200b}3600", 'never'],
+        ['hex', "0x10", '1'],
+        ['hex-upper', "0X1F4", '440'],
+        ['hex-spaces', " 0x1F4 ", '440'],
+        ['octal', "0o1750", '940'],
+        ['binary', "0b1111101000", '940'],
+        ['hex-neg', "-0x10", 'never'],
+        ['hex-plus', "+0x10", 'never'],
+        ['hex-empty', "0x", 'never'],
+        ['hex-float', "0x1p10", 'never'],
+        ['octal-bad', "0o8", 'never'],
+        ['binary-bad', "0b2", 'never'],
+        ['exp', "1e3", '940'],
+        ['exp-upper', "1E3", '940'],
+        ['exp-plus', "1e+3", '940'],
+        ['exp-neg', "1e-3", '1'],
+        ['exp-empty', "1e", 'never'],
+        ['exp-only', "e3", 'never'],
+        ['point-lead', ".5e4", '4940'],
+        ['point-trail', "5000.", '4940'],
+        ['point-trail-exp', "5.e3", '4940'],
+        ['point-only', ".", 'never'],
+        ['half', "0.5", '1'],
+        ['plus', "+3600", '3540'],
+        ['minus', "-3600", 'never'],
+        ['plus-only', "+", 'never'],
+        ['plus-space', "+ 3600", 'never'],
+        ['two-signs', "--3600", 'never'],
+        ['infinity', "Infinity", 'never'],
+        ['plus-infinity', "+Infinity", 'never'],
+        ['minus-infinity', "-Infinity", 'never'],
+        ['infinity-lower', "infinity", 'never'],
+        ['inf', "inf", 'never'],
+        ['nan-lower', "nan", 'never'],
+        ['nan', "NaN", 'never'],
+        ['underscore', "1_000", 'never'],
+        ['suffix-d', "1000d", 'never'],
+        ['suffix-f', "1000f", 'never'],
+        ['suffix-n', "1000n", 'never'],
+        ['suffix-l', "1000L", 'never'],
+        ['arabic-digits', "\u{661}\u{660}\u{660}\u{660}", 'never'],
+        ['fullwidth-digits', "\u{ff11}\u{ff10}\u{ff10}\u{ff10}", 'never'],
+        ['empty', "", 'never'],
+        ['blank', "   ", 'never'],
+        ['comma-group', "1,000", 'never'],
+        ['comma-point', "1000,5", 'never'],
+        ['trailing-text', "3600abc", 'never'],
+        ['inner-space', "36 00", 'never'],
+        ['huge-exp', "1e400", 'never'],
+        ['big', "1e30", '1e30'],
+        ['big-digits', "1000000000000000000000000000000", '1e30'],
+        ['lead-zeros', "00500", '440'],
+        ['zero', "0", 'never'],
+        ['neg-zero', "-0", 'never'],
+        ['true-text', "true", 'never'],
+        ['null-text', "null", 'never'],
+        ['num-3600', 3600, '3540'],
+        ['num-1.5', 1.5, '1'],
+        ['num-1e30', 1e30, '1e30'],
+        ['num-0', 0, 'never'],
+        ['num-neg', -5, 'never'],
+        ['num-inf', INF, 'never'],
+    ];
+
+    $apart = [];
+    foreach ($rows as [$label, $value, $wanted]) {
+        $got = $lead($value);
+        if ($wanted !== $got) {
+            $apart[] = $label . ': ' . $wanted . ', not ' . $got;
+        }
+    }
+    same([], $apart, 'the rows apart from the canonical');
+
+    $long = [str_repeat('9', 1000), '0x' . str_repeat('f', 1000), '1e' . str_repeat('9', 1000)];
+    foreach ($long as $text) {
+        same(true, 'past' !== $lead($text), 'a text of a thousand characters');
+    }
+    same('never', $lead('-' . str_repeat('9', 1000)), 'a thousand digits below zero');
+
+    $zeros = str_repeat('0', 1000);
+    same('3540', $lead('0.' . $zeros . '36e1004'), 'a thousand zeros after the point');
+    same('3540', $lead('36' . $zeros . 'e-998'), 'a thousand zeros before it');
+    same('never', $lead('1e-' . str_repeat('9', 1000)), 'an exponent of a thousand digits below zero');
+    same('never', $lead('1.7976931348623159e308'), 'past the largest float');
+    same('never', $lead('0x' . str_repeat('f', 256)), '256 hex digits');
+
+    // In milliseconds these are past a float in the canonical, which is
+    // never there.
+    foreach (['1.7976931348623157e308', '0x' . str_repeat('f', 255)] as $text) {
+        same(true, in_array($lead($text), ['1e30', 'never'], true), 'a lifetime near the largest float');
+    }
+    same('never', $lead("3600\xFF"), 'a byte that is not UTF-8');
+});
+
 echo "\n$pass passed, $fail failed\n";
 exit(0 === $fail ? 0 : 1);

@@ -653,6 +653,23 @@ let anunusableroundcountmakesnovault () =
            (Minivault.grant v
               { (grantof "ci" "ci-passphrase" [ "api.token" ] false) with giterations = -1 })))
 
+(* The count is read back off the file's bytes. *)
+let acountofzeroisnonegiven () =
+  let itersof file id = string_of_int (recordof file id).riters in
+
+  let made = vaultpath () in
+  ignore (Minivault.createvault { (vaultopts made "" master) with oiterations = 0 });
+  same "create" "210000" (itersof made "master");
+
+  let opened = vaultpath () in
+  let asked = { (vaultopts opened "" master) with oiterations = 0; ocreate = true } in
+  ignore (Minivault.list (Minivault.openvault asked));
+  same "a store that creates" "210000" (itersof opened "master");
+
+  let v = fresh () in
+  Minivault.grant v { (grantof "ci" "ci-passphrase" [ "api.token" ] false) with giterations = 0 };
+  same "grant" (string_of_int rounds) (itersof (Minivault.file v) "ci")
+
 let createmakesthefileonlywhenasked () =
   let where = vaultpath () in
 
@@ -958,6 +975,7 @@ let () =
   testcase "emptykey" anemptykeymeansthemasterkey;
   testcase "createflag" createmakesthefileonlywhenasked;
   testcase "roundcount" anunusableroundcountmakesnovault;
+  testcase "zerocount" acountofzeroisnonegiven;
   testcase "longkeyid" akeyidlongerthantheformatallows;
   testcase "infocopy" theinfoacallergetscannotchangewhatthekeymaydo;
   testcase "revokedcached" arevokedkeystopsreading;

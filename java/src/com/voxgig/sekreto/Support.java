@@ -12,6 +12,12 @@
 package com.voxgig.sekreto;
 
 import com.voxgig.sekreto.Sekreto.SekretoError;
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
 import voxgig.plugin.Definition;
@@ -85,6 +91,20 @@ public final class Support {
     return value instanceof Refuse ? (Refuse) value : null;
   }
 
+  /** Internal: the value of a hex digit, or 16 for a character that is none. */
+  public static int hexdigit(char ch) {
+    if ('0' <= ch && ch <= '9') {
+      return ch - '0';
+    }
+    if ('a' <= ch && ch <= 'f') {
+      return ch - 'a' + 10;
+    }
+    if ('A' <= ch && ch <= 'F') {
+      return ch - 'A' + 10;
+    }
+    return 16;
+  }
+
   public static String text(Object value) {
     return null == value ? null : String.valueOf(value);
   }
@@ -98,5 +118,76 @@ public final class Support {
   @SuppressWarnings("unchecked")
   public static Map<String, Object> map(Object value) {
     return value instanceof Map ? (Map<String, Object>) value : null;
+  }
+
+  /**
+   * An environment variable as UTF-8 text, or null when it is not set.
+   * Internal: the kinds and this port's own tool read the environment
+   * through it, and it is no part of the API.
+   *
+   * <p>The JVM decodes the environment by the locale, and with none it
+   * loses every character past ASCII. Where it did not decode by UTF-8,
+   * the bytes come from the record the system keeps of the environment
+   * the process began with, which Linux has. That record stands for the
+   * JVM's own reading only where the two agree, and any doubt leaves the
+   * JVM's answer as it is.
+   */
+  public static String envtext(String name) {
+    String held = System.getenv(name);
+
+    try {
+      String jnu = System.getProperty("sun.jnu.encoding");
+      if (null == jnu || "UTF-8".equalsIgnoreCase(jnu) || "UTF8".equalsIgnoreCase(jnu)) {
+        return held;
+      }
+
+      byte[] want = name.getBytes(StandardCharsets.UTF_8);
+      if (!name.equals(new String(want, StandardCharsets.UTF_8))) {
+        return held;
+      }
+
+      byte[] value = envvalue(Files.readAllBytes(Paths.get("/proc/self/environ")), want);
+      if (null == value) {
+        return held;
+      }
+
+      Charset read = Charset.forName(jnu);
+      String asname = new String(want, read);
+      String asvalue = new String(value, read);
+      for (Map.Entry<String, String> entry : System.getenv().entrySet()) {
+        if (asname.equals(entry.getKey()) && asvalue.equals(entry.getValue())) {
+          return new String(value, StandardCharsets.UTF_8);
+        }
+      }
+
+      return held;
+    } catch (IOException | RuntimeException err) {
+      return held;
+    }
+  }
+
+  /** The bytes of the first variable of this name, or null for none. */
+  private static byte[] envvalue(byte[] began, byte[] want) {
+    int at = 0;
+    while (at < began.length) {
+      int end = at;
+      while (end < began.length && 0 != began[end]) {
+        end++;
+      }
+
+      int eq = at;
+      while (eq < end && '=' != began[eq]) {
+        eq++;
+      }
+
+      if (eq < end && eq - at == want.length
+          && Arrays.equals(Arrays.copyOfRange(began, at, eq), want)) {
+        return Arrays.copyOfRange(began, eq + 1, end);
+      }
+
+      at = end + 1;
+    }
+
+    return null;
   }
 }

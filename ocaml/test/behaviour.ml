@@ -264,7 +264,15 @@ let () =
   reads "\\ud83d\\u0041" "\u{FFFD}A";
   reads "\\ud83dA" "\u{FFFD}A";
   reads "\\ud83d\\ud83d\\ude00" "\u{FFFD}\u{1F600}";
-  same "a cut-off escape after a high half is refused" None (Json.parse "\"\\ud83d\\u00\"")
+  same "a cut-off escape after a high half is refused" None (Json.parse "\"\\ud83d\\u00\"");
+  reads "\\u0041\\u0061\\u005A\\u00fc\\uAbCd" "AaZ\u{FC}\u{ABCD}";
+  (* A sign, a space, an underscore or a digit past ASCII is no hex digit. *)
+  List.iter
+    (fun text -> same (text ^ " is refused") None (Json.parse ("\"" ^ text ^ "\"")))
+    [
+      "\\u+041"; "\\u-041"; "\\u 041"; "\\u00_1"; "\\u0x41"; "\\u004"; "\\u004\u{FF11}";
+      "\\u\u{660}\u{660}\u{664}\u{661}";
+    ]
 
 (* ---- the name-or-address decision, which routes the TLS binding ------- *)
 

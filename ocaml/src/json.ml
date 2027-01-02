@@ -162,12 +162,25 @@ let word (r : reader) (want : string) : unit =
     raise (Json_error (Printf.sprintf "sekreto: json: bad literal at %d" r.at));
   r.at <- r.at + len
 
+(* The value of the hex digit at `at` in `text`, or 16 where there is none. *)
+let hexdigit (text : string) (at : int) : int =
+  if at >= String.length text then 16
+  else
+    match text.[at] with
+    | '0' .. '9' as ch -> Char.code ch - 48
+    | 'a' .. 'f' as ch -> Char.code ch - 87
+    | 'A' .. 'F' as ch -> Char.code ch - 55
+    | _ -> 16
+
 (* Four hex digits as one UTF-16 code unit. *)
 let hexunit (r : reader) (at : int) : int =
-  if at + 4 > String.length r.text then
-    raise (Json_error "sekreto: json: bad unicode escape");
-  try int_of_string ("0x" ^ String.sub r.text at 4)
-  with _ -> raise (Json_error "sekreto: json: bad unicode escape")
+  let unit = ref 0 in
+  for index = at to at + 3 do
+    let digit = hexdigit r.text index in
+    if 16 = digit then raise (Json_error "sekreto: json: bad unicode escape");
+    unit := (!unit * 16) + digit
+  done;
+  !unit
 
 (* The rest of a `\u` escape as one character. A high surrogate joins the
    low one escaped after it; a half on its own is U+FFFD. *)

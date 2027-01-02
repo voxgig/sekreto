@@ -1045,6 +1045,18 @@ local function aroundcountisawholenumberornonegiven()
     same(keyrecords(where)[1].iters, 210000, 'none given, case ' .. index)
   end
 
+  local opened = vaultpath()
+  local creates = asked(opened, 0)
+  creates.create = true
+  mv.openvault(creates):list()
+  same(keyrecords(opened)[1].iters, 210000, 'a store that creates with 0')
+
+  local granted = fresh()
+  local zero = grantof('zero', 'zero-passphrase', { 'api.token' }, false)
+  zero.iterations = 0
+  granted:grant(zero)
+  same(recordof(granted:file(), 'zero').iters, ROUNDS, 'grant with 0')
+
   for _, pair in ipairs({ { 1, 1 }, { 2, 2 }, { 1000, 1000 }, { 1000.0, 1000 } }) do
     local where = vaultpath()
     mv.createvault(asked(where, pair[1]))

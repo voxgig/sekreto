@@ -293,25 +293,40 @@ fi
 # --------------------------------------------------------------- the runs
 
 # The UTF-8 locale this machine has, for a VAULT_KV with a character past
-# ASCII: six of the tools are handed the environment as the locale decodes
-# it, and every other check runs with none.
+# ASCII. It is found by trying each: a shell that has the locale counts a
+# character of two bytes as one. A machine need not have the `locale`
+# command.
 kvlocale() {
-  local have cand
-  have=$(locale -a 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '-')
+  local cand count
   for cand in C.UTF-8 en_US.UTF-8; do
-    if printf '%s\n' "$have" | grep -qxF "$(printf '%s' "$cand" | tr '[:upper:]' '[:lower:]' | tr -d '-')"; then
+    count=$(LC_ALL=$cand "$BASH" -c 'text=$(printf "\303\251"); printf %s "${#text}"' 2>/dev/null)
+    if [ 1 = "$count" ]; then
       printf '%s' "$cand"
       return 0
     fi
   done
 }
 KVLOCALE=$(kvlocale)
+KVLONG=$(printf '%0401d' 0 | tr 0 9)
+
+# kvrun <lang> <VAULT_KV> <why> <label> [<assignment>]: one run of the tool
+# with that VAULT_KV. Nothing listens on the port, so the GET is refused.
+kvrun() {
+  WHY="$3" LABEL="$4" STORE= check "$1" hashicorp deny \
+    SEKRETO_REFUSE=GET \
+    VAULT_ADDR=http://127.0.0.1:1 \
+    VAULT_TOKEN=t \
+    VAULT_MOUNT=secret \
+    VAULT_KV="$2" \
+    ${5:+"$5"}
+}
 
 # kvcheck <lang> <VAULT_KV> <1|2|refused number> [<name of the text>]: what
-# the tool makes of VAULT_KV. Nothing listens on the port: the refused GET
-# names the path, which has `data` in it for version 2 and not for version 1.
-# A text given a name holds a character past ASCII and is checked under
-# $KVLOCALE. With no such locale the check fails: it is not skipped.
+# the tool makes of VAULT_KV. The refused GET names the path, which has
+# `data` in it for version 2 and not for version 1.
+# A text given a name holds a character past ASCII and is checked twice:
+# with no locale, as every other check runs, and under $KVLOCALE. A machine
+# with no UTF-8 locale says that the second run was skipped.
 kvcheck() {
   local why="unsupported kv version: $3"
   case "$3" in
@@ -319,25 +334,17 @@ kvcheck() {
   2) why='refused GET http://127.0.0.1:1/v1/secret/data/api' ;;
   esac
 
-  local label="$1/hashicorp VAULT_KV '$2'"
-  if [ -n "${4:-}" ]; then
-    label="$1/hashicorp VAULT_KV $4 LC_ALL=${KVLOCALE:-none}"
-    if [ -z "$KVLOCALE" ]; then
-      fail=$((fail + 1))
-      FAILED+=("$label")
-      printf '   %s %-34s this machine has neither C.UTF-8 nor en_US.UTF-8\n' \
-        "$(red FAIL)" "$label"
-      return 1
-    fi
+  if [ -z "${4:-}" ]; then
+    kvrun "$1" "$2" "$why" "$1/hashicorp VAULT_KV '$2'"
+    return
   fi
 
-  WHY="$why" LABEL="$label" STORE= check "$1" hashicorp deny \
-    SEKRETO_REFUSE=GET \
-    VAULT_ADDR=http://127.0.0.1:1 \
-    VAULT_TOKEN=t \
-    VAULT_MOUNT=secret \
-    VAULT_KV="$2" \
-    ${4:+"LC_ALL=$KVLOCALE"}
+  kvrun "$1" "$2" "$why" "$1/hashicorp VAULT_KV $4 no locale"
+  if [ -n "$KVLOCALE" ]; then
+    kvrun "$1" "$2" "$why" "$1/hashicorp VAULT_KV $4 LC_ALL=$KVLOCALE" "LC_ALL=$KVLOCALE"
+  else
+    noted_skip "$1/hashicorp VAULT_KV $4 under UTF-8" "this machine has no UTF-8 locale"
+  fi
 }
 
 LANGS=${*:-$ALL_LANGS}
@@ -382,11 +389,13 @@ for lang in $LANGS; do
     VAULT_TOKEN="$VAULT_TOKEN" \
     VAULT_MOUNT=secret
 
-  # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under these
-  #     two mounts the vault answers with a number that JSON has not, "01"
-  #     and then "NaN". JSON.parse refuses both, so a port whose reader
-  #     takes either goes on with a value no other port has.
-  for mount in leadingzero nan; do
+  # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under the
+  #     first two mounts the vault answers with a number that JSON has not,
+  #     "01" and then "NaN". Under the other four a `\u` escape is not four
+  #     hex digits: a sign, a digit of another script or an underscore
+  #     stands in one's place. JSON.parse refuses all six, so a port whose
+  #     reader takes one goes on with a value no other port has.
+  for mount in leadingzero nan escapeplus escapeminus escapewide escapeunderscore; do
     WHY='malformed response' LABEL="$lang/hashicorp not JSON: $mount" \
       STORE= check "$lang" hashicorp denied \
       VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
@@ -499,6 +508,9 @@ for lang in $LANGS; do
   kvcheck "$lang" $'\xe2\x80\xa81' 1 'U+2028 1'
   kvcheck "$lang" $'\xc2\xa03' 3 'U+00A0 3'
   kvcheck "$lang" $'\xc2\x851' 2 'U+0085 1'
+
+  #     A number past every integer type is still a number, and no version.
+  kvrun "$lang" "$KVLONG" 'unsupported kv version: ' "$lang/hashicorp VAULT_KV of 401 digits"
 
   # 10. AWS, both stores. The mock re-derives the SigV4 signature of
   #     every request, so a port whose signing is off by a byte fails

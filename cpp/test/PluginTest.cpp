@@ -30,11 +30,13 @@
 
 #include <algorithm>
 #include <clocale>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -452,6 +454,38 @@ void adocumentskvisjudgedaswritten() {
       }
       same(got, wanted, "kv: " + entry.first);
     }
+  }
+}
+
+// Options can hold a number that JSON has no text for. An infinite kv is no
+// version, and NaN is none given, as the address asked shows.
+void aninfinitekvisnoversion() {
+  const double infinity = std::numeric_limits<double>::infinity();
+  const std::vector<std::pair<double, std::string>> cases = {
+      {infinity, "sekreto: hashicorp: unsupported kv version: Infinity"},
+      {-infinity, "sekreto: hashicorp: unsupported kv version: -Infinity"},
+      {std::nan(""), "asked http://127.0.0.1:1/v1/secret/data/api"},
+  };
+  const sekreto::Refuse asked = [](const std::string&, const std::string& url) {
+    return std::make_exception_ptr(SekretoError("asked " + url));
+  };
+
+  for (const auto& entry : cases) {
+    ProviderSpec base = of("hashicorp");
+    base.addr = "http://127.0.0.1:1";
+    base.token = "t";
+
+    plugin::V options = sekreto::optionsof(base);
+    plugin::set(options, "kv", plugin::vnum(entry.first));
+
+    const std::string what = "kv: " + std::to_string(entry.first);
+    same(refusal(what,
+                 [&] {
+                   Sekreto secrets = sekreto::makesekreto({sekreto::specof(options)},
+                                                          {sekreto::hashicorp()}, true, asked);
+                   secrets.get("api.token");
+                 }),
+         entry.second, what);
   }
 }
 
@@ -935,6 +969,173 @@ void anumberisjsonsinanylocale() {
         "an expiry of 61.5 seconds was not read");
 }
 
+// Each row is a text and the seconds from now to its renew time in the
+// canonical port: never, a count, or 1e30 for a time past any process.
+const std::vector<std::vector<std::string>> EXPIRIES = {
+    {"plain", "3600", "3540"},
+    {"spaces", " 3600 ", "3540"},
+    {"tabnl", "\t3600\n", "3540"},
+    {"lead-nbsp", "\xc2\xa0" "3600", "3540"},
+    {"trail-ideosp", "3600\xe3\x80\x80", "3540"},
+    {"lead-feff", "\xef\xbb\xbf" "3600", "3540"},
+    {"lead-ls", "\xe2\x80\xa8" "3600", "3540"},
+    {"lead-nel", "\xc2\x85" "3600", "never"},
+    {"trail-nel", "3600\xc2\x85", "never"},
+    {"lead-zwsp", "\xe2\x80\x8b" "3600", "never"},
+    {"hex", "0x10", "1"},
+    {"hex-upper", "0X1F4", "440"},
+    {"hex-spaces", " 0x1F4 ", "440"},
+    {"octal", "0o1750", "940"},
+    {"binary", "0b1111101000", "940"},
+    {"hex-neg", "-0x10", "never"},
+    {"hex-plus", "+0x10", "never"},
+    {"hex-empty", "0x", "never"},
+    {"hex-float", "0x1p10", "never"},
+    {"octal-bad", "0o8", "never"},
+    {"binary-bad", "0b2", "never"},
+    {"exp", "1e3", "940"},
+    {"exp-upper", "1E3", "940"},
+    {"exp-plus", "1e+3", "940"},
+    {"exp-neg", "1e-3", "1"},
+    {"exp-empty", "1e", "never"},
+    {"exp-only", "e3", "never"},
+    {"point-lead", ".5e4", "4940"},
+    {"point-trail", "5000.", "4940"},
+    {"point-trail-exp", "5.e3", "4940"},
+    {"point-only", ".", "never"},
+    {"half", "0.5", "1"},
+    {"plus", "+3600", "3540"},
+    {"minus", "-3600", "never"},
+    {"plus-only", "+", "never"},
+    {"plus-space", "+ 3600", "never"},
+    {"two-signs", "--3600", "never"},
+    {"infinity", "Infinity", "never"},
+    {"plus-infinity", "+Infinity", "never"},
+    {"minus-infinity", "-Infinity", "never"},
+    {"infinity-lower", "infinity", "never"},
+    {"inf", "inf", "never"},
+    {"nan-lower", "nan", "never"},
+    {"nan", "NaN", "never"},
+    {"underscore", "1_000", "never"},
+    {"suffix-d", "1000d", "never"},
+    {"suffix-f", "1000f", "never"},
+    {"suffix-n", "1000n", "never"},
+    {"suffix-l", "1000L", "never"},
+    {"arabic-digits", "\xd9\xa1\xd9\xa0\xd9\xa0\xd9\xa0", "never"},
+    {"fullwidth-digits", "\xef\xbc\x91\xef\xbc\x90\xef\xbc\x90\xef\xbc\x90", "never"},
+    {"empty", "", "never"},
+    {"blank", "   ", "never"},
+    {"comma-group", "1,000", "never"},
+    {"comma-point", "1000,5", "never"},
+    {"trailing-text", "3600abc", "never"},
+    {"inner-space", "36 00", "never"},
+    {"huge-exp", "1e400", "never"},
+    {"big", "1e30", "1e30"},
+    {"big-digits", "1000000000000000000000000000000", "1e30"},
+    {"lead-zeros", "00500", "440"},
+    {"zero", "0", "never"},
+    {"neg-zero", "-0", "never"},
+    {"true-text", "true", "never"},
+    {"null-text", "null", "never"},
+};
+
+std::string leadof(const sekreto::Json& value) {
+  double at = sekreto::renewtime(value);
+  if (sekreto::NEVER <= at) return "never";
+
+  double ahead = (at - sekreto::nowms()) / 1000;
+  if (!(0 < ahead)) return "past";
+
+  return 1e9 <= ahead ? "1e30" : std::to_string(std::llround(ahead));
+}
+
+// An expiry is read as the canonical's Number() reads it.
+void anexpiryisreadasnumberreadsit() {
+  const std::string nines(1000, '9');
+  const std::string zeros(1000, '0');
+  using Limits = std::numeric_limits<double>;
+  const double inf = Limits::infinity();
+
+  std::vector<std::vector<std::string>> texts = EXPIRIES;
+  // The canonical's renew time is past a double at the largest one, which
+  // is never there too.
+  for (const auto& row : std::vector<std::vector<std::string>>{
+           {"a thousand digits", nines, "never"},
+           {"a thousand digits below zero", "-" + nines, "never"},
+           {"a thousand hex digits", "0x" + std::string(1000, 'f'), "never"},
+           {"256 hex digits", "0x" + std::string(256, 'f'), "never"},
+           {"255 hex digits", "0x" + std::string(255, 'f'), "never"},
+           {"a thousand zeros in hex", "0x" + zeros + "1f4", "440"},
+           {"an exponent of a thousand digits", "1e" + nines, "never"},
+           {"an exponent of a thousand digits below zero", "1e-" + nines, "never"},
+           {"a thousand zeros after the point", "0." + zeros + "36e1004", "3540"},
+           {"a thousand zeros before it", "36" + zeros + "e-998", "3540"},
+           {"the largest double", "1.7976931348623157e308", "never"},
+           {"past the largest double", "1.7976931348623159e308", "never"},
+           {"the least double", "4.9e-324", "1"},
+           {"below the least double", "2e-324", "never"},
+           {"the largest long long", "9223372036854775807", "1e30"},
+           {"past the largest long long", "9223372036854775808", "1e30"},
+           {"a byte that is not UTF-8", "3600\xff", "never"},
+           {"a cut character", "3600\xe3\x80", "never"},
+           {"a NUL", std::string("3600\0", 5), "never"},
+       }) {
+    texts.push_back(row);
+  }
+
+  const std::vector<std::pair<std::string, std::pair<double, std::string>>> numbers = {
+      {"num-3600", {3600, "3540"}},        {"num-1.5", {1.5, "1"}},
+      {"num-60.25", {60.25, "1"}},         {"num-1e30", {1e30, "1e30"}},
+      {"num-0", {0, "never"}},             {"num-negzero", {-0.0, "never"}},
+      {"num-neg", {-5, "never"}},          {"num-inf", {inf, "never"}},
+      {"num-neginf", {-inf, "never"}},     {"num-nan", {Limits::quiet_NaN(), "never"}},
+      {"num-max", {Limits::max(), "never"}}, {"num-least", {Limits::denorm_min(), "1"}},
+  };
+
+  std::vector<std::string> apart;
+  const auto row = [&](const std::string& label, const sekreto::Json& value,
+                       const std::string& wanted) {
+    const std::string got = leadof(value);
+    if (wanted != got) apart.push_back(label + ": " + wanted + ", not " + got);
+  };
+
+  for (const auto& text : texts) row(text[0], sekreto::Json::str(text[1]), text[2]);
+  for (const auto& entry : numbers) {
+    row(entry.first, sekreto::Json::num(entry.second.first), entry.second.second);
+  }
+
+  same(apart, {}, "the rows apart from the canonical");
+}
+
+// The language has no whole number of any size, so the port rounds a
+// literal in another radix itself: once, half to even.
+void aliteralinanotherradixisroundedonce() {
+  const double inf = std::numeric_limits<double>::infinity();
+  const std::vector<std::pair<std::string, double>> rows = {
+      {"0x1fffffffffffff", 9007199254740991.0},
+      {"0x20000000000001", 9007199254740992.0},
+      {"0x20000000000003", 9007199254740996.0},
+      {"0x3fffffffffffff", 18014398509481984.0},
+      {"0x8000000000000400", 9223372036854775808.0},
+      {"0x8000000000000401", 9223372036854777856.0},
+      {"0x800000000000040000000000", 39614081257132168796771975168.0},
+      {"0x800000000000040000000001", 39614081257132177592864997376.0},
+      {"0o400000000000000001", 9007199254740992.0},
+      {"0o400000000000000003", 9007199254740996.0},
+      {"0xfffffffffffff8" + std::string(242, '0'), std::numeric_limits<double>::max()},
+      {"0xfffffffffffffc" + std::string(242, '0'), inf},
+      {"0b" + std::string(1024, '1'), inf},
+  };
+  for (const auto& entry : rows) {
+    truth(entry.second == sekreto::textnumber(entry.first), entry.first + " was rounded otherwise");
+  }
+
+  for (const std::string text :
+       {"0x", "0x-1", "-0x10", "+0x10", "0x1g", "0b102", "0o8", "0x\xef\xbc\x91"}) {
+    truth(std::isnan(sekreto::textnumber(text)), text + " was read");
+  }
+}
+
 // A document's `iterations` is none given, a count a stretch runs, or
 // -1, which the vault refuses.
 void adocumentsroundcountisacountornone() {
@@ -1012,6 +1213,7 @@ int main(int argc, char** argv) {
   testcase("storename", astorenamemustbeavalidtag);
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself);
   testcase("kvjson", adocumentskvisjudgedaswritten);
+  testcase("kvinfinite", aninfinitekvisnoversion);
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit);
   testcase("customkind", acustomkindisoneproviderplugincall);
   testcase("replacebuiltin", apluginmayreplaceabuiltinkind);
@@ -1028,6 +1230,8 @@ int main(int argc, char** argv) {
   testcase("locale", thelocaleistheoneasked);
   testcase("numbers", anumberisjsonsinanylocale);
   testcase("grammar", anumberthatisnotjsonsisrefused);
+  testcase("numberexpiry", anexpiryisreadasnumberreadsit);
+  testcase("radixrounding", aliteralinanotherradixisroundedonce);
   testcase("roundsread", adocumentsroundcountisacountornone);
 
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";

@@ -19,6 +19,21 @@ import kotlin.math.truncate
 /** Thrown while reading malformed JSON; never escapes `Json.parse`. */
 private class JsonError(message: String) : RuntimeException(message)
 
+// Four hex digits and nothing else: toInt(16) takes a sign, and the digits
+// of every script.
+private fun hex4(text: String, from: Int): Int {
+    var value = 0
+    for (at in from until from + 4) {
+        val digit = if (text[at] < '\u0080') Character.digit(text[at], 16) else -1
+        if (digit < 0) {
+            throw JsonError("sekreto: json: bad unicode escape")
+        }
+        value = value * 16 + digit
+    }
+
+    return value
+}
+
 // JSON's own grammar for a number. toDoubleOrNull reads more: "+1", "01",
 // "1." and ".5".
 private val NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
@@ -307,7 +322,7 @@ sealed class Json {
                         if (at + 4 > text.length) {
                             throw JsonError("sekreto: json: bad unicode escape")
                         }
-                        out.append(text.substring(at, at + 4).toInt(16).toChar())
+                        out.append(hex4(text, at).toChar())
                         at += 4
                     }
                     else -> throw JsonError("sekreto: json: bad escape [$escape] at $at")

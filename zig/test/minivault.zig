@@ -786,6 +786,39 @@ fn anunusableroundcountmakesnovault() !void {
     })), "grant");
 }
 
+/// The count is read back off the file's bytes.
+fn acountofzeroisnonegiven() !void {
+    const made = vaultpath();
+    const created = try ok(*mv.Vault, try mv.createvault(ALLOC, CONFIG.io, .{
+        .file = made,
+        .passphrase = MASTER,
+        .iterations = 0,
+    }));
+    defer created.deinit();
+    try is(true, 210000 == (try recordof(made, "master")).iters, "create");
+
+    const opened = vaultpath();
+    const creates = try ok(*mv.Vault, try mv.openvault(ALLOC, CONFIG.io, .{
+        .file = opened,
+        .passphrase = MASTER,
+        .iterations = 0,
+        .create = true,
+    }));
+    defer creates.deinit();
+    _ = try ok([]const []const u8, try creates.list(ALLOC));
+    try is(true, 210000 == (try recordof(opened, "master")).iters, "a store that creates");
+
+    const vault = try fresh();
+    defer vault.deinit();
+    _ = try ok(void, try vault.grant(ALLOC, .{
+        .key = "ci",
+        .passphrase = "ci-passphrase",
+        .names = &.{"api.token"},
+        .iterations = 0,
+    }));
+    try is(true, ROUNDS == (try recordof(vault.vaultfile(), "ci")).iters, "grant");
+}
+
 fn createmakesthefileonlywhenasked() !void {
     const where = vaultpath();
 
@@ -1555,6 +1588,7 @@ const CASES = [_]Case{
     .{ .name = "emptykey", .check = anemptykeymeansthemasterkey },
     .{ .name = "createflag", .check = createmakesthefileonlywhenasked },
     .{ .name = "roundcount", .check = anunusableroundcountmakesnovault },
+    .{ .name = "zerocount", .check = acountofzeroisnonegiven },
     .{ .name = "longkeyid", .check = akeyidlongerthantheformatallows },
     .{ .name = "infocopy", .check = theinfoacallergetscannotchangewhatthekeymaydo },
     .{ .name = "revokedcached", .check = arevokedkeystopsreading },

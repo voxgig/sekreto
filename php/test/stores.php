@@ -21,6 +21,7 @@ namespace Voxgig\Sekreto\Test;
 use Voxgig\Sekreto\Sekreto;
 
 use function Voxgig\Sekreto\unreadable;
+use function Voxgig\Sekreto\wantof;
 
 require_once __DIR__ . '/../src/Sekreto.php';
 
@@ -86,12 +87,33 @@ function refused(string $kind, string $file, array $spec, string $what): void
     }
 }
 
-/** A file that is not there is a miss: three shapes of it. */
+/** A file that is not there is a miss: three shapes of it, and two of them by address. */
 function misses(string $root): void
 {
     same('weaker', answer(['kind' => 'dotenv', 'file' => "$root/gone/.env"]), 'a dotenv file that is not there');
     same('weaker', answer(['kind' => 'file', 'dir' => "$root/gone"]), 'a secret folder that is not there');
     same('weaker', answer(['kind' => 'file', 'dir' => "$root/plain"]), 'a secret folder that is a plain file');
+    same('weaker', answer(['kind' => 'dotenv', 'file' => "file://$root/gone/.env"]), 'a dotenv address');
+    same('weaker', answer(['kind' => 'file', 'dir' => "file://$root/plain"]), 'a secret folder address');
+}
+
+/** What the system says now of a read of a file that is not there. */
+function saidofgone(string $root): string
+{
+    $said = '';
+    set_error_handler(static function (int $level, string $message) use (&$said): bool {
+        $said = $message;
+
+        return true;
+    });
+
+    try {
+        file_get_contents("$root/gone/.env");
+    } finally {
+        restore_error_handler();
+    }
+
+    return $said;
 }
 
 /** A folder in the file's place is a store that cannot answer. */
@@ -271,11 +293,51 @@ testcase('thewordsdonotdecide', function () use ($root, $bywords): ?string {
     return null;
 });
 
-// The same, end to end: the system's own messages, translated.
-testcase('thelanguagechangesnothing', function () use ($root, $bywords): ?string {
-    if ($bywords) {
-        return 'without posix the words decide';
+// Words name a want of a file only where they are the system's own for it
+// now. Here it speaks English.
+testcase('onlythesystemsownwordsnameawant', function () use ($root): void {
+    same('gone', wantof('No such file or directory'), 'nothing at the path');
+    same('underfile', wantof('Not a directory'), 'under a plain file');
+
+    $others = ['', 'unknown error', 'Permission denied', 'Too many open files',
+               'Datei oder Verzeichnis nicht gefunden', 'Ist kein Verzeichnis', str_repeat('x', 1000)];
+    foreach ($others as $words) {
+        same(null, wantof($words), 'words of ' . strlen($words) . ' bytes: ' . substr($words, 0, 40));
+        same($words, unreadable("file://$root/good/.env", $words), 'an address, ' . strlen($words) . ' bytes');
     }
+});
+
+// With no descriptor left every read fails alike, the two that learn the
+// system's words too, and that is no want of a file.
+testcase('noreadatallisnotamiss', function () use ($root): ?string {
+    $limit = function_exists('posix_getrlimit') ? (posix_getrlimit()['soft openfiles'] ?? null) : null;
+    if (!is_int($limit) || 65536 < $limit) {
+        return 'this process may open more files than a test should, or does not say how many';
+    }
+
+    $spec = ['kind' => 'dotenv', 'file' => "$root/good/.env"];
+    same('from-dotenv', answer($spec), 'before');
+
+    $held = [];
+    try {
+        while (false !== ($one = @fopen(__FILE__, 'r'))) {
+            $held[] = $one;
+        }
+        $got = answer($spec);
+    } finally {
+        array_map('fclose', $held);
+    }
+
+    same(true, 0 < count($held), 'files were held open');
+    same(true, str_starts_with($got, "sekreto: dotenv provider cannot read $root/good/.env: "), "refused: $got");
+    same('from-dotenv', answer($spec), 'after');
+
+    return null;
+});
+
+// The same, end to end: the system's own messages, translated. Without
+// posix the words decide, and they are the system's words in that language.
+testcase('thelanguagechangesnothing', function () use ($root): ?string {
     if (!function_exists('bindtextdomain')) {
         return 'no gettext extension to translate with';
     }
@@ -296,12 +358,27 @@ testcase('thelanguagechangesnothing', function () use ($root, $bywords): ?string
         ]));
         bindtextdomain('libc', "$root/words");
 
-        if ('Datei oder Verzeichnis nicht gefunden' !== posix_strerror(2)) {
+        if (!str_ends_with(saidofgone($root), ': Datei oder Verzeichnis nicht gefunden')) {
             return 'the system does not take a translation of its messages';
         }
 
+        error_clear_last();
         misses($root);
         refusals($root);
+        same(null, error_get_last(), 'the last error after a miss and a refusal');
+
+        same('gone', wantof('Datei oder Verzeichnis nicht gefunden'), 'the words for nothing at the path');
+        foreach (['', 'unknown error', 'Permission denied', 'Datei', 'Ist ein Verzeichnis'] as $words) {
+            same(null, wantof($words), "words that name no want: $words");
+        }
+
+        if (is_link("$root/loop")) {
+            same(
+                "sekreto: dotenv provider cannot read $root/loop/.env: the path cannot be followed",
+                answer(['kind' => 'dotenv', 'file' => "$root/loop/.env"]),
+                'a loop of links'
+            );
+        }
     } finally {
         setlocale(LC_MESSAGES, false === $was ? 'C' : $was);
     }
@@ -310,7 +387,8 @@ testcase('thelanguagechangesnothing', function () use ($root, $bywords): ?string
 });
 
 // Where PHP has no posix extension it cannot ask for the number, and its
-// words decide. An error handler still changes nothing there.
+// words decide. An error handler still changes nothing there, and nor does
+// the language.
 testcase('withoutposixthewordsdecide', function () use ($bywords): ?string {
     if ($bywords) {
         return 'this is that run';
@@ -330,6 +408,10 @@ testcase('withoutposixthewordsdecide', function () use ($bywords): ?string {
     $names = ['afilethatisnotthereisamiss', 'afolderinthefilesplacefailsthelookup', 'anerrorhandlerchangesnothing'];
     if (!in_array('skip - aloopoflinksfailsthelookup: no symbolic links here', $out, true)) {
         $names[] = 'aloopoflinksfailsthelookup';
+    }
+    // The language case says why where it cannot run: no gettext, no locale, no translation taken.
+    if ([] === preg_grep('/^skip - thelanguagechangesnothing: ./', $out)) {
+        $names[] = 'thelanguagechangesnothing';
     }
 
     foreach ($names as $name) {

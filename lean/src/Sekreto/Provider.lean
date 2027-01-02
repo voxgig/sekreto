@@ -402,6 +402,14 @@ private def roundsof (asked : Plugin.Value) : Option Nat :=
       some held.toUInt64.toNat
     else some 4294967295
 
+/-- A kv as it was written. JSON writes an infinity as null, which would
+read as none given. NaN is none given, as the canonical's `||` reads it. -/
+private def kvtext (kv : Plugin.Value) : String :=
+  if !kv.isNum || kv.asNum.isFinite then kv.json
+  else if kv.asNum.isNaN then "null"
+  else if kv.asNum < 0 then "-Infinity"
+  else "Infinity"
+
 /-- The spec a plugin instance's options describe: the inverse of
 `optionsof`. -/
 def specof (options : Plugin.Value) : ProviderSpec :=
@@ -413,7 +421,7 @@ def specof (options : Plugin.Value) : ProviderSpec :=
     if kv.isNum && kv.asNum < 9007199254740992 && kv.asNum == kv.asNum.toUInt64.toFloat then
       some kv.asNum.toUInt64.toNat
     else none
-  let kvwritten := if kv.isNull || kvwhole.isSome then field "kvjson" else kv.json
+  let kvwritten := if kv.isNull || kvwhole.isSome then field "kvjson" else kvtext kv
   let iterations := options.get "iterations"
   let create := options.get "create"
   let authvalue := options.get "auth"

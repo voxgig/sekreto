@@ -4,12 +4,11 @@
 # why this is a plugin and why the core never imports hashlib or hmac. A
 # port of typescript/plugins/aws.ts.
 import base64
-import os
 import time
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, awsparam, readjson, vaultref, writejson
-from ..providers import Provider, providerplugin
+from ..providers import Provider, _environ, providerplugin
 from .httpjson import fetchjson
 from .sigv4 import sigv4
 
@@ -24,7 +23,7 @@ def awsauth(opts):
     environment variables second - those are AWS's own convention, and a
     pod or CI job that has them set should just work. Missing either is
     an error: an AWS store with no credentials could not answer."""
-    env = os.environ
+    env = _environ
 
     region = opts.get('region') or env.get('AWS_REGION') or env.get('AWS_DEFAULT_REGION') or ''
     keyid = opts.get('keyid') or env.get('AWS_ACCESS_KEY_ID') or ''

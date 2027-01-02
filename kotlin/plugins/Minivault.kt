@@ -488,6 +488,9 @@ data class RekeyOptions(
     val iterations: Int? = null,
 )
 
+/** A count of 0 is none given, as the canonical's `||` reads it. */
+private fun wantrounds(asked: Int, otherwise: Int): Int = if (0 == asked) otherwise else asked
+
 /** How a vault handle is configured. */
 data class VaultOptions(
     val file: String,
@@ -591,7 +594,7 @@ class MiniVault internal constructor(options: VaultOptions) {
         file = options.file
         passphrase = options.passphrase
         keyid = checkid(wantkey(options.key), "a vault needs a key id")
-        iterations = options.iterations
+        iterations = wantrounds(options.iterations, MINIVAULT_ITERATIONS)
         create = options.create
     }
 
@@ -752,7 +755,7 @@ class MiniVault internal constructor(options: VaultOptions) {
 
             vault.keys.add(
                 sealkey(
-                    root, id, spec.passphrase, spec.iterations ?: iterations,
+                    root, id, spec.passphrase, wantrounds(spec.iterations ?: 0, iterations),
                     linkedMapOf("v" to FORMAT.toDouble(), "write" to spec.write,
                         "grants" to LinkedHashMap(grants)),
                     linkedMapOf("v" to FORMAT.toDouble(), "master" to false,
@@ -1060,7 +1063,8 @@ fun createvault(options: VaultOptions): MiniVault {
 
     // No existence check first: the check and the write would be two steps,
     // and `putnew` refuses an existing file in ONE.
-    putnew(options.file, newvault(keyid, options.passphrase, options.iterations))
+    val rounds = wantrounds(options.iterations, MINIVAULT_ITERATIONS)
+    putnew(options.file, newvault(keyid, options.passphrase, rounds))
 
     return MiniVault(options)
 }

@@ -817,6 +817,48 @@ fn seamKvWritten() !?[]const u8 {
     return null;
 }
 
+fn asked(_: ?*anyopaque, alloc: std.mem.Allocator, _: []const u8, url: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    return try std.fmt.allocPrint(alloc, "asked {s}", .{url});
+}
+
+/// Options can hold a number that JSON has no text for. An infinite kv is
+/// no version, and NaN is none given, as the address asked shows.
+fn seamKvInfinite() !?[]const u8 {
+    const inf = std.math.inf(f64);
+    const cases = [_]struct { held: f64, want: []const u8 }{
+        .{ .held = inf, .want = "sekreto: hashicorp: unsupported kv version: Infinity" },
+        .{ .held = -inf, .want = "sekreto: hashicorp: unsupported kv version: -Infinity" },
+        .{ .held = std.math.nan(f64), .want = "asked http://127.0.0.1:1/v1/secret/data/api" },
+    };
+
+    for (cases) |entry| {
+        const options = sekreto.provider.optionsof(.{ .kind = "hashicorp", .addr = "http://127.0.0.1:1", .token = "t" });
+        pv.set(options, "kv", pv.vnum(entry.held));
+
+        const got: []const u8 = switch (try build(.{
+            .plugins = &plugins.ALL,
+            .providers = &.{sekreto.provider.specof(options)},
+            .refuse = .{ .ask = asked },
+        })) {
+            .err => |message| message,
+            .ok => |made| answered: {
+                // The answer is the library's, and goes with it.
+                defer made.deinit();
+                break :answered try ALLOC.dupe(u8, switch (try made.get("api.token")) {
+                    .err => |message| message,
+                    .ok => |value| value,
+                });
+            },
+        };
+
+        if (!std.mem.eql(u8, entry.want, got)) {
+            return try mismatch("kv", entry.want, got);
+        }
+    }
+
+    return null;
+}
+
 /// A provider that refuses its own configuration answers with a message
 /// from inside the plugin's `define`. The spec pins that message byte for
 /// byte, so it must come back out of the host as itself - not wrapped as
@@ -914,6 +956,170 @@ fn seamReplace() !?[]const u8 {
     return null;
 }
 
+// An expiry is read as the canonical's Number() reads it. Each row is a
+// text and the seconds from now to its renew time there: never, a count,
+// or 1e30 for a time past any process, which a clock of whole milliseconds
+// holds as never.
+const EXPIRIES = [_][3][]const u8{
+    .{ "plain", "3600", "3540" },
+    .{ "spaces", " 3600 ", "3540" },
+    .{ "tabnl", "\t3600\n", "3540" },
+    .{ "lead-nbsp", "\u{a0}3600", "3540" },
+    .{ "trail-ideosp", "3600\u{3000}", "3540" },
+    .{ "lead-feff", "\u{feff}3600", "3540" },
+    .{ "lead-ls", "\u{2028}3600", "3540" },
+    .{ "lead-nel", "\u{85}3600", "never" },
+    .{ "trail-nel", "3600\u{85}", "never" },
+    .{ "lead-zwsp", "\u{200b}3600", "never" },
+    .{ "hex", "0x10", "1" },
+    .{ "hex-upper", "0X1F4", "440" },
+    .{ "hex-spaces", " 0x1F4 ", "440" },
+    .{ "octal", "0o1750", "940" },
+    .{ "binary", "0b1111101000", "940" },
+    .{ "hex-neg", "-0x10", "never" },
+    .{ "hex-plus", "+0x10", "never" },
+    .{ "hex-empty", "0x", "never" },
+    .{ "hex-float", "0x1p10", "never" },
+    .{ "octal-bad", "0o8", "never" },
+    .{ "binary-bad", "0b2", "never" },
+    .{ "exp", "1e3", "940" },
+    .{ "exp-upper", "1E3", "940" },
+    .{ "exp-plus", "1e+3", "940" },
+    .{ "exp-neg", "1e-3", "1" },
+    .{ "exp-empty", "1e", "never" },
+    .{ "exp-only", "e3", "never" },
+    .{ "point-lead", ".5e4", "4940" },
+    .{ "point-trail", "5000.", "4940" },
+    .{ "point-trail-exp", "5.e3", "4940" },
+    .{ "point-only", ".", "never" },
+    .{ "half", "0.5", "1" },
+    .{ "plus", "+3600", "3540" },
+    .{ "minus", "-3600", "never" },
+    .{ "plus-only", "+", "never" },
+    .{ "plus-space", "+ 3600", "never" },
+    .{ "two-signs", "--3600", "never" },
+    .{ "infinity", "Infinity", "never" },
+    .{ "plus-infinity", "+Infinity", "never" },
+    .{ "minus-infinity", "-Infinity", "never" },
+    .{ "infinity-lower", "infinity", "never" },
+    .{ "inf", "inf", "never" },
+    .{ "nan-lower", "nan", "never" },
+    .{ "nan", "NaN", "never" },
+    .{ "underscore", "1_000", "never" },
+    .{ "suffix-d", "1000d", "never" },
+    .{ "suffix-f", "1000f", "never" },
+    .{ "suffix-n", "1000n", "never" },
+    .{ "suffix-l", "1000L", "never" },
+    .{ "arabic-digits", "\u{661}\u{660}\u{660}\u{660}", "never" },
+    .{ "fullwidth-digits", "\u{ff11}\u{ff10}\u{ff10}\u{ff10}", "never" },
+    .{ "empty", "", "never" },
+    .{ "blank", "   ", "never" },
+    .{ "comma-group", "1,000", "never" },
+    .{ "comma-point", "1000,5", "never" },
+    .{ "trailing-text", "3600abc", "never" },
+    .{ "inner-space", "36 00", "never" },
+    .{ "huge-exp", "1e400", "never" },
+    .{ "big", "1e30", "1e30" },
+    .{ "big-digits", "1000000000000000000000000000000", "1e30" },
+    .{ "lead-zeros", "00500", "440" },
+    .{ "zero", "0", "never" },
+    .{ "neg-zero", "-0", "never" },
+    .{ "true-text", "true", "never" },
+    .{ "null-text", "null", "never" },
+};
+
+const Expiry = struct { label: []const u8, value: std.json.Value, wanted: []const u8 };
+
+fn leadof(value: std.json.Value) ![]const u8 {
+    const http = plugins.httpjson;
+    const at = http.renewafter(CONFIG.io, http.jnum(value));
+    if (http.NEVER == at) return "never";
+
+    const ahead = at -| http.nowms(CONFIG.io);
+    if (0 >= ahead) return "past";
+    if (1_000_000_000_000 <= ahead) return "1e30";
+
+    return std.fmt.allocPrint(ALLOC, "{d}", .{@divTrunc(ahead + 500, 1000)});
+}
+
+fn rowsapart(rows: []const Expiry) !?[]const u8 {
+    var apart: std.ArrayList(u8) = .empty;
+
+    for (rows) |row| {
+        const got = try leadof(row.value);
+        const held = std.mem.eql(u8, "1e30", row.wanted) and std.mem.eql(u8, "never", got);
+        if (!held and !std.mem.eql(u8, row.wanted, got)) {
+            try apart.print(ALLOC, "  {s}: {s}, not {s}\n", .{ row.label, row.wanted, got });
+        }
+    }
+
+    return if (0 == apart.items.len) null else apart.items;
+}
+
+fn seamExpiryText() !?[]const u8 {
+    var rows: std.ArrayList(Expiry) = .empty;
+    for (EXPIRIES) |row| {
+        try rows.append(ALLOC, .{ .label = row[0], .value = .{ .string = row[1] }, .wanted = row[2] });
+    }
+
+    const nines = "9" ** 1000;
+    const zeros = "0" ** 1000;
+    const edges = [_][3][]const u8{
+        .{ "a thousand digits", nines, "never" },
+        .{ "a thousand digits below zero", "-" ++ nines, "never" },
+        .{ "a thousand hex digits", "0x" ++ "f" ** 1000, "never" },
+        .{ "256 hex digits", "0x" ++ "f" ** 256, "never" },
+        .{ "255 hex digits", "0x" ++ "f" ** 255, "1e30" },
+        .{ "an exponent of a thousand digits", "1e" ++ nines, "never" },
+        .{ "an exponent of a thousand digits below zero", "1e-" ++ nines, "never" },
+        .{ "a thousand zeros after the point", "0." ++ zeros ++ "36e1004", "3540" },
+        .{ "a thousand zeros before it", "36" ++ zeros ++ "e-998", "3540" },
+        .{ "the largest double", "1.7976931348623157e308", "1e30" },
+        .{ "past the largest double", "1.7976931348623159e308", "never" },
+        .{ "the least double", "4.9e-324", "1" },
+        .{ "below the least double", "2e-324", "never" },
+        .{ "the largest i64", "9223372036854775807", "1e30" },
+        .{ "past the largest i64", "9223372036854775808", "1e30" },
+        .{ "the least i64", "-9223372036854775808", "never" },
+        .{ "a byte that is not UTF-8", "3600\xff", "never" },
+        .{ "a cut character", "3600\xe3\x80", "never" },
+    };
+    for (edges) |row| {
+        try rows.append(ALLOC, .{ .label = row[0], .value = .{ .string = row[1] }, .wanted = row[2] });
+    }
+
+    return rowsapart(rows.items);
+}
+
+/// Apart from the texts, since a number converted past its type would stop
+/// the process before they were listed.
+fn seamExpiryNumber() !?[]const u8 {
+    const inf = std.math.inf(f64);
+    const rows = [_]Expiry{
+        .{ .label = "num-3600", .value = .{ .integer = 3600 }, .wanted = "3540" },
+        .{ .label = "num-1.5", .value = .{ .float = 1.5 }, .wanted = "1" },
+        .{ .label = "num-0", .value = .{ .integer = 0 }, .wanted = "never" },
+        .{ .label = "num-negzero", .value = .{ .float = -0.0 }, .wanted = "never" },
+        .{ .label = "num-neg", .value = .{ .integer = -5 }, .wanted = "never" },
+        .{ .label = "num-least", .value = .{ .float = 5e-324 }, .wanted = "1" },
+        .{ .label = "num-i64-least", .value = .{ .integer = std.math.minInt(i64) }, .wanted = "never" },
+        .{ .label = "num-i64", .value = .{ .integer = std.math.maxInt(i64) }, .wanted = "1e30" },
+        .{ .label = "num-i64-ms", .value = .{ .integer = 9223372036854775 }, .wanted = "1e30" },
+        .{ .label = "num-past-i64-ms", .value = .{ .integer = 9223372036854776 }, .wanted = "1e30" },
+        .{ .label = "num-digits", .value = .{ .number_string = "1" ++ "0" ** 30 }, .wanted = "1e30" },
+        .{ .label = "num-past-i64", .value = .{ .float = 9.3e18 }, .wanted = "1e30" },
+        .{ .label = "num-1e30", .value = .{ .float = 1e30 }, .wanted = "1e30" },
+        .{ .label = "num-max", .value = .{ .float = std.math.floatMax(f64) }, .wanted = "1e30" },
+        .{ .label = "num-inf", .value = .{ .float = inf }, .wanted = "never" },
+        .{ .label = "num-neginf", .value = .{ .float = -inf }, .wanted = "never" },
+        .{ .label = "num-nan", .value = .{ .float = std.math.nan(f64) }, .wanted = "never" },
+        .{ .label = "a flag", .value = .{ .bool = false }, .wanted = "never" },
+        .{ .label = "null", .value = .null, .wanted = "never" },
+    };
+
+    return rowsapart(&rows);
+}
+
 const Seam = struct { name: []const u8, check: *const fn () anyerror!?[]const u8 };
 
 const SEAMS = [_]Seam{
@@ -924,7 +1130,10 @@ const SEAMS = [_]Seam{
     .{ .name = "plugins/oneplugin", .check = seamOnePlugin },
     .{ .name = "plugins/refusal", .check = seamRefusal },
     .{ .name = "plugins/kvjson", .check = seamKvWritten },
+    .{ .name = "plugins/kvinfinite", .check = seamKvInfinite },
     .{ .name = "plugins/rounds", .check = seamRoundCount },
+    .{ .name = "plugins/expirytext", .check = seamExpiryText },
+    .{ .name = "plugins/expirynumber", .check = seamExpiryNumber },
     .{ .name = "plugins/close", .check = seamClose },
     .{ .name = "plugins/replace", .check = seamReplace },
 };
