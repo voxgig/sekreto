@@ -526,6 +526,15 @@ for lang in $LANGS; do
     VAULT_TOKEN="$VAULT_TOKEN" \
     VAULT_MOUNT=status599
 
+  # 3i. A LONG EXPONENT. Beside the secret stand two numbers that JSON.parse
+  #     reads as 0, with exponents of ten digits and of twenty. A port that
+  #     works out the power of ten runs out of memory or time there, and one
+  #     that holds the exponent in an integer type refuses the answer.
+  LABEL="$lang/hashicorp long exponents" LIMIT=20 STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=exponents
+
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
     STORE= check "$lang" boru ok \

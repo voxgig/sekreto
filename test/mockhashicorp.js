@@ -27,6 +27,9 @@
 // A login with the role id `linebreak` is answered with the token, a line
 // break and a header behind it.
 //
+// Under the mount `exponents` the secret has two numbers beside it that
+// JSON.parse reads as 0, with exponents of ten digits and of twenty.
+//
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
 // proven end to end, the way Vault Enterprise would demand it.
@@ -235,6 +238,12 @@ const server = http.createServer(async (req, res) => {
       ['0' + cut.toString(16) + ';half=1', raw.subarray(0, cut)],
       [(raw.length - cut).toString(16), raw.subarray(cut)],
     ])
+  }
+
+  if ('exponents' === mount) {
+    const held = JSON.stringify(pathdata('api')).slice(1, -1)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return res.end(`{"data":{"data":{${held},"low":1e-9999999999,"none":0e99999999999999999999}}}`)
   }
 
   const kv2 = req.url.match(/^\/v1\/([^/]+)\/data\/([^?]+)/)

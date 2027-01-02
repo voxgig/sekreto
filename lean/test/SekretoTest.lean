@@ -706,6 +706,37 @@ def seamJsonNumbers : IO Fault := do
     reads "-0.5" (-0.5), reads "1e2" 100.0, reads "1E+2" 100.0, reads "1.5e-3" 0.0015,
     reads "0e0" 0.0])
 
+/-- Each number that is read is one JSON.parse reads, as its double's bits.
+Digits and an exponent may be as many as a store sends, so none of them may
+end the process or take its time. -/
+def seamJsonNumberSizes : IO Fault := do
+  let many := fun (count : Nat) (digit : Char) => "".pushn digit count
+  let reads := fun (row : String × UInt64) =>
+    let label := s!"{row.1.take 24} ({row.1.length})"
+    match Sekreto.Json.parse row.1 with
+    | some (.num value) =>
+      if value.toBits == row.2 then none else some s!"{label}: {row.2}, not {value.toBits}"
+    | _ => some s!"{label} was not read as a number"
+  let refused := fun (text : String) =>
+    (Sekreto.Json.parse text).map (fun _ => s!"{text} was read")
+
+  return firstfault ([
+    ("0e9999999999", 0),
+    ("-0e9999999999", 0x8000000000000000),
+    ("0.000e" ++ many 20 '9', 0),
+    ("1e-9999999999", 0),
+    ("-1e-" ++ many 20 '9', 0x8000000000000000),
+    ("1" ++ many 400 '0' ++ "e-400", 0x3ff0000000000000),
+    ("0." ++ many 400 '0' ++ "1e401", 0x3ff0000000000000),
+    ("5e-324", 1),
+    ("2.5e-324", 1),
+    ("2.4e-324", 0),
+    ("1.7976931348623157e308", 0x7fefffffffffffff),
+    ("9007199254740993", 0x4340000000000000),
+    ("0." ++ many 400000 '3', 0x3fd5555555555555)].map reads ++ [
+    "1.7976931348623159e308", "1e400", "1e9999999999", "-1e9999999999",
+    "1e" ++ many 20 '9'].map refused)
+
 /-- Each row is a text and the seconds from now to its renew time in the
 canonical port: never, a count, or 1e30 for a time past any process. -/
 def EXPIRIES : List (String × String × String) := [
@@ -880,6 +911,7 @@ def SEAMS : List Seam := [
   { name := "plugins/pluginimports", check := seamPluginImports },
   { name := "json/surrogates", check := seamSurrogates },
   { name := "json/numbers", check := seamJsonNumbers },
+  { name := "json/numbersizes", check := seamJsonNumberSizes },
   { name := "plugins/expiry", check := seamExpiry },
   { name := "plugins/rounding", check := seamRounding },
   { name := "stores/unreached", check := seamUnreached },

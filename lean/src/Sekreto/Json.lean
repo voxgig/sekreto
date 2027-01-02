@@ -178,14 +178,47 @@ private def isnumchar (ch : Char) : Bool :=
 
 private def isdigit (ch : Char) : Bool := '0' ≤ ch && ch ≤ '9'
 
-/-- A JSON number, read by hand.
+/-- The digits of an exponent, held at a thousand million: no text is as
+long as that, and the power of ten it names is never worked out.
 
-Lean 4.16 has no `String.toFloat?`, so the digits are read into a `Nat`
-mantissa and a decimal exponent and handed to `Float.ofScientific`, which
-is the platform's own decimal-to-binary conversion. A span that is not a
-number at all, and a value that comes back non-finite - `1e999` does -
-are both refused: JSON has no infinity, and an infinite expiry would
-later be arithmetic on something that is not a number. -/
+INTERNAL: an expiry that arrives as text is read with it too. -/
+def exponentof (digits : List Char) : Nat :=
+  digits.foldl (fun held ch => min 1000000000 (held * 10 + (hexdigit ch).getD 0)) 0
+
+/-- Digits of `base` times a power of it, rounded once, half to even: the
+language's own conversions drop the bits past 64 before they round.
+
+Only the leading 800 digits are read, with one more that says whether any
+after them is not 0: the midpoint of two doubles has fewer. So the time a
+text takes grows with its length and no faster, whatever a store sends.
+
+INTERNAL: an expiry that arrives as text is read with it too. -/
+def rounded (base : Nat) (digits : List Char) (power : Int) : Float :=
+  let digits := digits.dropWhile ('0' == ·)
+  let size := Int.ofNat digits.length + power
+  if digits.isEmpty || size < -1100 then 0.0 else
+  if 1100 < size then 1.0 / 0.0 else
+
+  let (lead, rest) := (digits.take 800, digits.drop 800)
+  let lead := if rest.all ('0' == ·) then lead else lead ++ ['1']
+  let whole := lead.foldl (fun held ch => held * base + (hexdigit ch).getD 0) 0
+  let power := size - Int.ofNat lead.length
+  let over := whole * base ^ power.toNat
+  let under := base ^ (-power).toNat
+
+  -- 63 bits of the quotient, and one that says whether any was dropped. A
+  -- bit under 2^-1075 is dropped too, as the least double is 2^-1074.
+  let shift := 64 + under.log2 - over.log2
+  let quotient := (over <<< shift) / under
+  let dropped := max (quotient.log2 - 62) (shift - 1075)
+  let kept := quotient >>> dropped
+  let sticky := if (kept <<< dropped) * under == over <<< shift then 0 else 1
+  (2 * kept + sticky).toUInt64.toFloat.scaleB (Int.ofNat dropped - Int.ofNat shift - 1)
+
+/-- A JSON number, read by hand. A span that is not a number at all, and a
+value past the largest double - `1e999` is - are both refused: JSON has no
+infinity, and an infinite expiry would later be arithmetic on something
+that is not a number. -/
 private def readnum (span : List Char) : Option Float :=
   let (negative, body) := match span with
     | '-' :: rest => (true, rest)
@@ -215,22 +248,16 @@ private def readnum (span : List Char) : Option Float :=
           | more => (false, more)
         let digits := edigits.takeWhile isdigit
         if digits.isEmpty || digits.length != edigits.length then none
-        else match (String.mk digits).toNat? with
-          | none => none
-          | some size => some (if esign then -(Int.ofNat size) else Int.ofNat size)
+        else
+          let size := Int.ofNat (exponentof digits)
+          some (if esign then -size else size)
 
   match expres with
   | none => none
   | some exponent =>
-    match (String.mk (whole ++ frac)).toNat? with
-    | none => none
-    | some mantissa =>
-      let scale := exponent - Int.ofNat frac.length
-      let value :=
-        if scale < 0 then Float.ofScientific mantissa true (Int.toNat (-scale))
-        else Float.ofScientific mantissa false (Int.toNat scale)
-      if value.isNaN || value.isInf then none
-      else some (if negative then -value else value)
+    let value := rounded 10 (whole ++ frac) (exponent - Int.ofNat frac.length)
+    if value.isInf then none
+    else some (if negative then -value else value)
 
 /-- Read four hex digits as one UTF-16 code unit. -/
 private def readhex4 (chars : List Char) : Option (Nat × List Char) :=

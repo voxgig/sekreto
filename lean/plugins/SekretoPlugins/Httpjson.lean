@@ -195,34 +195,6 @@ def jsspace (ch : Char) : Bool :=
 
 private def isdigitof (base : Nat) (ch : Char) : Bool := (hexdigit ch).any (· < base)
 
-/-- Digits of `base` times a power of it, rounded once, half to even: the
-language's own conversions drop the bits past 64 before they round.
-
-Only the leading 800 digits are read, with one more that says whether any
-after them is not 0: the midpoint of two doubles has fewer. So the time a
-text takes grows with its length and no faster, whatever a store sends. -/
-private def rounded (base : Nat) (digits : List Char) (power : Int) : Float :=
-  let digits := digits.dropWhile ('0' == ·)
-  let size := Int.ofNat digits.length + power
-  if digits.isEmpty || size < -1100 then 0.0 else
-  if 1100 < size then 1.0 / 0.0 else
-
-  let (lead, rest) := (digits.take 800, digits.drop 800)
-  let lead := if rest.all ('0' == ·) then lead else lead ++ ['1']
-  let whole := lead.foldl (fun held ch => held * base + (hexdigit ch).getD 0) 0
-  let power := size - Int.ofNat lead.length
-  let over := whole * base ^ power.toNat
-  let under := base ^ (-power).toNat
-
-  -- 63 bits of the quotient, and one that says whether any was dropped. A
-  -- bit under 2^-1075 is dropped too, as the least double is 2^-1074.
-  let shift := 64 + under.log2 - over.log2
-  let quotient := (over <<< shift) / under
-  let dropped := max (quotient.log2 - 62) (shift - 1075)
-  let kept := quotient >>> dropped
-  let sticky := if (kept <<< dropped) * under == over <<< shift then 0 else 1
-  (2 * kept + sticky).toUInt64.toFloat.scaleB (Int.ofNat dropped - Int.ofNat shift - 1)
-
 /-- A decimal number, or `Infinity`, with no sign before it, and what
 follows it. -/
 private def decimal (text : List Char) : Option (Float × List Char) :=
@@ -242,8 +214,8 @@ private def decimal (text : List Char) : Option (Float × List Char) :=
     | 'e' :: rest | 'E' :: rest => (false, rest)
     | _ => (false, [])
   let (power, rest) := digits after
-  let size := power.foldl (fun held ch => min 1000000000 (held * 10 + (hexdigit ch).getD 0)) 0
-  let exponent := (if negative then -(Int.ofNat size) else Int.ofNat size) - Int.ofNat part.length
+  let size := Int.ofNat (exponentof power)
+  let exponent := (if negative then -size else size) - Int.ofNat part.length
 
   some (rounded 10 (whole ++ part) exponent, if power.isEmpty then marked else rest)
 

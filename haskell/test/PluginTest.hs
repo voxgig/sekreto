@@ -617,6 +617,36 @@ anumberthatisnotjsonsisrefused = do
       ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0)
     ]
 
+-- Digits and an exponent may be as many as a store sends, and each number
+-- that is read is the one JSON.parse reads.
+anumberofanysizeisreadasjsonsis :: IO ()
+anumberofanysizeisreadasjsonsis = do
+  mapM_
+    (\(text, want) -> same (take 24 text) (Just (show (want :: Double))) (held text))
+    [ ("0e9999999999", 0),
+      ("-0e9999999999", -0.0),
+      ("0.000e" ++ nines, 0),
+      ("1e-9999999999", 0),
+      ("-1e-" ++ nines, -0.0),
+      ("1" ++ replicate 400 '0' ++ "e-400", 1),
+      ("0." ++ replicate 400 '0' ++ "1e401", 1),
+      ("5e-324", 5.0e-324),
+      ("2.5e-324", 5.0e-324),
+      ("2.4e-324", 0),
+      ("1.7976931348623157e308", 1.7976931348623157e308),
+      ("9007199254740993", 9007199254740992),
+      ("0." ++ replicate 400000 '3', 1 / 3)
+    ]
+
+  mapM_
+    (\text -> same text Nothing (held text))
+    ["1.7976931348623159e308", "1e400", "1e9999999999", "-1e9999999999", "1e" ++ nines]
+  where
+    nines = replicate 20 '9'
+    held text = case parse text of
+      Just (JNum value) -> Just (show value)
+      _ -> Nothing
+
 -- ---------------------------------------------------------- an expiry
 
 -- | Each row is a text and the seconds from now to its renew time in the
@@ -967,6 +997,7 @@ main = do
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
   check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
   check "a text that is not UTF-8 is read as the canonical reads it" atextthatisnotutf8isread
+  check "a number of any size is read as JSON's is" anumberofanysizeisreadasjsonsis
   check "an expiry is read as Number() reads it" anexpiryisreadasnumberreadsit
   check "a number is rounded once" anumberisroundedonce
   check "a store that cannot be reached fails" astorethatcannotbereachedfails

@@ -20,6 +20,7 @@ module Json
     asnum,
     asobj,
     asstr,
+    decimal,
     dig,
     numstr,
     parse,
@@ -237,20 +238,51 @@ hexunit body
   where
     (digits, rest) = splitAt 4 body
 
--- | A number, handed to the platform's float reader. A non-finite result -
--- @1e999@ parses to infinity - is refused: JSON has no infinity, and one
--- reaching a token-expiry computation blows it up later.
+-- | A number. One past the largest double - @1e999@ is - is refused: JSON
+-- has no infinity, and one reaching a token-expiry computation blows it up
+-- later.
 number :: String -> Maybe (Json, String)
 number body
-  | not (isnumber span') = Nothing
-  | otherwise = case reads span' :: [(Double, String)] of
-      [(parsed, "")] | not (isNaN parsed) && not (isInfinite parsed) -> Just (JNum parsed, rest)
-      _ -> Nothing
+  | isnumber span', Just (size, _) <- decimal digits, not (isInfinite size) = Just (JNum (signed size), rest)
+  | otherwise = Nothing
   where
     (span', rest) = Prelude.span numeric body
     numeric head = isDigit head || elem head "+-.eE"
 
--- | JSON's own grammar for a number. @reads@ takes more: "01" is one.
+    (signed, digits) = case span' of
+      '-' : left -> (negate, left)
+      left -> (id, left)
+
+-- | A decimal number with no sign, and what follows it, in a time that
+-- grows with its length and no faster.
+--
+-- INTERNAL: an expiry that arrives as text is read with it too.
+decimal :: String -> Maybe (Double, String)
+decimal given
+  | null (whole ++ part) = Nothing
+  | otherwise = Just (read (whole ++ part ++ "e" ++ show (power - length part)), rest)
+  where
+    (whole, pointed) = Prelude.span isDigit given
+    (part, marked) = case pointed of
+      '.' : after -> Prelude.span isDigit after
+      _ -> ("", pointed)
+    (power, rest) = exponentof marked
+
+-- | The exponent at the start of a text, 0 where there is none, and what
+-- follows it. It is held near a thousand million, since the language reads
+-- one past an Int as infinity whatever its sign.
+exponentof :: String -> (Int, String)
+exponentof given = case given of
+  mark : '-' : after | elem mark "eE" -> held negate after
+  mark : '+' : after | elem mark "eE" -> held id after
+  mark : after | elem mark "eE" -> held id after
+  _ -> (0, given)
+  where
+    held signed after = case Prelude.span isDigit after of
+      ("", _) -> (0, given)
+      (digits, rest) -> (signed (fromInteger (min 1000000000 (read digits))), rest)
+
+-- | JSON's own grammar for a number. 'decimal' takes more: "01" is one.
 isnumber :: String -> Bool
 isnumber given = maybe False null (power =<< part =<< whole (unsigned given))
   where
