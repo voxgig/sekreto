@@ -342,9 +342,10 @@ fn roundsof(asked: &Value) -> u32 {
     }
 }
 
-/// JSON writes an infinity as null, which would read as no kv.
+/// JSON writes an infinity as null, which would read as no kv; a NaN is none.
 fn kvtext(kv: &Value) -> String {
     match kv.as_num() {
+        Some(held) if held.is_nan() => "null".to_string(),
         Some(held) if f64::INFINITY == held => "Infinity".to_string(),
         Some(held) if f64::NEG_INFINITY == held => "-Infinity".to_string(),
         _ => kv.json(),

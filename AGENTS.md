@@ -33,7 +33,8 @@ so those twenty-three stay one.
    which itself takes nothing: a port that has adopted the plugin
    architecture (rule 4) depends on plugin's port of its language, the
    way that language takes a dependency — npm for typescript, the module
-   proxy for go, git for python until it is on PyPI. The other nineteen
+   proxy for go, git at a release tag for python and rust until they are
+   on PyPI and crates.io. The other eighteen
    take a CHECKOUT, found where omni is found or fetched by `make deps`,
    because their language has no registry entry to resolve: zig names it
    on the command line as the module `plugin`, c, cpp, ocaml, haskell and
