@@ -133,7 +133,8 @@ type Request =
       Headers: Map<string, string>
       Body: string }
 
-let private request (stream: Stream) : Request =
+/// The next request of a connection.
+let request (stream: Stream) : Request =
     use bytes = new MemoryStream()
 
     let rec until (ends: string) : string =

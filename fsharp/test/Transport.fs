@@ -3,14 +3,44 @@ module Voxgig.Sekreto.Test.Transport
 
 open System
 open System.IO
+open System.Net
+open System.Net.Sockets
 open System.Text
 open System.Threading
+open System.Threading.Tasks
 open Voxgig.Plugin
 open Voxgig.Sekreto
 open Voxgig.Sekreto.Plugins
 open Voxgig.Sekreto.Test.Suite
 
 let private get (url: string) : Answer = Http.fetchjson "GET" url [] None None
+
+/// What this gives on a thread of its own while the program holds every thread of
+/// .NET's pool, in twenty seconds at most.
+let private withoutpool (ask: unit -> 'a) : 'a =
+    let mutable most = 0
+    let mutable ports = 0
+    ThreadPool.GetMaxThreads(&most, &ports)
+    let all = Environment.ProcessorCount
+    use release = new ManualResetEventSlim()
+    use held = new CountdownEvent(all)
+
+    let hold () =
+        held.Signal() |> ignore
+        release.Wait()
+
+    equal true (ThreadPool.SetMaxThreads(all, ports))
+    let busy = [| for _ in 1..all -> Task.Run hold |]
+
+    try
+        held.Wait()
+        let asked = Task.Factory.StartNew(ask, TaskCreationOptions.LongRunning)
+        equal true (asked.Wait 20000)
+        asked.Result
+    finally
+        release.Set()
+        Task.WaitAll busy
+        ThreadPool.SetMaxThreads(most, ports) |> ignore
 
 /// A server that says the same to every request.
 let private saying (bytes: byte[]) : Server =
@@ -76,6 +106,24 @@ let private answers () : unit =
 
             refused ("sekreto: cannot reach " + server.Addr + "/a: no answer in 0.2 seconds") (fun () ->
                 Http.fetchwithin 0.2 "GET" (server.Addr + "/a?token=x") [] None None))
+
+    testcase "http: a store is asked again where a program holds every thread of the pool" (fun () ->
+        use listener = new TcpListener(IPAddress.Loopback, 0)
+        listener.Start()
+
+        // .NET makes a connection on the pool, so the second request uses the first's.
+        let serve () =
+            use client = listener.AcceptTcpClient()
+            use stream = client.GetStream()
+
+            for _ in 1..2 do
+                request stream |> ignore
+                Thread.Sleep 100
+                stream.Write(ReadOnlySpan(Encoding.ASCII.GetBytes "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}"))
+
+        Thread(serve, IsBackground = true).Start()
+        let ask () = (get ("http://" + string listener.LocalEndpoint)).Status
+        equal (200, 200) (ask (), withoutpool ask))
 
     testcase "http: a store that is not there" (fun () ->
         let message = refusal (fun () -> get "http://127.0.0.1:1/a?token=x")
@@ -239,6 +287,9 @@ let private children () : unit =
 
     testcase "child: one that closes its standard error is not at its end" (fun () ->
         equal (Some "S") (run [ "exec 2>&-"; "sleep 0.2"; "echo S" ]))
+
+    testcase "child: it is read where a program holds every thread of the pool" (fun () ->
+        equal (Some "S") (withoutpool (fun () -> run [ "sleep 0.2"; "echo why >&2"; "echo S" ])))
 
     testcase "child: its standard input is at its end" (fun () -> equal (Some "S") (run [ "cat"; "echo S" ]))
 
