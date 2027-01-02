@@ -11,6 +11,7 @@
 package com.voxgig.sekreto.plugins
 
 import com.voxgig.sekreto.Json
+import com.voxgig.sekreto.Providers.splitaddr
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 
@@ -130,9 +131,15 @@ internal fun fetchjson(
 ): Answer {
     refuse?.refuse(method, url)?.let { throw it }
 
-    val builder = HttpRequest.newBuilder()
-        .uri(URI.create(url))
-        .timeout(TIMEOUT)
+    splitaddr(bare(url))
+
+    val builder = try {
+        HttpRequest.newBuilder(URI.create(url))
+    } catch (err: IllegalArgumentException) {
+        throw SekretoError("sekreto: not a valid http(s) address: ${bare(url)}")
+    }
+
+    builder.timeout(TIMEOUT)
         .method(
             method,
             if (null == body) {

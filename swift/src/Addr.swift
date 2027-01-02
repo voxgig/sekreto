@@ -20,19 +20,16 @@ import Foundation
 /// host is what a reader needs to identify which chain entry is at fault;
 /// the userinfo is not.
 public func safeaddr(_ addr: String) -> String {
-  guard let mark = addr.range(of: "://") else { return addr }
+  let bytes = Array(addr.utf8)
+  guard let mark = bytes.indices.first(where: { bytes[$0...].starts(with: "://".utf8) }) else {
+    return addr
+  }
 
-  let rest = String(addr[mark.upperBound...])
-  let stop = rest.firstIndex { "/" == $0 || "?" == $0 || "#" == $0 }
-  let authority = nil == stop ? rest : String(rest[rest.startIndex..<stop!])
+  let authority = bytes[(mark + 3)...].prefix { !"/?#".utf8.contains($0) }
+  guard let at = authority.lastIndex(of: UInt8(ascii: "@")) else { return addr }
 
-  guard let at = authority.lastIndex(of: "@") else { return addr }
-
-  let cut = authority.distance(from: authority.startIndex, to: at)
-  let head = String(addr[addr.startIndex..<mark.upperBound])
-  let tail = String(rest[rest.index(rest.startIndex, offsetBy: cut)...])
-
-  return head + "[redacted]" + tail
+  return String(decoding: bytes[..<(mark + 3)], as: UTF8.self) + "[redacted]"
+    + String(decoding: bytes[at...], as: UTF8.self)
 }
 
 /// Refuse to send a secret-bearing credential in the clear.
@@ -58,54 +55,9 @@ public func safeaddr(_ addr: String) -> String {
 /// compares the host literally, so a numeric form no parser here agrees on
 /// is refused rather than guessed at.
 public func checkaddr(_ addr: String) throws {
-  var scheme = ""
+  let host = try splitaddr(addr).host
 
-  // Literal and case-sensitive: `HTTP://localhost` is refused rather than
-  // normalised, because normalising is where parsers start to disagree.
-  if addr.hasPrefix("https://") {
-    scheme = "https://"
-  } else if addr.hasPrefix("http://") {
-    scheme = "http://"
-  } else {
-    throw SekretoError("sekreto: not an http(s) address: \(safeaddr(addr))")
-  }
-
-  let rest = String(addr.dropFirst(scheme.count))
-  let end = rest.firstIndex { "/" == $0 || "?" == $0 || "#" == $0 }
-  let authority = nil == end ? rest : String(rest[rest.startIndex..<end!])
-
-  // Userinfo is refused outright rather than parsed around, and on https
-  // as well as http. No store this library speaks authenticates by
-  // userinfo - they take a token or a signature - so an address carrying
-  // one is a mistake at best. At worst it is the attack this whole
-  // function exists to stop: `http://localhost:8200@evil.example.com/` is
-  // a request to evil.example.com that reads, to anything that splits the
-  // authority on ':', as loopback.
-  if authority.contains("@") {
-    throw SekretoError(
-      "sekreto: refusing an address with embedded credentials: \(safeaddr(addr))")
-  }
-
-  // An opening bracket with no closing one is not an address at all.
-  if authority.hasPrefix("[") && !authority.contains("]") {
-    throw SekretoError("sekreto: not a valid http(s) address: \(safeaddr(addr))")
-  }
-
-  if "https://" == scheme { return }
-
-  // A bracketed IPv6 literal keeps its brackets. Splitting the authority
-  // on the first colon yields '[', so `http://[::1]:8200` could never
-  // match - which made the '[::1]' entry below unreachable, and refused a
-  // legitimate local vault.
-  var host = authority
-
-  if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
-    host = String(authority[authority.startIndex...close])
-  } else if let colon = authority.firstIndex(of: ":") {
-    host = String(authority[authority.startIndex..<colon])
-  }
-
-  host = asciilower(host)
+  if addr.utf8.starts(with: "https://".utf8) { return }
 
   // Literal, and exactly these four. Nothing is normalised: `0177.0.0.1`,
   // `2130706433` and `[::ffff:127.0.0.1]` are all refused, because no two
@@ -114,4 +66,60 @@ public func checkaddr(_ addr: String) throws {
     throw SekretoError(
       "sekreto: refusing to send a token in plaintext to \(safeaddr(addr)) (use https)")
   }
+}
+
+/// The host in lower case, brackets and all, and the port: the scheme's own
+/// where the address names none. Refuses all that `checkaddr` does but
+/// plaintext, for the metadata servers that are asked over http.
+///
+/// Bytes, not Characters: a `@` or a `:` with a combining mark behind it is
+/// another Character, and a client still splits there.
+public func splitaddr(_ addr: String) throws -> (host: String, port: Int) {
+  let https = addr.utf8.starts(with: "https://".utf8)
+
+  // Literal and case-sensitive: `HTTP://localhost` is refused rather than
+  // normalised, because normalising is where parsers start to disagree.
+  if !https && !addr.utf8.starts(with: "http://".utf8) {
+    throw SekretoError("sekreto: not an http(s) address: \(safeaddr(addr))")
+  }
+
+  let authority = Array(addr.utf8.dropFirst(https ? 8 : 7).prefix { !"/?#".utf8.contains($0) })
+
+  // Userinfo is refused outright rather than parsed around, and on https
+  // as well as http. No store this library speaks authenticates by
+  // userinfo - they take a token or a signature - so an address carrying
+  // one is a mistake at best. At worst it is the attack this whole
+  // function exists to stop: `http://localhost:8200@evil.example.com/` is
+  // a request to evil.example.com that reads, to anything that splits the
+  // authority on ':', as loopback.
+  if authority.contains(UInt8(ascii: "@")) {
+    throw SekretoError(
+      "sekreto: refusing an address with embedded credentials: \(safeaddr(addr))")
+  }
+
+  // A bracketed IPv6 literal keeps its brackets. Splitting the authority
+  // on the first colon yields '[', so `http://[::1]:8200` could never
+  // match - which made the '[::1]' entry above unreachable, and refused a
+  // legitimate local vault.
+  let mark =
+    UInt8(ascii: "[") == authority.first
+    ? (authority.firstIndex(of: UInt8(ascii: "]")) ?? -1) + 1
+    : authority.firstIndex(of: UInt8(ascii: ":")) ?? authority.count
+
+  let port = authority[mark...]
+  let digits = port.dropFirst().drop { UInt8(ascii: "0") == $0 }
+  var number = https ? 443 : 80
+
+  if 1 < port.count {
+    let isnumber = 5 >= digits.count && digits.allSatisfy { (0x30...0x39).contains($0) }
+    number = isnumber ? digits.reduce(0) { $0 * 10 + Int($1 - 0x30) } : 0
+  }
+
+  // An opening bracket with no closing one is not an address at all, nor
+  // is a port that no client can dial.
+  if !port.isEmpty && UInt8(ascii: ":") != port.first || !(1...65535).contains(number) {
+    throw SekretoError("sekreto: not a valid http(s) address: \(safeaddr(addr))")
+  }
+
+  return (asciilower(String(decoding: authority[..<mark], as: UTF8.self)), number)
 }

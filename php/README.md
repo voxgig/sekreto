@@ -163,7 +163,7 @@ Ports carrying this kind read each other's files, which
 |---|---|
 | `src/Sekreto.php` | the facade, `Name`, `parsedotenv`, `redact` |
 | `src/Providers.php` | `Provider`, `providerplugin`, the four built-in kinds |
-| `src/Addr.php` | `checkaddr`, `safeaddr` |
+| `src/Addr.php` | `checkaddr`, `splitaddr`, `safeaddr` |
 | `src/Plugin.php` | where voxgig/plugin is — the only path search in the library |
 | `plugins/<kind>.php` | one plugin kind per file, `Voxgig\Sekreto\Plugins` |
 | `plugins/httpjson.php` | the shared HTTP round-trip |

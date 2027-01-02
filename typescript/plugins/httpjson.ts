@@ -1,6 +1,7 @@
 /* Copyright (c) 2025 Voxgig Ltd, MIT License */
 
 import { Refuse, SekretoError } from '../src/provider/support'
+import { splitaddr } from '../src/provider/addr'
 
 const HTTP_TIMEOUT_MS = 10000
 
@@ -19,6 +20,8 @@ export async function fetchjson(
   if (null != refused) {
     throw refused
   }
+
+  splitaddr(url.split('?')[0])
 
   let res: Response
   try {

@@ -8,6 +8,7 @@
 // A port of typescript/plugins/httpjson.ts, which is canonical.
 
 const { SekretoError } = require('../src/provider/support')
+const { splitaddr } = require('../src/provider/addr')
 
 /** How long any single vault round-trip may take before it is treated as
  * unreachable. Ports carry the same bound. */
@@ -34,6 +35,8 @@ async function fetchjson(method, url, headers, body, refuse) {
   if (null != refused) {
     throw refused
   }
+
+  splitaddr(url.split('?')[0])
 
   let res
   try {

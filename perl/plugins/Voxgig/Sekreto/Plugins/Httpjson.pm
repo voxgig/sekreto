@@ -23,6 +23,8 @@ use HTTP::Tiny   ();
 use JSON::PP     ();
 use MIME::Base64 ();
 
+use Voxgig::Sekreto::Addr ();
+
 our @EXPORT_OK = qw(fetchjson renewafter renewdue stringof unbase64 urlenc);
 
 # Voxgig::Sekreto is loaded by every consumer of this module, and the
@@ -88,6 +90,9 @@ sub fetchjson {
         die $refused if defined $refused;
     }
 
+    ( my $plain = $url ) =~ s/\?.*//s;
+    Voxgig::Sekreto::Addr::splitaddr($plain);
+
     my $options = { headers => $headers || {} };
     $options->{content} = $body if defined $body;
 
@@ -122,13 +127,11 @@ sub fetchjson {
     if ( 599 == $response->{status}
         && -1 != index( $response->{content} || '', 'Size of response body exceeds' ) )
     {
-        ( my $plain = $url ) =~ s/\?.*//s;
         fail( 'sekreto: oversized response from ' . $plain );
     }
 
     # HTTP::Tiny reports transport failures as a synthetic 599.
     if ( 599 == $response->{status} ) {
-        ( my $plain = $url ) =~ s/\?.*//s;
         fail( 'sekreto: cannot reach ' . $plain . ': ' . ( $response->{content} || '' ) );
     }
 
@@ -139,7 +142,6 @@ sub fetchjson {
     # would fall through to a weaker store. Error statuses may carry
     # any body - they are decided on status alone.
     if ( $@ && 200 == $response->{status} ) {
-        ( my $plain = $url ) =~ s/\?.*//s;
         fail( 'sekreto: malformed response from ' . $plain );
     }
 

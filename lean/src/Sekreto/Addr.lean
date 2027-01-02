@@ -43,15 +43,20 @@ normalised: `0177.0.0.1`, `2130706433`, `127.0.0.2` and
 `[::ffff:127.0.0.1]` are all refused rather than guessed at. -/
 private def LOOPBACK : List String := ["localhost", "127.0.0.1", "::1", "[::1]"]
 
-/-- Refuse to send a secret-bearing credential in the clear.
+/-- What follows a host, colon and all, as a port: `own` where it names
+none. `String.toNat?` alone would take underscores. -/
+private def portof (text : String) (own : Nat) : Option Nat :=
+  if text.isEmpty || ":" == text then some own
+  else if !text.startsWith ":" then none
+  else
+    let digits := (text.drop 1).toString
+    let worth := digits.foldl (fun worth ch => min 65536 (worth * 10 + (ch.toNat - 48))) 0
+    if digits.all Char.isDigit && 0 < worth && worth < 65536 then some worth else none
 
-A vault API is HTTPS in any real deployment; plaintext is a dev-mode
-convenience. Sending a token over http to anything but the local machine
-puts both the token and the secret it fetches on the wire for anyone on
-the path, so sekreto will not do it. Loopback stays allowed: that is
-`vault server -dev`, `boru vault serve`, and this repo's own test
-harness. -/
-def checkaddr (addr : String) : Except String Unit := do
+/-- The host in lower case, brackets and all, and the port: the scheme's
+own where the address names none. Refuses all that `checkaddr` does but
+plaintext, for the metadata servers that are asked over http. -/
+def splitaddr (addr : String) : Except String (String × Nat) := do
   let scheme :=
     if addr.startsWith "https://" then "https://"
     else if addr.startsWith "http://" then "http://"
@@ -74,23 +79,35 @@ def checkaddr (addr : String) : Except String Unit := do
   if hasText authority "@" then
     throw ("sekreto: refusing an address with embedded credentials: " ++ safeaddr addr)
 
-  -- An opening bracket with no closing one is not an address at all.
-  if authority.startsWith "[" && !hasText authority "]" then
-    throw ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
-
-  if "https://" == scheme then return ()
-
   -- A bracketed IPv6 literal keeps its brackets. Splitting the authority
   -- on the first colon yields `[`, which could never match the `[::1]`
-  -- entry below - and so refused a legitimate local vault.
-  let host := asciilower (
+  -- entry above - and so refused a legitimate local vault.
+  let mark :=
     if authority.startsWith "[" then
       match indexOfChar authority ']' with
-      | some close => (authority.take (close + 1)).toString
-      | none => authority
-    else takeWhile authority (fun ch => ':' != ch))
+      | some close => close + 1
+      | none => 0
+    else (takeWhile authority (fun ch => ':' != ch)).length
+  let port := (authority.drop mark).toString
 
-  if !LOOPBACK.contains host then
+  -- An opening bracket with no closing one is not an address at all, nor
+  -- is a port that no client can dial.
+  match portof port (if "https://" == scheme then 443 else 80) with
+  | some port => return (asciilower (authority.take mark).toString, port)
+  | none => throw ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
+
+/-- Refuse to send a secret-bearing credential in the clear.
+
+A vault API is HTTPS in any real deployment; plaintext is a dev-mode
+convenience. Sending a token over http to anything but the local machine
+puts both the token and the secret it fetches on the wire for anyone on
+the path, so sekreto will not do it. Loopback stays allowed: that is
+`vault server -dev`, `boru vault serve`, and this repo's own test
+harness. -/
+def checkaddr (addr : String) : Except String Unit := do
+  let (host, _) ← splitaddr addr
+
+  if !addr.startsWith "https://" && !LOOPBACK.contains host then
     throw ("sekreto: refusing to send a token in plaintext to " ++ safeaddr addr ++ " (use https)")
 
 /-- A URL without its query string, for a message that must not leak

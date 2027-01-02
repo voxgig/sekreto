@@ -21,6 +21,25 @@ pub fn safeaddr(addr: &str) -> String {
 
 
 pub fn checkaddr(addr: &str) -> Answer<()> {
+    let (host, _) = splitaddr(addr)?;
+
+    if addr.starts_with("https://") {
+        return Ok(());
+    }
+
+    if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
+        return Ok(());
+    }
+
+    Err(SekretoError::new(format!(
+        "sekreto: refusing to send a token in plaintext to {} (use https)",
+        safeaddr(addr)
+    )))
+}
+
+/// The host in lower case, brackets and all, and the port: the scheme's own
+/// where the address names none.
+pub fn splitaddr(addr: &str) -> Answer<(String, u16)> {
     let scheme = if addr.starts_with("https://") {
         "https://"
     } else if addr.starts_with("http://") {
@@ -45,45 +64,34 @@ pub fn checkaddr(addr: &str) -> Answer<()> {
         )));
     }
 
-    // An opening bracket with no closing one is not an address at all.
-    if authority.starts_with('[') && !authority.contains(']') {
-        return Err(SekretoError::new(format!(
-            "sekreto: not a valid http(s) address: {}",
-            safeaddr(addr)
-        )));
-    }
-
-    if "https://" == scheme {
-        return Ok(());
-    }
-
     // A bracketed IPv6 literal keeps its brackets. Splitting the authority
     // on the first colon yields `[`, so `http://[::1]:8200` could never
-    // match - which made the `[::1]` entry below unreachable, and refused a
+    // match - which made the `[::1]` entry above unreachable, and refused a
     // legitimate local vault.
-    let host = if authority.starts_with('[') {
-        // The closing bracket is known to be there: the check above returned
-        // for an authority that opens one without closing it.
-        match authority.find(']') {
-            Some(close) => &authority[..close + 1],
-            None => authority,
-        }
+    let mark = if authority.starts_with('[') {
+        authority.find(']').map_or(0, |close| close + 1)
     } else {
-        match authority.find(':') {
-            Some(colon) => &authority[..colon],
-            None => authority,
-        }
+        authority.find(':').unwrap_or(authority.len())
+    };
+    let (host, port) = authority.split_at(mark);
+
+    let number = match port {
+        "" | ":" if "https://" == scheme => Some(443),
+        "" | ":" => Some(80),
+        // `parse` alone would take a plus sign.
+        _ => port
+            .strip_prefix(':')
+            .filter(|digits| digits.bytes().all(|digit| digit.is_ascii_digit()))
+            .and_then(|digits| digits.parse::<u16>().ok())
+            .filter(|number| 0 != *number),
     };
 
-    let host = host.to_ascii_lowercase();
-
-    if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
-        return Ok(());
+    match number {
+        Some(number) => Ok((host.to_ascii_lowercase(), number)),
+        None => Err(SekretoError::new(format!(
+            "sekreto: not a valid http(s) address: {}",
+            safeaddr(addr)
+        ))),
     }
-
-    Err(SekretoError::new(format!(
-        "sekreto: refusing to send a token in plaintext to {} (use https)",
-        safeaddr(addr)
-    )))
 }
 

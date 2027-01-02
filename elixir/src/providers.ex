@@ -304,6 +304,27 @@ defmodule Sekreto.Providers do
   different ports is not a check.
   """
   def checkaddr(addr) do
+    {host, _port} = splitaddr(addr)
+
+    # Nothing is normalised: `0177.0.0.1`, `2130706433` and
+    # `[::ffff:127.0.0.1]` are refused rather than guessed at.
+    if not String.starts_with?(addr, "https://") and
+         host not in ["localhost", "127.0.0.1", "::1", "[::1]"] do
+      raise Error,
+        message:
+          "sekreto: refusing to send a token in plaintext to " <>
+            safeaddr(addr) <> " (use https)"
+    end
+
+    :ok
+  end
+
+  @doc """
+  The host in lower case, brackets and all, and the port: the scheme's own
+  where the address names none. Refuses all that `checkaddr` does but
+  plaintext, for the metadata servers that are asked over http.
+  """
+  def splitaddr(addr) do
     scheme =
       cond do
         String.starts_with?(addr, "https://") -> "https://"
@@ -326,35 +347,37 @@ defmodule Sekreto.Providers do
         message: "sekreto: refusing an address with embedded credentials: " <> safeaddr(addr)
     end
 
-    # An opening bracket with no closing one is not an address at all.
-    if String.starts_with?(authority, "[") and not String.contains?(authority, "]") do
+    # A bracketed IPv6 literal keeps its brackets. Splitting the
+    # authority on the first colon yields '[', so `http://[::1]:8200`
+    # could never match - which made the '[::1]' entry above unreachable,
+    # and refused a legitimate local vault.
+    mark =
+      if String.starts_with?(authority, "[") do
+        case :binary.match(authority, "]") do
+          {at, _len} -> at + 1
+          :nomatch -> 0
+        end
+      else
+        {at, _len} = :binary.match(authority <> ":", ":")
+        at
+      end
+
+    <<host::binary-size(mark), port::binary>> = authority
+
+    # An opening bracket with no closing one is not an address at all, nor
+    # is a port that no client can dial.
+    number =
+      case Regex.run(~r/\A(?::(?:0*([1-9][0-9]{0,4}))?)?\z/, port) do
+        [_all, digits] -> String.to_integer(digits)
+        [_all] -> if "https://" == scheme, do: 443, else: 80
+        nil -> nil
+      end
+
+    if nil == number or 65535 < number do
       raise Error, message: "sekreto: not a valid http(s) address: " <> safeaddr(addr)
     end
 
-    if "https://" != scheme do
-      # A bracketed IPv6 literal keeps its brackets. Splitting the
-      # authority on the first colon yields '[', so `http://[::1]:8200`
-      # could never match - which made the '[::1]' entry below unreachable,
-      # and refused a legitimate local vault.
-      host =
-        if String.starts_with?(authority, "[") do
-          {at, _len} = :binary.match(authority, "]")
-          binary_part(authority, 0, at + 1)
-        else
-          authority |> :binary.split(":") |> hd()
-        end
-
-      # Nothing is normalised: `0177.0.0.1`, `2130706433` and
-      # `[::ffff:127.0.0.1]` are refused rather than guessed at.
-      if String.downcase(host, :ascii) not in ["localhost", "127.0.0.1", "::1", "[::1]"] do
-        raise Error,
-          message:
-            "sekreto: refusing to send a token in plaintext to " <>
-              safeaddr(addr) <> " (use https)"
-      end
-    end
-
-    :ok
+    {String.downcase(host, :ascii), number}
   end
 
   # --------------------------------------------------------- the built-in

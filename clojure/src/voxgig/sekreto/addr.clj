@@ -43,6 +43,8 @@
           addr
           (str (subs addr 0 (+ mark 3)) "[redacted]" (subs addr (+ mark 3 at))))))))
 
+(declare splitaddr)
+
 (defn checkaddr
   "Refuse to send a secret-bearing credential in the clear.
 
@@ -66,6 +68,18 @@
   host literally, so a numeric form no parser here agrees on is refused
   rather than guessed at."
   [addr]
+  (let [[host] (splitaddr addr)]
+    (when-not (or (string/starts-with? addr "https://")
+                  (contains? #{"localhost" "127.0.0.1" "::1" "[::1]"} host))
+      (throw (core/sekretoerror
+              (str "sekreto: refusing to send a token in plaintext to "
+                   (safeaddr addr) " (use https)"))))))
+
+(defn splitaddr
+  "The host in lower case, brackets and all, and the port: the scheme's own
+  where the address names none. Refuses all that `checkaddr` does but
+  plaintext, for the metadata servers that are asked over http."
+  [addr]
   (let [scheme (cond
                  (string/starts-with? addr "https://") "https://"
                  (string/starts-with? addr "http://") "http://"
@@ -86,23 +100,20 @@
       (throw (core/sekretoerror
               (str "sekreto: refusing an address with embedded credentials: " (safeaddr addr)))))
 
-    ;; An opening bracket with no closing one is not an address at all.
-    (when (and (string/starts-with? authority "[") (not (string/includes? authority "]")))
-      (throw (core/sekretoerror
-              (str "sekreto: not a valid http(s) address: " (safeaddr addr)))))
+    ;; A bracketed IPv6 literal keeps its brackets. Splitting the authority
+    ;; on the first colon yields '[', so `http://[::1]:8200` could never
+    ;; match - which made the '[::1]' entry above unreachable, and refused a
+    ;; legitimate local vault.
+    (let [mark (if (string/starts-with? authority "[")
+                 (inc (or (string/index-of authority "]") -1))
+                 (string/index-of (str authority ":") ":"))
+          [named digits] (re-matches #"(?::(?:0*+([1-9][0-9]{0,4}))?)?" (subs authority mark))
+          port (if digits (Integer/parseInt digits) (if (= "https://" scheme) 443 80))]
 
-    (when (not= "https://" scheme)
-      ;; A bracketed IPv6 literal keeps its brackets. Splitting the
-      ;; authority on the first colon yields '[', so `http://[::1]:8200`
-      ;; could never match - which made the '[::1]' entry below unreachable,
-      ;; and refused a legitimate local vault.
-      (let [host (.toLowerCase
-                  ^String (if (string/starts-with? authority "[")
-                            (subs authority 0 (inc (string/index-of authority "]")))
-                            (apply str (take-while (fn [ch] (not= \: ch)) authority)))
-                  Locale/ROOT)]
-        (when-not (contains? #{"localhost" "127.0.0.1" "::1" "[::1]"} host)
-          (throw (core/sekretoerror
-                  (str "sekreto: refusing to send a token in plaintext to "
-                       (safeaddr addr) " (use https)"))))))))
+      ;; An opening bracket with no closing one is not an address at all, nor
+      ;; is a port that no client can dial.
+      (when (or (nil? named) (< 65535 port))
+        (throw (core/sekretoerror
+                (str "sekreto: not a valid http(s) address: " (safeaddr addr)))))
 
+      [(.toLowerCase ^String (subs authority 0 mark) Locale/ROOT) port])))

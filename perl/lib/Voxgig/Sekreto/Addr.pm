@@ -16,7 +16,7 @@ use warnings;
 
 use Exporter 'import';
 
-our @EXPORT_OK = qw(checkaddr safeaddr);
+our @EXPORT_OK = qw(checkaddr safeaddr splitaddr);
 
 # Voxgig::Sekreto uses this module, so a `use` back would be a cycle: the
 # failure path is called by name at run time instead.
@@ -75,6 +75,20 @@ sub safeaddr {
 sub checkaddr {
     my ($addr) = @_;
 
+    my ($host) = splitaddr($addr);
+
+    return if 0 == index( $addr, 'https://' );
+    return if grep { $_ eq $host } ( 'localhost', '127.0.0.1', '::1', '[::1]' );
+
+    fail( 'sekreto: refusing to send a token in plaintext to ' . safeaddr($addr) . ' (use https)' );
+}
+
+# The host in lower case, brackets and all, and the port: the scheme's own
+# where the address names none. Refuses all that `checkaddr` does but
+# plaintext, for the metadata servers that are asked over http.
+sub splitaddr {
+    my ($addr) = @_;
+
     my $scheme =
           0 == index( $addr, 'https://' ) ? 'https://'
         : 0 == index( $addr, 'http://' )  ? 'http://'
@@ -96,26 +110,25 @@ sub checkaddr {
     fail( 'sekreto: refusing an address with embedded credentials: ' . safeaddr($addr) )
         if -1 != index( $authority, '@' );
 
-    # An opening bracket with no closing one is not an address at all.
-    fail( 'sekreto: not a valid http(s) address: ' . safeaddr($addr) )
-        if 0 == index( $authority, '[' ) && -1 == index( $authority, ']' );
-
-    return if 'https://' eq $scheme;
-
     # A bracketed IPv6 literal keeps its brackets. Splitting the authority on
     # the first colon yields '[', so `http://[::1]:8200` could never match -
-    # which made the '[::1]' entry below unreachable, and refused a legitimate
+    # which made the '[::1]' entry above unreachable, and refused a legitimate
     # local vault.
-    my $host =
+    my $mark =
         0 == index( $authority, '[' )
-        ? substr( $authority, 0, index( $authority, ']' ) + 1 )
-        : ( split( /:/, $authority, 2 ) )[0];
-    $host = '' if !defined $host;
-    $host = lc $host;
+        ? index( $authority, ']' ) + 1
+        : index( "$authority:", ':' );
+    my $port = substr( $authority, $mark );
+    my ($number) = $port =~ /\A:0*([1-9][0-9]{0,4})\z/;
 
-    return if grep { $_ eq $host } ( 'localhost', '127.0.0.1', '::1', '[::1]' );
+    # An opening bracket with no closing one is not an address at all, nor is
+    # a port that no client can dial.
+    fail( 'sekreto: not a valid http(s) address: ' . safeaddr($addr) )
+        if defined $number ? 65535 < $number : '' ne $port && ':' ne $port;
 
-    fail( 'sekreto: refusing to send a token in plaintext to ' . safeaddr($addr) . ' (use https)' );
+    $number = 'https://' eq $scheme ? 443 : 80 if !defined $number;
+
+    return ( lc substr( $authority, 0, $mark ), 0 + $number );
 }
 
 1;

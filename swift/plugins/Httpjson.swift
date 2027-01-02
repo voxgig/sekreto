@@ -156,8 +156,10 @@ func fetchjson(
     throw refused
   }
 
+  _ = try splitaddr(bare(url))
+
   guard let target = URL(string: url) else {
-    throw SekretoError("sekreto: cannot reach \(bare(url)): not a usable address")
+    throw SekretoError("sekreto: not a valid http(s) address: \(bare(url))")
   }
 
   var request = URLRequest(url: target)

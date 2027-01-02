@@ -424,6 +424,11 @@ char *sek_safeaddr(sek_pool *pool, const char *addr);
  * input, and a check that answers differently per port is not a check. */
 sek_err sek_checkaddr(sek_pool *pool, const char *addr);
 
+/* The host in lower case, brackets and all, and the port: the scheme's own
+ * where the address names none. Refuses all that sek_checkaddr does but
+ * plaintext, for the metadata servers that are asked over http. */
+sek_err sek_splitaddr(sek_pool *pool, const char *addr, char **host, int *port);
+
 /* ---- sekreto ------------------------------------------------------- */
 
 typedef struct sek_sekreto sek_sekreto;

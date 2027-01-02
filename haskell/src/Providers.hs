@@ -46,6 +46,7 @@ module Providers
     readsecret,
     safeaddr,
     specof,
+    splitaddr,
     takeprovider,
     trim,
     trimslash,
@@ -56,9 +57,9 @@ import Bytes (utf8decode, utf8encode)
 import Control.Exception (IOException, evaluate, throwIO, try)
 import Control.Monad (when)
 import qualified Data.ByteString as B
-import Data.Char (isSpace, toLower)
+import Data.Char (digitToInt, isDigit, isSpace, toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (elemIndex, isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
 import Foreign.C.Error (Errno (..), eNOTDIR)
 import qualified GHC.Foreign as Foreign
@@ -364,6 +365,20 @@ lastindex want body = case [at | (at, head) <- zip [0 ..] body, want == head] of
 -- agrees on is refused rather than guessed at.
 checkaddr :: String -> IO ()
 checkaddr addr = do
+  (host, _) <- splitaddr addr
+
+  when
+    ( not ("https://" `isPrefixOf` addr)
+        && not (elem host ["localhost", "127.0.0.1", "::1", "[::1]"])
+    )
+    $ fail'
+      ("sekreto: refusing to send a token in plaintext to " ++ safeaddr addr ++ " (use https)")
+
+-- | The host in lower case, brackets and all, and the port: the scheme's
+-- own where the address names none. Refuses all that 'checkaddr' does but
+-- plaintext, for the metadata servers that are asked over http.
+splitaddr :: String -> IO (String, Int)
+splitaddr addr = do
   scheme <-
     if "https://" `isPrefixOf` addr
       then pure "https://"
@@ -385,23 +400,26 @@ checkaddr addr = do
   when (elem '@' authority) $
     fail' ("sekreto: refusing an address with embedded credentials: " ++ safeaddr addr)
 
-  -- An opening bracket with no closing one is not an address at all.
-  when ("[" `isPrefixOf` authority && not (elem ']' authority)) $
+  -- A bracketed IPv6 literal keeps its brackets. Splitting the
+  -- authority on the first colon yields '[', so `http://[::1]:8200`
+  -- could never match, and a legitimate local vault would be refused.
+  let mark
+        | "[" `isPrefixOf` authority = maybe 0 (+ 1) (elemIndex ']' authority)
+        | otherwise = length (takeWhile (':' /=) authority)
+      (host, port) = splitAt mark authority
+      digits = dropWhile ('0' ==) (drop 1 port)
+      number
+        | port `elem` ["", ":"] = if "https://" == scheme then 443 else 80
+        | ":" `isPrefixOf` port && all isDigit digits && null (drop 5 digits) =
+            foldl (\worth digit -> worth * 10 + digitToInt digit) 0 digits
+        | otherwise = 0
+
+  -- An opening bracket with no closing one is not an address at all, nor
+  -- is a port that no client can dial.
+  when (1 > number || 65535 < number) $
     fail' ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
 
-  when ("https://" /= scheme) $ do
-    -- A bracketed IPv6 literal keeps its brackets. Splitting the
-    -- authority on the first colon yields '[', so `http://[::1]:8200`
-    -- could never match, and a legitimate local vault would be refused.
-    let host =
-          map toLower $
-            if "[" `isPrefixOf` authority
-              then takeWhile (']' /=) authority ++ "]"
-              else takeWhile (':' /=) authority
-
-    when (not (elem host ["localhost", "127.0.0.1", "::1", "[::1]"])) $
-      fail'
-        ("sekreto: refusing to send a token in plaintext to " ++ safeaddr addr ++ " (use https)")
+  pure (map toLower host, number)
 
 -- | Read a whole file. Absence - of the file, or of a directory on the
 -- way to it - is a MISS, because it means "no secrets here"; anything

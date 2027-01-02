@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert'
 
 import { checkaddr } from '../src'
+import { splitaddr } from '../src/provider/addr'
 
 describe('checkaddr', () => {
   test('https is always allowed, whatever the host', () => {
@@ -53,6 +54,26 @@ describe('checkaddr', () => {
 
   test('an unparseable address is refused rather than crashing', () => {
     assert.throws(() => checkaddr('http://[::1'), /not a valid http/)
+  })
+
+  test('a port is a number from 1 to 65535, or not named', () => {
+    const taken: [string, string, number][] = [
+      ['http://LOCALHOST', 'localhost', 80],
+      ['https://Vault.example.com/v1:8200', 'vault.example.com', 443],
+      ['http://127.0.0.1:?at=:8200', '127.0.0.1', 80],
+      ['http://127.0.0.1:1', '127.0.0.1', 1],
+      ['https://vault.example.com:' + '0'.repeat(1000) + '65535#', 'vault.example.com', 65535],
+      ['http://[::1]', '[::1]', 80],
+      ['http://[::1]:08200/v1', '[::1]', 8200],
+    ]
+    for (const [addr, host, port] of taken) {
+      assert.deepStrictEqual(splitaddr(addr), { host, port })
+    }
+
+    for (const port of ['0', '000', '65536', '80abc', '0x50', '+80', '1'.repeat(1000)]) {
+      assert.throws(() => checkaddr('https://vault.example.com:' + port), /not a valid http/)
+      assert.throws(() => checkaddr('http://[::1]:' + port), /not a valid http/)
+    }
   })
 
   test('IPv4-mapped IPv6 loopback is not (yet) in the allowlist', () => {

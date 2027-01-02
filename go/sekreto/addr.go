@@ -1,6 +1,9 @@
 package sekreto
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 func SafeAddr(addr string) string {
 	mark := strings.Index(addr, "://")
@@ -23,13 +26,34 @@ func SafeAddr(addr string) string {
 }
 
 func CheckAddr(addr string) error {
+	host, _, err := SplitAddr(addr)
+	if nil != err {
+		return err
+	}
+
+	if strings.HasPrefix(addr, "https://") {
+		return nil
+	}
+
+	switch host {
+	case "localhost", "127.0.0.1", "::1", "[::1]":
+		return nil
+	}
+
+	return Fail("sekreto: refusing to send a token in plaintext to " + SafeAddr(addr) + " (use https)")
+}
+
+// SplitAddr answers the host in lower case, brackets and all, and the port:
+// the scheme's own where the address names none. It refuses all that
+// CheckAddr does but plaintext.
+func SplitAddr(addr string) (string, int, error) {
 	scheme := ""
 	if strings.HasPrefix(addr, "https://") {
 		scheme = "https://"
 	} else if strings.HasPrefix(addr, "http://") {
 		scheme = "http://"
 	} else {
-		return Fail("sekreto: not an http(s) address: " + SafeAddr(addr))
+		return "", 0, Fail("sekreto: not an http(s) address: " + SafeAddr(addr))
 	}
 
 	rest := addr[len(scheme):]
@@ -40,33 +64,31 @@ func CheckAddr(addr string) error {
 	}
 
 	if strings.Contains(authority, "@") {
-		return Fail("sekreto: refusing an address with embedded credentials: " + SafeAddr(addr))
-	}
-
-	// An opening bracket with no closing one is not an address at all.
-	if strings.HasPrefix(authority, "[") && !strings.Contains(authority, "]") {
-		return Fail("sekreto: not a valid http(s) address: " + SafeAddr(addr))
-	}
-
-	if "https://" == scheme {
-		return nil
+		return "", 0, Fail("sekreto: refusing an address with embedded credentials: " + SafeAddr(addr))
 	}
 
 	// A bracketed IPv6 literal keeps its brackets. Splitting the authority on
 	// the first colon yields "[", so http://[::1]:8200 could never match -
-	// which made the "[::1]" entry below unreachable, and refused a
+	// which made the "[::1]" entry above unreachable, and refused a
 	// legitimate local vault.
-	host := authority
+	mark := strings.Index(authority+":", ":")
 	if strings.HasPrefix(authority, "[") {
-		host = authority[:strings.Index(authority, "]")+1]
-	} else {
-		host = strings.Split(authority, ":")[0]
+		mark = strings.Index(authority, "]") + 1
+	}
+	host, port := strings.ToLower(authority[:mark]), authority[mark:]
+
+	if "" == port || ":" == port {
+		if "https://" == scheme {
+			return host, 443, nil
+		}
+		return host, 80, nil
 	}
 
-	switch strings.ToLower(host) {
-	case "localhost", "127.0.0.1", "::1", "[::1]":
-		return nil
+	// ParseUint takes digits alone: Atoi would take a sign.
+	number, err := strconv.ParseUint(port[1:], 10, 16)
+	if ':' != port[0] || nil != err || 0 == number {
+		return "", 0, Fail("sekreto: not a valid http(s) address: " + SafeAddr(addr))
 	}
 
-	return Fail("sekreto: refusing to send a token in plaintext to " + SafeAddr(addr) + " (use https)")
+	return host, int(number), nil
 }

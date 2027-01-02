@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use voxgig_sekreto::addr::splitaddr;
 
 pub const CABUNDLE: &str = "SEKRETO_CA_BUNDLE";
 
@@ -85,29 +86,14 @@ fn nakedurl(url: &str) -> &str {
 }
 
 fn split(url: &str) -> Result<Target, String> {
-    let (rest, tls, defaultport) = match url.strip_prefix("http://") {
-        Some(rest) => (rest, false, 80u16),
-        None => match url.strip_prefix("https://") {
-            Some(rest) => (rest, true, 443u16),
-            None => return Err(format!("sekreto: not an http url: {}", nakedurl(url))),
-        },
-    };
+    let (host, port) = splitaddr(nakedurl(url)).map_err(|err| err.to_string())?;
 
-    let (authority, path) = match rest.find('/') {
-        Some(at) => (&rest[..at], &rest[at..]),
-        None => (rest, "/"),
-    };
-
-    // rfind, so that an IPv6 literal's own colons are not mistaken for a
-    // port separator when one is present.
-    let (host, port) = match authority.rfind(':') {
-        Some(at) if !authority[at + 1..].is_empty() && !authority.ends_with(']') => (
-            &authority[..at],
-            authority[at + 1..]
-                .parse::<u16>()
-                .map_err(|_| format!("sekreto: bad port: {}", nakedurl(url)))?,
-        ),
-        _ => (authority, defaultport),
+    let tls = url.starts_with("https://");
+    let rest = url[if tls { 8 } else { 7 }..].split('#').next().unwrap_or("");
+    let path = match rest.find(['/', '?']) {
+        Some(at) if rest[at..].starts_with('/') => rest[at..].to_string(),
+        Some(at) => format!("/{}", &rest[at..]),
+        None => "/".to_string(),
     };
 
     let bare = host
@@ -127,7 +113,7 @@ fn split(url: &str) -> Result<Target, String> {
         host: bare,
         authority: hostheader,
         port,
-        path: path.to_string(),
+        path,
         tls,
     })
 }

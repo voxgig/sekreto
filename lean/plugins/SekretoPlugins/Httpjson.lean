@@ -98,6 +98,8 @@ def fetchjson (method url : String) (headers : Pairs String := [])
     | none => pure ()
   | none => pure ()
 
+  let _ ← ofResult (splitaddr (bareurl url))
+
   let lines := String.intercalate "\n"
     (headers.map (fun kv => kv.1 ++ ": " ++ headervalue kv.2))
 

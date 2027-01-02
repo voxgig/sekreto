@@ -159,7 +159,13 @@ module VoxgigSekreto
     refused = refuse&.call(method, url)
     raise refused unless refused.nil?
 
-    uri = URI.parse(url)
+    splitaddr(url.split('?')[0])
+
+    begin
+      uri = URI.parse(url)
+    rescue URI::Error
+      raise SekretoError, 'sekreto: not a valid http(s) address: ' + url.split('?')[0]
+    end
 
     request = 'POST' == method ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
     headers.each { |key, value| request[key] = value }

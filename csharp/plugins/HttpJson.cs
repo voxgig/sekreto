@@ -104,7 +104,18 @@ namespace Voxgig.Sekreto.Plugins
                 throw refused;
             }
 
-            var request = new HttpRequestMessage(new HttpMethod(method), url);
+            Addr.Split(url.Split('?')[0]);
+
+            HttpRequestMessage request;
+            try
+            {
+                request = new HttpRequestMessage(new HttpMethod(method), url);
+            }
+            catch (FormatException)
+            {
+                throw new SekretoError(
+                    "sekreto: not a valid http(s) address: " + url.Split('?')[0]);
+            }
 
             if (null != body)
             {

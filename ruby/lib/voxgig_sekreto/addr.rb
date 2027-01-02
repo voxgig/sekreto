@@ -58,6 +58,19 @@ module VoxgigSekreto
   # compares the host literally, so a numeric form no parser here agrees
   # on is refused rather than guessed at.
   def checkaddr(addr)
+    host, = splitaddr(addr)
+
+    return if addr.start_with?('https://')
+    return if ['localhost', '127.0.0.1', '::1', '[::1]'].include?(host)
+
+    raise SekretoError,
+          'sekreto: refusing to send a token in plaintext to ' + safeaddr(addr) + ' (use https)'
+  end
+
+  # The host in lower case, brackets and all, and the port: the scheme's own
+  # where the address names none. Refuses all that `checkaddr` does but
+  # plaintext, for the metadata servers that are asked over http.
+  def splitaddr(addr)
     scheme =
       if addr.start_with?('https://')
         'https://'
@@ -82,27 +95,22 @@ module VoxgigSekreto
       raise SekretoError, 'sekreto: refusing an address with embedded credentials: ' + safeaddr(addr)
     end
 
-    # An opening bracket with no closing one is not an address at all.
-    if authority.start_with?('[') && !authority.include?(']')
+    # A bracketed IPv6 literal keeps its brackets. Splitting the authority
+    # on the first colon yields '[', so `http://[::1]:8200` could never
+    # match - which made the '[::1]' entry above unreachable, and refused
+    # a legitimate local vault.
+    mark = authority.start_with?('[') ? (authority.index(']') || -1) + 1 : "#{authority}:".index(':')
+    port = authority[mark..]
+
+    # An opening bracket with no closing one is not an address at all, nor
+    # is a port that no client can dial.
+    unless port.match?(/\A(?::(?:0*[1-9][0-9]{0,4})?)?\z/) && 65_535 >= port.delete(':').to_i
       raise SekretoError, 'sekreto: not a valid http(s) address: ' + safeaddr(addr)
     end
 
-    return if 'https://' == scheme
+    number = port.delete(':').to_i
+    number = 'https://' == scheme ? 443 : 80 if number.zero?
 
-    # A bracketed IPv6 literal keeps its brackets. Splitting the authority
-    # on the first colon yields '[', so `http://[::1]:8200` could never
-    # match - which made the '[::1]' entry below unreachable, and refused
-    # a legitimate local vault.
-    host =
-      if authority.start_with?('[')
-        authority[0..authority.index(']')]
-      else
-        authority.split(':')[0].to_s
-      end
-
-    return if ['localhost', '127.0.0.1', '::1', '[::1]'].include?(host.downcase)
-
-    raise SekretoError,
-          'sekreto: refusing to send a token in plaintext to ' + safeaddr(addr) + ' (use https)'
+    [authority[0...mark].downcase, number]
   end
 end

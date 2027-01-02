@@ -43,6 +43,10 @@ func Call(method string, target string, headers map[string]string, payload strin
 		}
 	}
 
+	if _, _, err := sekreto.SplitAddr(SafeURL(target)); nil != err {
+		return 0, nil, err
+	}
+
 	var reader io.Reader
 	if "" != payload {
 		reader = strings.NewReader(payload)

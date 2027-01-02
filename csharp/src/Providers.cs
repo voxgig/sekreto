@@ -25,7 +25,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 
 using Voxgig.Plugin;
 
@@ -318,6 +320,30 @@ namespace Voxgig.Sekreto
         /// </summary>
         public static void Check(string addr)
         {
+            string host = Split(addr).Host;
+
+            if (addr.StartsWith("https://", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if ("localhost" == host || "127.0.0.1" == host || "::1" == host || "[::1]" == host)
+            {
+                return;
+            }
+
+            throw new SekretoError(
+                "sekreto: refusing to send a token in plaintext to " + Safe(addr) + " (use https)");
+        }
+
+        /// <summary>
+        /// The host in lower case, brackets and all, and the port: the
+        /// scheme's own where the address names none. Refuses all that
+        /// `Check` does but plaintext, for the metadata servers that are
+        /// asked over http.
+        /// </summary>
+        public static (string Host, int Port) Split(string addr)
+        {
             string scheme;
             if (addr.StartsWith("https://", StringComparison.Ordinal))
             {
@@ -350,41 +376,29 @@ namespace Voxgig.Sekreto
                     "sekreto: refusing an address with embedded credentials: " + Safe(addr));
             }
 
-            // An opening bracket with no closing one is not an address at all.
-            if (authority.StartsWith("[", StringComparison.Ordinal)
-                && !authority.Contains(']'))
+            // A bracketed IPv6 literal keeps its brackets. Splitting the
+            // authority on the first colon yields "[", so http://[::1]:8200
+            // could never match - which made the "[::1]" entry above
+            // unreachable, and refused a legitimate local vault.
+            int mark = authority.StartsWith("[", StringComparison.Ordinal)
+                ? authority.IndexOf(']') + 1
+                : (authority + ":").IndexOf(':');
+
+            Match named = Regex.Match(
+                authority.Substring(mark), @"\A(?::(?:0*([1-9][0-9]{0,4}))?)?\z");
+            string digits = named.Groups[1].Value;
+            int port = "" == digits
+                ? ("https://" == scheme ? 443 : 80)
+                : int.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
+
+            // An opening bracket with no closing one is not an address at all,
+            // nor is a port that no client can dial.
+            if (!named.Success || 65535 < port)
             {
                 throw new SekretoError("sekreto: not a valid http(s) address: " + Safe(addr));
             }
 
-            if ("https://" == scheme)
-            {
-                return;
-            }
-
-            // A bracketed IPv6 literal keeps its brackets. Splitting the
-            // authority on the first colon yields "[", so http://[::1]:8200
-            // could never match - which made the "[::1]" entry below
-            // unreachable, and refused a legitimate local vault.
-            string host;
-            if (authority.StartsWith("[", StringComparison.Ordinal))
-            {
-                host = authority.Substring(0, authority.IndexOf(']') + 1);
-            }
-            else
-            {
-                int colon = authority.IndexOf(':');
-                host = -1 == colon ? authority : authority.Substring(0, colon);
-            }
-            host = host.ToLowerInvariant();
-
-            if ("localhost" == host || "127.0.0.1" == host || "::1" == host || "[::1]" == host)
-            {
-                return;
-            }
-
-            throw new SekretoError(
-                "sekreto: refusing to send a token in plaintext to " + Safe(addr) + " (use https)");
+            return (authority.Substring(0, mark).ToLowerInvariant(), port);
         }
     }
 

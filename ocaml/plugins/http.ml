@@ -64,30 +64,17 @@ let unreachable (url : string) (why : string) : 'a =
   fail ("sekreto: cannot reach " ^ bare url ^ ": " ^ why)
 
 let split (url : string) : target =
-  let rest, tls, defaultport =
-    if String.starts_with ~prefix:"https://" url then
-      (String.sub url 8 (String.length url - 8), true, 443)
-    else if String.starts_with ~prefix:"http://" url then
-      (String.sub url 7 (String.length url - 7), false, 80)
-    else fail ("sekreto: not an http url: " ^ bare url)
-  in
+  let hostpart, port = Provider.splitaddr (bare url) in
+  let tls = String.starts_with ~prefix:"https://" url in
 
-  let authority, path =
-    match String.index_opt rest '/' with
-    | Some at -> (String.sub rest 0 at, String.sub rest at (String.length rest - at))
-    | None -> (rest, "/")
-  in
-
-  (* rindex, so that an IPv6 literal's own colons are not mistaken for a
-     port separator when one is present. *)
-  let hostpart, port =
-    match String.rindex_opt authority ':' with
-    | Some at
-      when at + 1 < String.length authority
-           && not (String.ends_with ~suffix:"]" authority) ->
-      let text = String.sub authority (at + 1) (String.length authority - at - 1) in
-      (String.sub authority 0 at, match int_of_string_opt text with Some p -> p | None -> defaultport)
-    | _ -> (authority, defaultport)
+  let path =
+    let from = if tls then 8 else 7 in
+    let rest = List.hd (String.split_on_char '#' url) in
+    let rest = String.sub rest from (String.length rest - from) in
+    match splitfirst rest "/?" with
+    | Some at when '/' = rest.[at] -> String.sub rest at (String.length rest - at)
+    | Some at -> "/" ^ String.sub rest at (String.length rest - at)
+    | None -> "/"
   in
 
   let stripped =

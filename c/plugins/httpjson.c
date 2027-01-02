@@ -65,50 +65,19 @@ typedef struct {
 } target;
 
 static sek_err split(sek_pool *pool, const char *url, target *out) {
-  const char *rest;
-  const char *slash;
+  const char *path;
   char *authority;
-  const char *colon;
-  int defaultport;
+  sek_err err = sek_splitaddr(pool, sek_bareurl(pool, url), &authority, &out->port);
 
-  if (sek_has_prefix(url, "https://")) {
-    rest = url + 8;
-    out->tls = 1;
-    defaultport = 443;
-  } else if (sek_has_prefix(url, "http://")) {
-    rest = url + 7;
-    out->tls = 0;
-    defaultport = 80;
-  } else {
-    return sek_fmt(pool, "sekreto: not an http url: %s", sek_bareurl(pool, url));
+  if (NULL != err) {
+    return err;
   }
 
-  slash = strchr(rest, '/');
-  if (NULL == slash) {
-    authority = sek_strdup(pool, rest);
-    out->path = sek_strdup(pool, "/");
-  } else {
-    authority = sek_strndup(pool, rest, (size_t)(slash - rest));
-    out->path = sek_strdup(pool, slash);
-  }
+  out->tls = sek_has_prefix(url, "https://");
 
-  out->port = defaultport;
-
-  /* Searched from the RIGHT, so an IPv6 literal's own colons are not read
-   * as a port separator. */
-  colon = strrchr(authority, ':');
-  if (NULL != colon && '\0' != colon[1] && '\0' != authority[0] &&
-      ']' != authority[strlen(authority) - 1]) {
-    char *stop = NULL;
-    long port = strtol(colon + 1, &stop, 10);
-
-    if (NULL == stop || '\0' != *stop || 0 >= port || 65535 < port) {
-      return sek_fmt(pool, "sekreto: bad port: %s", sek_bareurl(pool, url));
-    }
-
-    out->port = (int)port;
-    authority = sek_strndup(pool, authority, (size_t)(colon - authority));
-  }
+  path = url + (out->tls ? 8 : 7);
+  path += strcspn(path, "/?#");
+  out->path = sek_fmt(pool, "%s%.*s", '/' == path[0] ? "" : "/", (int)strcspn(path, "#"), path);
 
   {
     size_t len = strlen(authority);

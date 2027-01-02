@@ -237,16 +237,29 @@ pub fn fetchjson(
         }
     }
 
+    const place = switch (try sekreto.addr.splitaddr(alloc, nakedurl(url))) {
+        .ok => |place| place,
+        .err => |message| return .{ .err = message },
+    };
+
     var client: std.http.Client = .{ .allocator = alloc, .io = io };
     defer client.deinit();
 
-    const uri = std.Uri.parse(url) catch {
+    // Parsed without its port, which std.Uri reads by a rule of its own.
+    const secure = std.mem.startsWith(u8, url, "https://");
+    const hostend = @as(usize, if (secure) 8 else 7) + place.host.len;
+    const pathstart = std.mem.indexOfAnyPos(u8, url, hostend, "/?#") orelse url.len;
+    const portless = try std.mem.concat(alloc, u8, &.{ url[0..hostend], url[pathstart..] });
+    defer alloc.free(portless);
+
+    var uri = std.Uri.parse(portless) catch {
         return .{ .err = try std.fmt.allocPrint(
             alloc,
-            "sekreto: cannot reach {s}: not a valid url",
+            "sekreto: not a valid http(s) address: {s}",
             .{nakedurl(url)},
         ) };
     };
+    uri.port = if (place.port == @as(u16, if (secure) 443 else 80)) null else place.port;
 
     var text: std.Io.Writer.Allocating = .init(alloc);
 

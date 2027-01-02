@@ -18,6 +18,7 @@
 #include <limits>
 #include <vector>
 
+#include "Providers.hpp"
 #include "Tls.hpp"
 
 namespace sekreto {
@@ -81,45 +82,20 @@ struct Target {
 
 Target split(const std::string& url) {
   Target out;
-  std::string rest;
 
-  if (0 == url.compare(0, 8, "https://")) {
-    out.tls = true;
-    out.defaultport = 443;
-    rest = url.substr(8);
-  } else if (0 == url.compare(0, 7, "http://")) {
-    out.tls = false;
-    out.defaultport = 80;
-    rest = url.substr(7);
-  } else {
-    throw SekretoError("sekreto: not an http url: " + bareurl(url));
-  }
+  std::pair<std::string, int> place = splitaddr(bareurl(url));
 
-  std::string authority = rest;
-  out.path = "/";
+  out.tls = 0 == url.compare(0, 8, "https://");
+  out.defaultport = out.tls ? 443 : 80;
+  out.port = place.second;
 
-  size_t at = rest.find('/');
-  if (std::string::npos != at) {
-    authority = rest.substr(0, at);
-    out.path = rest.substr(at);
-  }
+  size_t from = out.tls ? 8 : 7;
+  std::string rest = url.substr(from, url.find('#') - from);
+  size_t at = rest.find_first_of("/?");
+  out.path = (std::string::npos == at) ? "" : rest.substr(at);
+  if (out.path.empty() || '/' != out.path[0]) out.path = "/" + out.path;
 
-  out.port = out.defaultport;
-  std::string host = authority;
-
-  // A REVERSE search for the colon, so an IPv6 literal's own colons are
-  // not read as a port separator.
-  size_t colon = authority.rfind(':');
-  if (std::string::npos != colon && colon + 1 < authority.size() &&
-      ']' != authority[authority.size() - 1]) {
-    host = authority.substr(0, colon);
-    out.port = std::atoi(authority.c_str() + colon + 1);
-    if (0 >= out.port || 65535 < out.port) {
-      throw SekretoError("sekreto: bad port: " + bareurl(url));
-    }
-  }
-
-  std::string bare = host;
+  std::string bare = place.first;
   if (!bare.empty() && '[' == bare[0]) bare = bare.substr(1);
   if (!bare.empty() && ']' == bare[bare.size() - 1]) bare = bare.substr(0, bare.size() - 1);
 

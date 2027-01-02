@@ -10,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ..addr import splitaddr
 from ..sekreto import SekretoError, readjson
 
 
@@ -76,8 +77,14 @@ def fetchjson(method, url, headers, body=None, refuse=None):
     if refused is not None:
         raise refused
 
+    splitaddr(url.split('?')[0])
+
     data = None if body is None else body.encode('utf8')
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    except ValueError:
+        raise SekretoError(
+            'sekreto: not a valid http(s) address: ' + url.split('?')[0]) from None
 
     try:
         status, raw = _roundtrip(request)

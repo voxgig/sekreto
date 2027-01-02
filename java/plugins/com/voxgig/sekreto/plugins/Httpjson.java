@@ -7,6 +7,7 @@
 
 package com.voxgig.sekreto.plugins;
 
+import com.voxgig.sekreto.Addr;
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Refuse;
 import com.voxgig.sekreto.Sekreto.SekretoError;
@@ -86,9 +87,16 @@ public final class Httpjson {
       }
     }
 
-    HttpRequest.Builder builder = HttpRequest.newBuilder()
-        .uri(URI.create(url))
-        .timeout(Duration.ofSeconds(10))
+    Addr.splitaddr(url.split("\\?")[0]);
+
+    HttpRequest.Builder builder;
+    try {
+      builder = HttpRequest.newBuilder(URI.create(url));
+    } catch (IllegalArgumentException err) {
+      throw new SekretoError("sekreto: not a valid http(s) address: " + url.split("\\?")[0]);
+    }
+
+    builder.timeout(Duration.ofSeconds(10))
         .method(method, null == body
             ? HttpRequest.BodyPublishers.noBody()
             : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));

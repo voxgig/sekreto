@@ -73,6 +73,40 @@ public final class Addr {
    * rather than guessed at.
    */
   public static void checkaddr(String addr) {
+    String host = splitaddr(addr).host;
+
+    if (addr.startsWith("https://")) {
+      return;
+    }
+
+    if ("localhost".equals(host)
+        || "127.0.0.1".equals(host)
+        || "::1".equals(host)
+        || "[::1]".equals(host)) {
+      return;
+    }
+
+    throw new SekretoError(
+        "sekreto: refusing to send a token in plaintext to " + safeaddr(addr) + " (use https)");
+  }
+
+  /** Where an address leads: the host in lower case, brackets and all, and the port. */
+  public static final class Place {
+    public final String host;
+    public final int port;
+
+    Place(String host, int port) {
+      this.host = host;
+      this.port = port;
+    }
+  }
+
+  /**
+   * The host and the port of an address: the scheme's own port where it
+   * names none. Refuses all that `checkaddr` does but plaintext, for the
+   * metadata servers that are asked over http.
+   */
+  public static Place splitaddr(String addr) {
     String scheme;
     if (addr.startsWith("https://")) {
       scheme = "https://";
@@ -104,36 +138,28 @@ public final class Addr {
       throw new SekretoError("sekreto: refusing an address with embedded credentials: " + safeaddr(addr));
     }
 
-    // An opening bracket with no closing one is not an address at all.
-    if (authority.startsWith("[") && !authority.contains("]")) {
+    // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
+    // the first colon yields "[", so http://[::1]:8200 could never match -
+    // which made the "[::1]" entry above unreachable, and refused a
+    // legitimate local vault.
+    int mark =
+        authority.startsWith("[") ? authority.indexOf(']') + 1 : (authority + ":").indexOf(':');
+    String port = authority.substring(mark);
+
+    // An opening bracket with no closing one is not an address at all, nor is
+    // a port that no client can dial.
+    if (!port.matches("(?::(?:0*+[1-9][0-9]{0,4})?)?")) {
       throw new SekretoError("sekreto: not a valid http(s) address: " + safeaddr(addr));
     }
 
-    if ("https://".equals(scheme)) {
-      return;
+    int number = "https://".equals(scheme) ? 443 : 80;
+    if (1 < port.length()) {
+      number = Integer.parseInt(port.substring(1));
+    }
+    if (65535 < number) {
+      throw new SekretoError("sekreto: not a valid http(s) address: " + safeaddr(addr));
     }
 
-    // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
-    // the first colon yields "[", so http://[::1]:8200 could never match -
-    // which made the "[::1]" entry below unreachable, and refused a
-    // legitimate local vault.
-    String host;
-    if (authority.startsWith("[")) {
-      host = authority.substring(0, authority.indexOf("]") + 1);
-    } else {
-      int colon = authority.indexOf(':');
-      host = -1 == colon ? authority : authority.substring(0, colon);
-    }
-    host = host.toLowerCase(java.util.Locale.ROOT);
-
-    if ("localhost".equals(host)
-        || "127.0.0.1".equals(host)
-        || "::1".equals(host)
-        || "[::1]".equals(host)) {
-      return;
-    }
-
-    throw new SekretoError(
-        "sekreto: refusing to send a token in plaintext to " + safeaddr(addr) + " (use https)");
+    return new Place(authority.substring(0, mark).toLowerCase(java.util.Locale.ROOT), number);
   }
 }

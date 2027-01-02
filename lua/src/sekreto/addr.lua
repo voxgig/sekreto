@@ -57,6 +57,26 @@ end
 --- convenience. Loopback stays allowed: that is `vault server -dev`,
 --- `boru vault serve`, and this repository's own test harness.
 function M.checkaddr(addr)
+  local host = M.splitaddr(addr)
+
+  if 'https://' == addr:sub(1, 8) then
+    return
+  end
+
+  -- Four literals, and nothing is normalised: `0177.0.0.1`, `2130706433`,
+  -- `127.0.0.2` and `[::ffff:127.0.0.1]` are all refused.
+  if 'localhost' == host or '127.0.0.1' == host or '::1' == host or '[::1]' == host then
+    return
+  end
+
+  err.fail('sekreto: refusing to send a token in plaintext to ' ..
+    M.safeaddr(addr) .. ' (use https)')
+end
+
+--- The host in lower case, brackets and all, and the port: the scheme's
+--- own where the address names none. Refuses all that `checkaddr` does but
+--- plaintext, for the metadata servers that are asked over http.
+function M.splitaddr(addr)
   local scheme
 
   if 'https://' == addr:sub(1, 8) then
@@ -82,34 +102,29 @@ function M.checkaddr(addr)
     err.fail('sekreto: refusing an address with embedded credentials: ' .. M.safeaddr(addr))
   end
 
-  -- An opening bracket with no closing one is not an address at all.
-  if '[' == authority:sub(1, 1) and nil == authority:find(']', 1, true) then
+  -- A bracketed IPv6 literal keeps its brackets: splitting the authority
+  -- on the first colon would yield '[', which could never match.
+  local mark
+  if '[' == authority:sub(1, 1) then
+    mark = authority:find(']', 1, true) or 0
+  else
+    mark = (authority .. ':'):find(':', 1, true) - 1
+  end
+  local host, port = authority:sub(1, mark), authority:sub(mark + 1)
+
+  local number = 'https://' == scheme and 443 or 80
+  if '' ~= port and ':' ~= port then
+    local digits = port:match('^:0*([0-9]*)$')
+    number = digits and 5 >= #digits and tonumber(digits) or 0
+  end
+
+  -- An opening bracket with no closing one is not an address at all, nor
+  -- is a port that no client can dial.
+  if 1 > number or 65535 < number then
     err.fail('sekreto: not a valid http(s) address: ' .. M.safeaddr(addr))
   end
 
-  if 'https://' == scheme then
-    return
-  end
-
-  -- A bracketed IPv6 literal keeps its brackets: splitting the authority
-  -- on the first colon would yield '[', which could never match.
-  local host
-  if '[' == authority:sub(1, 1) then
-    host = authority:sub(1, authority:find(']', 1, true))
-  else
-    local colon = authority:find(':', 1, true)
-    host = colon and authority:sub(1, colon - 1) or authority
-  end
-  host = lowerascii(host)
-
-  -- Four literals, and nothing is normalised: `0177.0.0.1`, `2130706433`,
-  -- `127.0.0.2` and `[::ffff:127.0.0.1]` are all refused.
-  if 'localhost' == host or '127.0.0.1' == host or '::1' == host or '[::1]' == host then
-    return
-  end
-
-  err.fail('sekreto: refusing to send a token in plaintext to ' ..
-    M.safeaddr(addr) .. ' (use https)')
+  return lowerascii(host), number
 end
 
 --- A URL without its query string, for a message that must not leak one.

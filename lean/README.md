@@ -242,7 +242,7 @@ make vaulttest                             # all of it
 | `src/Sekreto/Provider.lean` | `Provider`, `ProviderSpec`, `providerplugin` |
 | `src/Sekreto/Builtin.lean` | the four built-in kinds |
 | `src/Sekreto/Json.lean` | the JSON value model, reader and writer |
-| `src/Sekreto/Addr.lean` | `checkaddr` and `safeaddr` |
+| `src/Sekreto/Addr.lean` | `checkaddr`, `splitaddr` and `safeaddr` |
 | `src/Sekreto/Text.lean` | the string helpers Lean's standard library lacks |
 | `plugins/SekretoPlugins.lean` | `allplugins`, the whole set in one import |
 | `plugins/SekretoPlugins/Httpjson.lean` | `fetchjson`, base64, escaping, renewal |

@@ -34,72 +34,35 @@ M.MAXBODY = 8 * 1024 * 1024
 
 --- Split a URL into the pieces a request needs.
 ---
---- IPv6 is why the port is found by searching BACKWARDS for `:`: a
---- literal's own colons would otherwise be read as one. The BARE host
---- (brackets stripped) is what is dialled and what the certificate is
---- checked against; the BRACKETED form is what goes in `Host:`.
+--- The BARE host (brackets stripped) is what is dialled and what the
+--- certificate is checked against; the BRACKETED form is what goes in
+--- `Host:`.
 function M.split(url)
-  local scheme, rest
+  local host, port = addr.splitaddr(addr.bare(url))
 
-  if 'https://' == url:sub(1, 8) then
-    scheme, rest = 'https', url:sub(9)
-  elseif 'http://' == url:sub(1, 7) then
-    scheme, rest = 'http', url:sub(8)
-  else
-    err.fail('sekreto: not an http(s) address: ' .. addr.safeaddr(url))
-  end
-
+  local tls = 'https://' == url:sub(1, 8)
+  local rest = url:sub(tls and 9 or 8)
   local stop = rest:find('[/?#]')
-  local authority = stop and rest:sub(1, stop - 1) or rest
   local target = stop and rest:sub(stop) or '/'
 
   if '?' == target:sub(1, 1) or '#' == target:sub(1, 1) then
     target = '/' .. target
   end
 
-  local host = authority
-  local port = ('https' == scheme) and 443 or 80
-  local explicit = false
-
-  if '[' == authority:sub(1, 1) then
-    local close = authority:find(']', 1, true)
-    if nil == close then
-      err.fail('sekreto: not a valid http(s) address: ' .. addr.safeaddr(url))
-    end
-    host = authority:sub(2, close - 1)
-    local after = authority:sub(close + 1)
-    if ':' == after:sub(1, 1) then
-      port = tonumber(after:sub(2)) or port
-      explicit = true
-    end
-  else
-    local colon = authority:match('.*()%:')
-    if nil ~= colon then
-      local maybe = tonumber(authority:sub(colon + 1))
-      if nil ~= maybe then
-        host = authority:sub(1, colon - 1)
-        port = maybe
-        explicit = true
-      end
-    end
-  end
-
   -- A default port stays implicit in `Host:`. A SigV4 signature covers
   -- the host header, and `Host: x:443` is not what was signed.
-  local hostheader = authority
-  if explicit and (('https' == scheme and 443 == port) or
-    ('http' == scheme and 80 == port))
-  then
-    hostheader = ('[' == authority:sub(1, 1)) and ('[' .. host .. ']') or host
+  local hostheader = host
+  if port ~= (tls and 443 or 80) then
+    hostheader = host .. ':' .. port
   end
 
   return {
-    scheme = scheme,
-    host = host,
+    scheme = tls and 'https' or 'http',
+    host = host:match('^%[(.*)%]$') or host,
     port = port,
     hostheader = hostheader,
     target = target,
-    tls = 'https' == scheme,
+    tls = tls,
   }
 end
 

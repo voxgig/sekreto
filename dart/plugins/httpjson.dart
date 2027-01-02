@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../src/addr.dart';
 import '../src/json.dart';
 import '../src/providers.dart';
 import '../src/sekreto.dart';
@@ -232,7 +233,14 @@ Future<(int, String)> _roundtrip(
   Map<String, String> headers,
   String? body,
 ) async {
-  final request = await http().openUrl(method, Uri.parse(url));
+  final Uri target;
+  try {
+    target = Uri.parse(url);
+  } on FormatException {
+    throw SekretoError('sekreto: not a valid http(s) address: ${bare(url)}');
+  }
+
+  final request = await http().openUrl(method, target);
 
   request.followRedirects = false;
 
@@ -282,6 +290,7 @@ Future<Answer> fetchjson(
   if (null != refused) {
     throw refused;
   }
+  splitaddr(bare(url));
   return _fetchjson(method, url, headers, body);
 }
 

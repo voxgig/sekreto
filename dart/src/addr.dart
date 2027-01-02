@@ -70,6 +70,31 @@ String safeaddr(String addr) {
 /// host literally, so a numeric form no parser here agrees on is refused
 /// rather than guessed at.
 void checkaddr(String addr) {
+  final host = splitaddr(addr).host;
+
+  if (addr.startsWith('https://')) {
+    return;
+  }
+
+  // Literal, and exactly four. Nothing is normalised: `0177.0.0.1`,
+  // `2130706433` and `[::ffff:127.0.0.1]` are loopback to some resolvers and
+  // not to others, and a check that has to guess is not a check.
+  if ('localhost' != host &&
+      '127.0.0.1' != host &&
+      '::1' != host &&
+      '[::1]' != host) {
+    throw SekretoError(
+      'sekreto: refusing to send a token in plaintext to ${safeaddr(addr)} (use https)',
+    );
+  }
+}
+
+final RegExp _port = RegExp(r'^(?::(?:0*([1-9][0-9]{0,4}))?)?$');
+
+/// The host in lower case, brackets and all, and the port: the scheme's own
+/// where the address names none. Refuses all that [checkaddr] does but
+/// plaintext, for the metadata servers that are asked over http.
+({String host, int port}) splitaddr(String addr) {
   final String scheme;
 
   if (addr.startsWith('https://')) {
@@ -97,39 +122,25 @@ void checkaddr(String addr) {
     );
   }
 
-  // An opening bracket with no closing one is not an address at all.
-  if (authority.startsWith('[') && !authority.contains(']')) {
+  // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
+  // the first colon yields '[', so `http://[::1]:8200` could never match -
+  // which would make the '[::1]' entry above unreachable, and refuse a
+  // legitimate local vault.
+  final mark = authority.startsWith('[')
+      ? authority.indexOf(']') + 1
+      : '$authority:'.indexOf(':');
+
+  final named = _port.firstMatch(authority.substring(mark));
+  final port =
+      int.parse(named?.group(1) ?? ('https://' == scheme ? '443' : '80'));
+
+  // An opening bracket with no closing one is not an address at all, nor is
+  // a port that no client can dial.
+  if (null == named || 65535 < port) {
     throw SekretoError(
       'sekreto: not a valid http(s) address: ${safeaddr(addr)}',
     );
   }
 
-  if ('https://' == scheme) {
-    return;
-  }
-
-  // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
-  // the first colon yields '[', so `http://[::1]:8200` could never match -
-  // which would make the '[::1]' entry below unreachable, and refuse a
-  // legitimate local vault.
-  final String host;
-  if (authority.startsWith('[')) {
-    host = authority.substring(0, authority.indexOf(']') + 1).toLowerCase();
-  } else {
-    final colon = authority.indexOf(':');
-    host = (-1 == colon ? authority : authority.substring(0, colon))
-        .toLowerCase();
-  }
-
-  // Literal, and exactly four. Nothing is normalised: `0177.0.0.1`,
-  // `2130706433` and `[::ffff:127.0.0.1]` are loopback to some resolvers and
-  // not to others, and a check that has to guess is not a check.
-  if ('localhost' != host &&
-      '127.0.0.1' != host &&
-      '::1' != host &&
-      '[::1]' != host) {
-    throw SekretoError(
-      'sekreto: refusing to send a token in plaintext to ${safeaddr(addr)} (use https)',
-    );
-  }
+  return (host: authority.substring(0, mark).toLowerCase(), port: port);
 }

@@ -25,9 +25,10 @@ import Bytes (utf8decode, utf8encode)
 import Control.Exception (finally, throwIO)
 import qualified Data.ByteString as B
 import Data.Char (chr, isSpace, toLower)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import Numeric (readHex)
 import Provider (SekretoError (..))
+import Providers (splitaddr)
 import Tls (Conn (..), dial, havetls)
 
 -- | What a vault answered: the status code and the raw body.
@@ -68,50 +69,25 @@ data Target = Target
     tgttls :: Bool
   }
 
-split :: String -> Either String Target
-split url
-  | "http://" `isPrefixOf` url = shape (drop 7 url) False 80
-  | "https://" `isPrefixOf` url = shape (drop 8 url) True 443
-  | otherwise = Left ("sekreto: not an http url: " ++ nakedurl url)
-  where
-    shape rest usetls defaultport =
-      case portof of
-        Nothing -> Left ("sekreto: bad port: " ++ nakedurl url)
-        Just port ->
-          Right
-            Target
-              { tgthost = bare,
-                -- Re-bracketed only if it really is an IPv6 literal.
-                tgtauthority = if elem ':' bare then "[" ++ bare ++ "]" else bare,
-                tgtport = port,
-                tgtpath = path,
-                tgttls = usetls
-              }
-      where
-        (authority, path) = case break ('/' ==) rest of
-          (front, []) -> (front, "/")
-          (front, tail') -> (front, tail')
+split :: String -> IO Target
+split url = do
+  (host, port) <- splitaddr (nakedurl url)
 
-        -- The port is found by a search for the LAST colon, so that an
-        -- IPv6 literal's own colons are not read as a separator; a
-        -- bracketed literal with no port has none at all.
-        (hostraw, portraw)
-          | "]" `isSuffixOf` authority = (authority, "")
-          | otherwise = case lastcolon authority of
-              Nothing -> (authority, "")
-              Just at -> (take at authority, drop (at + 1) authority)
+  let usetls = "https://" `isPrefixOf` url
+      rest = takeWhile ('#' /=) (drop (if usetls then 8 else 7) url)
+      bare = filter (\head -> '[' /= head && ']' /= head) host
 
-        bare = filter (\head -> '[' /= head && ']' /= head) hostraw
-
-        portof
-          | null portraw = Just defaultport
-          | otherwise = case reads portraw :: [(Int, String)] of
-              [(port, "")] -> Just port
-              _ -> Nothing
-
-    lastcolon body = case [at | (at, head) <- zip [0 ..] body, ':' == head] of
-      [] -> Nothing
-      found -> Just (last found)
+  pure
+    Target
+      { tgthost = bare,
+        -- Re-bracketed only if it really is an IPv6 literal.
+        tgtauthority = if elem ':' bare then "[" ++ bare ++ "]" else bare,
+        tgtport = port,
+        tgtpath = case dropWhile (\head -> not (elem head "/?")) rest of
+          path@('/' : _) -> path
+          path -> '/' : path,
+        tgttls = usetls
+      }
 
 -- | One HTTP exchange: any method, a set of headers, an optional body.
 --
@@ -121,9 +97,7 @@ split url
 -- could not answer must never read as a store that answered "no".
 request :: String -> String -> [(String, String)] -> Maybe String -> IO Response
 request method url headers body = do
-  target <- case split url of
-    Left why -> throwIO (SekretoError why)
-    Right found -> pure found
+  target <- split url
 
   -- A build with no TLS backend must say so loudly. Reaching a plaintext
   -- loopback mock and silently reaching nowhere over https is the one

@@ -61,6 +61,39 @@ pub fn safeaddr(alloc: Allocator, addr: []const u8) Allocator.Error![]const u8 {
 /// host literally, so a numeric form no parser here agrees on is refused
 /// rather than guessed at.
 pub fn checkaddr(alloc: Allocator, addr: []const u8) Allocator.Error!Answer(void) {
+    const place = switch (try splitaddr(alloc, addr)) {
+        .ok => |place| place,
+        .err => |message| return .{ .err = message },
+    };
+
+    if (std.mem.startsWith(u8, addr, "https://")) {
+        return .{ .ok = {} };
+    }
+
+    for ([_][]const u8{ "localhost", "127.0.0.1", "::1", "[::1]" }) |allowed| {
+        if (std.ascii.eqlIgnoreCase(allowed, place.host)) {
+            return .{ .ok = {} };
+        }
+    }
+
+    const shown = try safeaddr(alloc, addr);
+    defer alloc.free(shown);
+
+    return .{ .err = try sekreto.fail(
+        alloc,
+        "sekreto: refusing to send a token in plaintext to {s} (use https)",
+        .{shown},
+    ) };
+}
+
+/// Where an address leads. The host is a slice of the address, in the case
+/// it was written in, and keeps its brackets.
+pub const Place = struct { host: []const u8, port: u16 };
+
+/// The host and the port of an address: the scheme's own port where it names
+/// none. Refuses all that `checkaddr` does but plaintext, for the metadata
+/// servers that are asked over http.
+pub fn splitaddr(alloc: Allocator, addr: []const u8) Allocator.Error!Answer(Place) {
     const scheme = if (std.mem.startsWith(u8, addr, "https://"))
         "https://"
     else if (std.mem.startsWith(u8, addr, "http://"))
@@ -99,47 +132,36 @@ pub fn checkaddr(alloc: Allocator, addr: []const u8) Allocator.Error!Answer(void
         ) };
     }
 
-    // An opening bracket with no closing one is not an address at all.
-    if (0 != authority.len and '[' == authority[0] and
-        null == std.mem.indexOfScalar(u8, authority, ']'))
-    {
-        return .{ .err = try sekreto.fail(
-            alloc,
-            "sekreto: not a valid http(s) address: {s}",
-            .{shown},
-        ) };
-    }
-
-    if (std.mem.eql(u8, "https://", scheme)) {
-        return .{ .ok = {} };
-    }
-
     // A bracketed IPv6 literal keeps its brackets. Splitting the authority on
     // the first colon yields `[`, so `http://[::1]:8200` could never match -
-    // which made the `[::1]` entry below unreachable, and refused a
+    // which made the `[::1]` entry above unreachable, and refused a
     // legitimate local vault.
-    const raw = if (0 != authority.len and '[' == authority[0]) blk: {
-        // The closing bracket is known to be there: the check above returned
-        // for an authority that opens one without closing it.
-        const close = std.mem.indexOfScalar(u8, authority, ']') orelse authority.len - 1;
-        break :blk authority[0 .. close + 1];
-    } else blk: {
-        const colon = std.mem.indexOfScalar(u8, authority, ':') orelse authority.len;
-        break :blk authority[0..colon];
-    };
+    const mark = if (std.mem.startsWith(u8, authority, "["))
+        (if (std.mem.indexOfScalar(u8, authority, ']')) |close| close + 1 else 0)
+    else
+        std.mem.indexOfScalar(u8, authority, ':') orelse authority.len;
 
-    const host = try std.ascii.allocLowerString(alloc, raw);
-    defer alloc.free(host);
-
-    for ([_][]const u8{ "localhost", "127.0.0.1", "::1", "[::1]" }) |allowed| {
-        if (std.mem.eql(u8, allowed, host)) {
-            return .{ .ok = {} };
-        }
-    }
-
-    return .{ .err = try sekreto.fail(
+    // An opening bracket with no closing one is not an address at all, nor is
+    // a port that no client can dial.
+    const own: u16 = if (std.mem.eql(u8, "https://", scheme)) 443 else 80;
+    const port = portof(authority[mark..], own) orelse return .{ .err = try sekreto.fail(
         alloc,
-        "sekreto: refusing to send a token in plaintext to {s} (use https)",
+        "sekreto: not a valid http(s) address: {s}",
         .{shown},
     ) };
+
+    return .{ .ok = .{ .host = authority[0..mark], .port = port } };
+}
+
+/// `parseInt` alone would take a sign and underscores.
+fn portof(text: []const u8, own: u16) ?u16 {
+    if (0 == text.len or std.mem.eql(u8, ":", text)) return own;
+    if (':' != text[0]) return null;
+
+    for (text[1..]) |ch| {
+        if (!std.ascii.isDigit(ch)) return null;
+    }
+
+    const port = std.fmt.parseInt(u16, text[1..], 10) catch return null;
+    return if (0 == port) null else port;
 }

@@ -180,6 +180,22 @@ object Providers:
     * is refused rather than guessed at.
     */
   def checkaddr(addr: String): Unit =
+    val (host, _) = splitaddr(addr)
+
+    if !addr.startsWith("https://")
+      && "localhost" != host && "127.0.0.1" != host && "::1" != host && "[::1]" != host
+    then
+      throw SekretoError(
+        s"sekreto: refusing to send a token in plaintext to ${safeaddr(addr)} (use https)",
+      )
+
+  private val PORT = "(?::(?:0*+([1-9][0-9]{0,4}))?)?".r
+
+  /** The host in lower case, brackets and all, and the port: the scheme's own
+    * where the address names none. Refuses all that `checkaddr` does but
+    * plaintext, for the metadata servers that are asked over http.
+    */
+  def splitaddr(addr: String): (String, Int) =
     val scheme =
       if addr.startsWith("https://") then "https://"
       else if addr.startsWith("http://") then "http://"
@@ -201,23 +217,23 @@ object Providers:
         s"sekreto: refusing an address with embedded credentials: ${safeaddr(addr)}",
       )
 
-    // An opening bracket with no closing one is not an address at all.
-    if authority.startsWith("[") && !authority.contains("]") then
-      throw SekretoError(s"sekreto: not a valid http(s) address: ${safeaddr(addr)}")
+    // A bracketed IPv6 literal keeps its brackets. Splitting the authority
+    // on the first colon yields '[', so `http://[::1]:8200` could never
+    // match - which made the '[::1]' entry above unreachable, and refused
+    // a legitimate local vault.
+    val mark =
+      if authority.startsWith("[") then authority.indexOf("]") + 1
+      else (authority + ":").indexOf(":")
 
-    if "https://" != scheme then
-      // A bracketed IPv6 literal keeps its brackets. Splitting the authority
-      // on the first colon yields '[', so `http://[::1]:8200` could never
-      // match - which made the '[::1]' entry below unreachable, and refused
-      // a legitimate local vault.
-      val host =
-        (if authority.startsWith("[") then authority.substring(0, authority.indexOf("]") + 1)
-         else authority.takeWhile(_ != ':')).toLowerCase(Locale.ROOT)
+    // An opening bracket with no closing one is not an address at all, nor
+    // is a port that no client can dial.
+    val port = authority.substring(mark) match
+      case PORT(null)                            => if "https://" == scheme then 443 else 80
+      case PORT(digits) if 65535 >= digits.toInt => digits.toInt
+      case _ =>
+        throw SekretoError(s"sekreto: not a valid http(s) address: ${safeaddr(addr)}")
 
-      if "localhost" != host && "127.0.0.1" != host && "::1" != host && "[::1]" != host then
-        throw SekretoError(
-          s"sekreto: refusing to send a token in plaintext to ${safeaddr(addr)} (use https)",
-        )
+    (authority.substring(0, mark).toLowerCase(Locale.ROOT), port)
 
   /** Environment variables: `api.token` from `API_TOKEN`. */
   class Env(prefix: Option[String] = None, source: Option[Map[String, String]] = None)

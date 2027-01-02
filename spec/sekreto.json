@@ -397,6 +397,19 @@
             }
           },
           {
+            "err": "sekreto: refusing an address with embedded credentials: https://[redacted]@́vault.example.com",
+            "in": {
+              "chain": [
+                {
+                  "addr": "https://user:pass@́vault.example.com",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
             "err": "unsupported kv version",
             "in": {
               "chain": [
@@ -465,6 +478,409 @@
               ],
               "name": "api.token",
               "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: https://vault.example.com:80abc",
+            "in": {
+              "chain": [
+                {
+                  "addr": "https://vault.example.com:80abc",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80abc",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80abc",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80.5",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80.5",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:0x50",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:0x50",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:+80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:+80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1: 80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1: 80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80 ",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80 ",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80\n/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80\n/",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:1e3",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1e3",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80_80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80_80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:-1",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:-1",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:80:80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:80:80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:８２００",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:８２００",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:0",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:0",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:00",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:00",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:65536",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:65536",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:84136",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:84136",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:4294985896",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:4294985896",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:18446744073709570216",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:18446744073709570216",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://127.0.0.1:1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://[::1]80",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://[::1]80",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://[::1]:80abc",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://[::1]:80abc",
+                  "kind": "hashicorp"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:08200",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008200",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://127.0.0.1:65535",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "unsupported kv version",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://[::1]:",
+                  "kind": "hashicorp",
+                  "kv": 3,
+                  "token": "t"
+                }
+              ],
+              "name": "api.token",
+              "store": "hashicorp"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://169.254.169.254:0x50/",
+            "in": {
+              "chain": [
+                {
+                  "kind": "gcpsecrets",
+                  "metadataaddr": "http://169.254.169.254:0x50",
+                  "project": "p"
+                }
+              ],
+              "name": "api.token",
+              "store": "gcpsecrets"
+            }
+          },
+          {
+            "err": "sekreto: refusing an address with embedded credentials: http://[redacted]@169.254.169.254/",
+            "in": {
+              "chain": [
+                {
+                  "kind": "gcpsecrets",
+                  "metadataaddr": "http://user:pass@169.254.169.254",
+                  "project": "p"
+                }
+              ],
+              "name": "api.token",
+              "store": "gcpsecrets"
+            }
+          },
+          {
+            "err": "sekreto: not a valid http(s) address: http://169.254.169.254:84136/",
+            "in": {
+              "chain": [
+                {
+                  "imdsaddr": "http://169.254.169.254:84136",
+                  "kind": "azuresecrets",
+                  "vault": "https://v.example.com"
+                }
+              ],
+              "name": "api.token",
+              "store": "azuresecrets"
             }
           },
           {

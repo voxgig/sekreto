@@ -18,6 +18,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Provider.hpp"
@@ -49,6 +50,11 @@ std::string safeaddr(const std::string& addr);
 /// be configured, it opens nothing itself, and a plugin that carried its
 /// own copy would be a second opinion about what is safe.
 void checkaddr(const std::string& addr);
+
+/// The host in lower case, brackets and all, and the port: the scheme's own
+/// where the address names none. Refuses all that `checkaddr` does but
+/// plaintext, for the metadata servers that are asked over http.
+std::pair<std::string, int> splitaddr(const std::string& addr);
 
 // ----------------------------------------------------------- the helpers
 //

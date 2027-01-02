@@ -14,8 +14,11 @@ declare(strict_types=1);
 namespace Voxgig\Sekreto\Plugins;
 
 require_once __DIR__ . '/../src/Sekreto.php';
+require_once __DIR__ . '/../src/Addr.php';
 
 use Voxgig\Sekreto\SekretoError;
+
+use function Voxgig\Sekreto\splitaddr;
 
 /**
  * JavaScript's white space, which Number() trims, as the bytes of its UTF-8
@@ -143,6 +146,12 @@ function fetchjson(
         throw $refused;
     }
 
+    // Put together again, as PHP takes no port with zeros in front of it.
+    [$host, $port] = splitaddr(explode('?', $url)[0]);
+    $scheme = substr($url, 0, strpos($url, '://') + 3);
+    $path = substr($url, strlen($scheme) + strcspn($url, '/?#', strlen($scheme)));
+    $dialled = $scheme . $host . ':' . $port . $path;
+
     $options = [
         'method' => $method,
         'header' => implode("\r\n", $headers),
@@ -162,7 +171,7 @@ function fetchjson(
     // maxlen + 1: an endless body would otherwise be accumulated in memory
     // until the deadline, which on a loopback or datacentre link is
     // gigabytes. One byte over the bound is enough to know it was exceeded.
-    $text = @file_get_contents($url, false, $context, 0, HTTP_MAXBODY + 1);
+    $text = @file_get_contents($dialled, false, $context, 0, HTTP_MAXBODY + 1);
 
     if (false === $text) {
         throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0]);

@@ -130,9 +130,15 @@ private[plugins] def fetchjson(
 ): Answer =
   refuse.flatMap(_(method, url)).foreach(refused => throw refused)
 
-  val builder = HttpRequest
-    .newBuilder()
-    .uri(URI.create(url))
+  Providers.splitaddr(bare(url))
+
+  val builder =
+    try HttpRequest.newBuilder(URI.create(url))
+    catch
+      case _: IllegalArgumentException =>
+        throw SekretoError(s"sekreto: not a valid http(s) address: ${bare(url)}")
+
+  builder
     .timeout(TIMEOUT)
     .method(
       method,

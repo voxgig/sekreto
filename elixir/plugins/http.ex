@@ -36,6 +36,7 @@ defmodule Sekreto.Plugins.Http do
   """
 
   alias Sekreto.Error
+  alias Sekreto.Providers
 
   # How long any single vault round-trip may take before the store is
   # treated as unreachable. Ports carry the same bound, and it covers the
@@ -212,10 +213,13 @@ defmodule Sekreto.Plugins.Http do
   def fetch(method, url, headers \\ [], body \\ nil) do
     deadline = now() + @timeout
 
-    {scheme, authority, rawpath, rawquery} = urlparts(url)
+    {scheme, _authority, rawpath, rawquery} = urlparts(url)
     tls = "https://" == scheme
 
-    {host, port} = hostport(authority, tls)
+    # The bare host - brackets stripped - is what is dialled and what the
+    # certificate is checked against.
+    {host, port} = Providers.splitaddr(bare(url))
+    host = host |> String.trim_leading("[") |> String.trim_trailing("]")
 
     path = if "" == rawpath, do: "/", else: rawpath
     target = if "" == rawquery, do: path, else: path <> "?" <> rawquery
@@ -266,53 +270,6 @@ defmodule Sekreto.Plugins.Http do
   defp reason(why) when is_binary(why), do: why
   defp reason(why) when is_atom(why), do: to_string(:inet.format_error(why))
   defp reason(why), do: inspect(why)
-
-  # The authority, split by hand. The port is found by a REVERSE search for
-  # `:` so that an IPv6 literal's own colons are not read as one; the bare
-  # host - brackets stripped - is what is dialled and what the certificate
-  # is checked against.
-  defp hostport(authority, tls) do
-    authority =
-      case String.split(authority, "@") do
-        [only] -> only
-        many -> List.last(many)
-      end
-
-    {host, port} =
-      if String.starts_with?(authority, "[") do
-        case :binary.match(authority, "]") do
-          {at, _len} ->
-            {binary_part(authority, 1, at - 1),
-             binary_part(authority, at + 1, byte_size(authority) - at - 1)}
-
-          :nomatch ->
-            {authority, ""}
-        end
-      else
-        case :binary.matches(authority, ":") do
-          [] ->
-            {authority, ""}
-
-          found ->
-            {at, _len} = List.last(found)
-            {binary_part(authority, 0, at), binary_part(authority, at, byte_size(authority) - at)}
-        end
-      end
-
-    number =
-      case port do
-        ":" <> digits ->
-          case Integer.parse(digits) do
-            {value, ""} -> value
-            _other -> if tls, do: 443, else: 80
-          end
-
-        _other ->
-          if tls, do: 443, else: 80
-      end
-
-    {host, number}
-  end
 
   defp connect(url, host, port, false, deadline) do
     opts = [:binary, active: false, packet: :raw, nodelay: true]

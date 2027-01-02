@@ -72,6 +72,20 @@ std::string safeaddr(const std::string& addr) {
 }
 
 void checkaddr(const std::string& addr) {
+  std::string host = splitaddr(addr).first;
+
+  if (0 == addr.compare(0, 8, "https://")) return;
+
+  // Literal, and exactly these four. Nothing is normalised: `0177.0.0.1`,
+  // `2130706433` and `[::ffff:127.0.0.1]` are all refused, because no two
+  // URL parsers agree on what they mean.
+  if ("localhost" != host && "127.0.0.1" != host && "::1" != host && "[::1]" != host) {
+    throw SekretoError("sekreto: refusing to send a token in plaintext to " + safeaddr(addr) +
+                       " (use https)");
+  }
+}
+
+std::pair<std::string, int> splitaddr(const std::string& addr) {
   std::string scheme;
 
   // Literal and case-sensitive: `HTTP://localhost` is refused rather than
@@ -103,36 +117,33 @@ void checkaddr(const std::string& addr) {
                        safeaddr(addr));
   }
 
-  // An opening bracket with no closing one is not an address at all.
-  if (!authority.empty() && '[' == authority[0] &&
-      std::string::npos == authority.find(']')) {
+  // A bracketed IPv6 literal keeps its brackets. Splitting the authority
+  // on the first colon yields '[', so `http://[::1]:8200` could never
+  // match the allowlist above, and a legitimate local vault was refused.
+  size_t mark = (authority + ":").find(':');
+  if (!authority.empty() && '[' == authority[0]) {
+    size_t close = authority.find(']');
+    mark = (std::string::npos == close) ? 0 : close + 1;
+  }
+
+  std::string port = authority.substr(mark);
+  int number = ("https://" == scheme) ? 443 : 80;
+
+  if (1 < port.size()) {
+    size_t from = port.find_first_not_of('0', 1);
+    std::string digits = (std::string::npos == from) ? "" : port.substr(from);
+    bool isnumber =
+        5 >= digits.size() && std::string::npos == digits.find_first_not_of("0123456789");
+    number = isnumber ? std::atoi(digits.c_str()) : 0;
+  }
+
+  // An opening bracket with no closing one is not an address at all, nor
+  // is a port that no client can dial.
+  if ((!port.empty() && ':' != port[0]) || 1 > number || 65535 < number) {
     throw SekretoError("sekreto: not a valid http(s) address: " + safeaddr(addr));
   }
 
-  if ("https://" == scheme) return;
-
-  // A bracketed IPv6 literal keeps its brackets. Splitting the authority
-  // on the first colon yields '[', so `http://[::1]:8200` could never
-  // match the allowlist below, and a legitimate local vault was refused.
-  std::string host = authority;
-
-  if (!authority.empty() && '[' == authority[0]) {
-    size_t close = authority.find(']');
-    if (std::string::npos != close) host = authority.substr(0, close + 1);
-  } else {
-    size_t colon = authority.find(':');
-    if (std::string::npos != colon) host = authority.substr(0, colon);
-  }
-
-  host = asciilower(host);
-
-  // Literal, and exactly these four. Nothing is normalised: `0177.0.0.1`,
-  // `2130706433` and `[::ffff:127.0.0.1]` are all refused, because no two
-  // URL parsers agree on what they mean.
-  if ("localhost" != host && "127.0.0.1" != host && "::1" != host && "[::1]" != host) {
-    throw SekretoError("sekreto: refusing to send a token in plaintext to " + safeaddr(addr) +
-                       " (use https)");
-  }
+  return {asciilower(authority.substr(0, mark)), number};
 }
 
 // -------------------------------------------------------------- file reads

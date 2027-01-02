@@ -15,12 +15,14 @@
 
 (ns voxgig.sekreto.plugins.httpjson
   (:require [clojure.string :as string]
+            [voxgig.sekreto.addr :as addr]
             [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json])
   (:import [java.io ByteArrayOutputStream IOException]
            [java.net URI]
            [java.net.http HttpClient HttpClient$Redirect HttpClient$Version
-            HttpRequest HttpRequest$BodyPublishers HttpResponse HttpResponse$BodyHandlers]
+            HttpRequest HttpRequest$BodyPublishers HttpRequest$Builder
+            HttpResponse HttpResponse$BodyHandlers]
            [java.nio.charset StandardCharsets]
            [java.time Duration]))
 
@@ -135,13 +137,19 @@
   ([method url headers body refuse]
    (when-let [refused (when refuse (refuse method url))]
      (throw refused))
-   (let [builder (doto (HttpRequest/newBuilder)
-                   (.uri (URI/create url))
-                   (.timeout TIMEOUT)
-                   (.method method (if (nil? body)
-                                     (HttpRequest$BodyPublishers/noBody)
-                                     (HttpRequest$BodyPublishers/ofString
-                                      body StandardCharsets/UTF_8))))
+   (addr/splitaddr (bare url))
+   (let [^HttpRequest$Builder builder
+         (try (HttpRequest/newBuilder (URI/create url))
+              (catch IllegalArgumentException _
+                (throw (core/sekretoerror
+                        (str "sekreto: not a valid http(s) address: " (bare url))))))
+
+         _ (doto builder
+             (.timeout TIMEOUT)
+             (.method method (if (nil? body)
+                               (HttpRequest$BodyPublishers/noBody)
+                               (HttpRequest$BodyPublishers/ofString
+                                body StandardCharsets/UTF_8))))
 
          _ (doseq [[key value] headers] (.header builder key value))
 

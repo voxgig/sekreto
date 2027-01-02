@@ -148,7 +148,7 @@ See [Refusing a request](../DOCS.md#refusing-a-request).
 | `src/sekreto.lua` | the facade, the catalog and host, and the whole public surface |
 | `src/sekreto/name.lua` | `validname`, `envkey`, `vaultref`, `flatname`, `awsparam`, `parsedotenv`, `redact` |
 | `src/sekreto/providers.lua` | the four built-in kinds, `providerplugin` and `ProviderSpec` |
-| `src/sekreto/addr.lua` | `checkaddr` and `safeaddr` |
+| `src/sekreto/addr.lua` | `checkaddr`, `splitaddr` and `safeaddr` |
 | `src/sekreto/err.lua` | `SekretoError` |
 | **the plugins** — required only by a program that names one | |
 | `src/sekreto/plugins.lua` | `allplugins`, the full set, and the only file that names all eleven |

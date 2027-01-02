@@ -616,6 +616,7 @@ mistake is `VAULT_ADDR=http://vault.internal:8200`:
 | `http://127.0.0.1`, `localhost`, `::1` | allowed — `vault server -dev`, test harnesses |
 | `http://` anything else | `sekreto: refusing to send a token in plaintext to <addr> (use https)` |
 | anything but http or https | `sekreto: not an http(s) address: <addr>` |
+| a port that is not a number from 1 to 65535, or a `[` left open | `sekreto: not a valid http(s) address: <addr>` |
 
 Over https every port verifies the server certificate **and** the host name;
 neither is optional and there is no "skip verify" switch. The Rust port
@@ -1056,6 +1057,7 @@ every port:
 | `sekreto: hashicorp error: <status>: <url>` | Vault answered neither 200 nor 404 |
 | `sekreto: refusing to send a token in plaintext to <addr> (use https)` | a remote plaintext Vault address |
 | `sekreto: not an http(s) address: <addr>` | a Vault address of some other scheme |
+| `sekreto: not a valid http(s) address: <addr>` | an address whose port is not a number from 1 to 65535, or that a URL parser refuses |
 | `sekreto: boru vault error: <why>` | boru failed for a reason other than a missing alias |
 | `sekreto: cannot run <command>: <why>` | the boru binary could not be started |
 | `sekreto: boru serve error: <status>: <url>` | boru's wire protocol answered neither 200 nor 404 |

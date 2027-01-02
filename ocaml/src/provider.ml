@@ -228,6 +228,66 @@ let safeaddr (addr : string) : string =
       ^ "[redacted]"
       ^ String.sub addr (mark + 3 + at) (String.length addr - mark - 3 - at))
 
+(* What follows a host, colon and all, as a port: `own` where it names none.
+   `int_of_string` alone would take a sign, a radix and underscores. *)
+let portof (text : string) (own : int) : int option =
+  if "" = text || ":" = text then Some own
+  else if ':' <> text.[0] then None
+  else begin
+    let digits = String.sub text 1 (String.length text - 1) in
+    let worth =
+      String.fold_left
+        (fun worth ch ->
+          match (worth, ch) with
+          | Some worth, '0' .. '9' ->
+            let next = (worth * 10) + Char.code ch - 48 in
+            if 65535 < next then None else Some next
+          | _ -> None)
+        (Some 0) digits
+    in
+    if Some 0 = worth then None else worth
+  end
+
+(* The host in lower case, brackets and all, and the port: the scheme's own
+   where the address names none. Refuses all that `checkaddr` does but
+   plaintext, for the metadata servers that are asked over http. *)
+let splitaddr (addr : string) : string * int =
+  let scheme =
+    if String.starts_with ~prefix:"https://" addr then "https://"
+    else if String.starts_with ~prefix:"http://" addr then "http://"
+    else fail ("sekreto: not an http(s) address: " ^ safeaddr addr)
+  in
+
+  let rest = String.sub addr (String.length scheme) (String.length addr - String.length scheme) in
+  let stop = match splitfirst rest "/?#" with Some at -> at | None -> String.length rest in
+  let authority = String.sub rest 0 stop in
+
+  (* Userinfo is refused outright rather than parsed around, and on https as
+     well as http. No store this library speaks authenticates by userinfo -
+     they take a token or a signature - so an address carrying one is a
+     mistake at best. At worst it is the attack this whole function exists
+     to stop: `http://localhost:8200@evil.example.com/` is a request to
+     evil.example.com that reads, to anything splitting the authority on a
+     colon, as loopback. *)
+  if String.contains authority '@' then
+    fail ("sekreto: refusing an address with embedded credentials: " ^ safeaddr addr);
+
+  (* A bracketed IPv6 literal keeps its brackets. Splitting the authority
+     on the first colon yields `[`, which could never match the allowlist
+     and refused a legitimate local vault. *)
+  let mark =
+    if String.starts_with ~prefix:"[" authority then
+      match String.index_opt authority ']' with Some at -> at + 1 | None -> 0
+    else match String.index_opt authority ':' with Some at -> at | None -> String.length authority
+  in
+  let port = String.sub authority mark (String.length authority - mark) in
+
+  (* An opening bracket with no closing one is not an address at all, nor is
+     a port that no client can dial. *)
+  match portof port (if "https://" = scheme then 443 else 80) with
+  | None -> fail ("sekreto: not a valid http(s) address: " ^ safeaddr addr)
+  | Some port -> (String.lowercase_ascii (String.sub authority 0 mark), port)
+
 (* Refuse to send a secret-bearing credential in the clear.
 
    A vault API is HTTPS in any real deployment; plaintext is a dev-mode
@@ -249,50 +309,15 @@ let safeaddr (addr : string) : string =
    locating its end. It compares the host literally, so a numeric form no
    parser here agrees on is refused rather than guessed at. *)
 let checkaddr (addr : string) : unit =
-  let scheme =
-    if String.starts_with ~prefix:"https://" addr then "https://"
-    else if String.starts_with ~prefix:"http://" addr then "http://"
-    else fail ("sekreto: not an http(s) address: " ^ safeaddr addr)
-  in
+  let host, _ = splitaddr addr in
 
-  let rest = String.sub addr (String.length scheme) (String.length addr - String.length scheme) in
-  let stop = match splitfirst rest "/?#" with Some at -> at | None -> String.length rest in
-  let authority = String.sub rest 0 stop in
-
-  (* Userinfo is refused outright rather than parsed around, and on https as
-     well as http. No store this library speaks authenticates by userinfo -
-     they take a token or a signature - so an address carrying one is a
-     mistake at best. At worst it is the attack this whole function exists
-     to stop: `http://localhost:8200@evil.example.com/` is a request to
-     evil.example.com that reads, to anything splitting the authority on a
-     colon, as loopback. *)
-  if String.contains authority '@' then
-    fail ("sekreto: refusing an address with embedded credentials: " ^ safeaddr addr);
-
-  (* An opening bracket with no closing one is not an address at all. *)
-  if String.length authority > 0 && '[' = authority.[0] && not (String.contains authority ']') then
-    fail ("sekreto: not a valid http(s) address: " ^ safeaddr addr);
-
-  if "https://" <> scheme then begin
-    (* A bracketed IPv6 literal keeps its brackets. Splitting the authority
-       on the first colon yields `[`, which could never match the allowlist
-       and refused a legitimate local vault. *)
-    let host =
-      String.lowercase_ascii
-        (if String.length authority > 0 && '[' = authority.[0] then
-           String.sub authority 0 (String.index authority ']' + 1)
-         else
-           match String.index_opt authority ':' with
-           | Some at -> String.sub authority 0 at
-           | None -> authority)
-    in
-
-    (* Literal, and exactly four entries. Nothing is normalised, so
-       `0177.0.0.1`, `2130706433`, `127.0.0.2` and `[::ffff:127.0.0.1]` are
-       all refused rather than guessed at. *)
-    if "localhost" <> host && "127.0.0.1" <> host && "::1" <> host && "[::1]" <> host then
-      fail ("sekreto: refusing to send a token in plaintext to " ^ safeaddr addr ^ " (use https)")
-  end
+  (* Literal, and exactly four entries. Nothing is normalised, so
+     `0177.0.0.1`, `2130706433`, `127.0.0.2` and `[::ffff:127.0.0.1]` are
+     all refused rather than guessed at. *)
+  if
+    (not (String.starts_with ~prefix:"https://" addr))
+    && "localhost" <> host && "127.0.0.1" <> host && "::1" <> host && "[::1]" <> host
+  then fail ("sekreto: refusing to send a token in plaintext to " ^ safeaddr addr ^ " (use https)")
 
 (* Read a whole file, letting the platform's own error code through so that
    the caller can tell "no secrets here" from "I could not answer". *)
