@@ -90,7 +90,7 @@ func awscall(
   extras["content-type"] = "application/x-amz-json-1.1"
   extras["x-amz-target"] = target
 
-  let signed = sigv4(
+  let signed = try sigv4(
     Signing(
       method: "POST",
       url: url,

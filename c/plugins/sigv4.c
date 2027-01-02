@@ -37,35 +37,57 @@ static int hexval(char ch) {
   return -1;
 }
 
-/* Percent-decode, and nothing else: `+` stays `+`, as it is on the wire,
- * and a malformed escape is kept literal. */
-static char *uridecode(sek_pool *pool, const char *text) {
+/* Percent-decoded and escaped again: `+` stays `+`, as it is on the wire.
+ * A byte at a time, as %00 would end the decoded text. NULL is a malformed
+ * escape, or bytes that are not UTF-8. */
+static char *reescape(sek_pool *pool, const char *text) {
   sek_buf out;
-  size_t index = 0;
-  size_t len = strlen(text);
+  unsigned char low = 0;
+  unsigned char high = 0;
+  int more = 0;
 
   sek_buf_init(&out, pool);
 
-  while (index < len) {
-    if ('%' == text[index] && index + 2 < len) {
-      int hi = hexval(text[index + 1]);
-      int lo = hexval(text[index + 2]);
-      if (0 <= hi && 0 <= lo) {
-        sek_buf_addch(&out, (char)((hi << 4) | lo));
-        index += 3;
-        continue;
+  while ('\0' != *text) {
+    char one[2] = {*text++, '\0'};
+    unsigned char byte;
+
+    if ('%' == one[0]) {
+      int hi = hexval(text[0]);
+      int lo = 0 > hi ? -1 : hexval(text[1]);
+      if (0 > lo) {
+        return NULL;
       }
+      one[0] = (char)((hi << 4) | lo);
+      text += 2;
+    }
+    byte = (unsigned char)one[0];
+
+    if (0 < more) {
+      if (byte < low || byte > high) {
+        return NULL;
+      }
+      more--;
+      low = 0x80;
+      high = 0xBF;
+    } else if (0x80 <= byte) {
+      if (0xC2 > byte || 0xF4 < byte) {
+        return NULL;
+      }
+      more = 0xE0 > byte ? 1 : 0xF0 > byte ? 2 : 3;
+      low = 0xE0 == byte ? 0xA0 : 0xF0 == byte ? 0x90 : 0x80;
+      high = 0xED == byte ? 0x9F : 0xF4 == byte ? 0x8F : 0xBF;
     }
 
-    sek_buf_addch(&out, text[index]);
-    index++;
+    sek_buf_add(&out, '\0' == one[0] ? "%00" : sek_uriescape(pool, one));
   }
 
-  return out.data;
+  return 0 < more ? NULL : out.data;
 }
 
 /* The canonical query string: each pair decoded then re-escaped, sorted
- * by escaped key then escaped value. `?b=2&a=1` signs as `a=1&b=2`. */
+ * by escaped key then escaped value. `?b=2&a=1` signs as `a=1&b=2`. NULL
+ * is a malformed escape. */
 static char *canonicalquery(sek_pool *pool, const char *query) {
   sek_buf out;
   size_t index;
@@ -86,15 +108,19 @@ static char *canonicalquery(sek_pool *pool, const char *query) {
       size_t len = NULL == amp ? strlen(at) : (size_t)(amp - at);
       char *pair = sek_strndup(pool, at, len);
       const char *eq = strchr(pair, '=');
+      char *key = pair;
+      char *val = "";
 
-      if (NULL == eq) {
-        sek_list_add(keys, sek_uriescape(pool, uridecode(pool, pair)));
-        sek_list_add(vals, "");
-      } else {
-        char *key = sek_strndup(pool, pair, (size_t)(eq - pair));
-        sek_list_add(keys, sek_uriescape(pool, uridecode(pool, key)));
-        sek_list_add(vals, sek_uriescape(pool, uridecode(pool, eq + 1)));
+      if (NULL != eq) {
+        key = sek_strndup(pool, pair, (size_t)(eq - pair));
+        val = reescape(pool, eq + 1);
       }
+      key = reescape(pool, key);
+      if (NULL == key || NULL == val) {
+        return NULL;
+      }
+      sek_list_add(keys, key);
+      sek_list_add(vals, val);
 
       if (NULL == amp) {
         break;
@@ -260,9 +286,8 @@ static char *foldvalue(sek_pool *pool, const char *value) {
   return out.data;
 }
 
-sek_map *sek_sigv4(sek_pool *pool, const sek_signing *input) {
+sek_err sek_sigv4(sek_pool *pool, const sek_signing *input, sek_map **out) {
   sek_map *headers = sek_map_new(pool);
-  sek_map *out = sek_map_new(pool);
   char *host = NULL;
   char *path = NULL;
   char *query = NULL;
@@ -280,6 +305,11 @@ sek_map *sek_sigv4(sek_pool *pool, const sek_signing *input) {
   sek_buf namebuf;
 
   splithost(pool, input->url, &host, &path, &query);
+
+  query = canonicalquery(pool, query);
+  if (NULL == query) {
+    return sek_strdup(pool, "sekreto: sigv4: malformed escape in the query");
+  }
 
   date = sek_strndup(pool, input->datetime, 8);
 
@@ -338,9 +368,8 @@ sek_map *sek_sigv4(sek_pool *pool, const sek_signing *input) {
     }
 
     sek_buf_init(&req, pool);
-    sek_buf_addfmt(&req, "%s\n%s\n%s\n%s\n%s\n%s", method, path, canonicalquery(pool, query),
-                   canonicalheaders, signedheaders,
-                   sek_sha256hex(pool, sek_orempty(input->body)));
+    sek_buf_addfmt(&req, "%s\n%s\n%s\n%s\n%s\n%s", method, path, query, canonicalheaders,
+                   signedheaders, sek_sha256hex(pool, sek_orempty(input->body)));
     canonicalrequest = req.data;
   }
 
@@ -365,15 +394,16 @@ sek_map *sek_sigv4(sek_pool *pool, const sek_signing *input) {
 
   /* The exact literal form, verified server-side by regex: one space
    * after the algorithm, ", " between the three components. */
-  sek_map_set(out, "authorization",
+  *out = sek_map_new(pool);
+  sek_map_set(*out, "authorization",
               sek_fmt(pool, "AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
                       sek_orempty(input->keyid), scope, signedheaders,
                       sek_hex(pool, step, SEK_SHA256_LEN)));
-  sek_map_set(out, "x-amz-date", input->datetime);
+  sek_map_set(*out, "x-amz-date", input->datetime);
 
   if (NULL != session) {
-    sek_map_set(out, "x-amz-security-token", session);
+    sek_map_set(*out, "x-amz-security-token", session);
   }
 
-  return out;
+  return NULL;
 }

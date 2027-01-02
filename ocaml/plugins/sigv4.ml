@@ -70,32 +70,50 @@ let hexvalue (ch : char) : int option =
   | 'A' .. 'F' -> Some (Char.code ch - Char.code 'A' + 10)
   | _ -> None
 
-(* Percent-decode, and nothing else: `+` stays `+`, as on the wire, and a
-   malformed escape is kept literally. *)
+let isutf8 (text : string) : bool =
+  let at index = if index < String.length text then text.[index] else 'x' in
+  let more index = match at index with '\x80' .. '\xBF' -> true | _ -> false in
+
+  let rec walk index =
+    index >= String.length text
+    ||
+    match (at index, at (index + 1)) with
+    | '\x00' .. '\x7F', _ -> walk (index + 1)
+    | '\xC2' .. '\xDF', '\x80' .. '\xBF' -> walk (index + 2)
+    | '\xE0', '\xA0' .. '\xBF'
+    | '\xED', '\x80' .. '\x9F'
+    | ('\xE1' .. '\xEC' | '\xEE' | '\xEF'), '\x80' .. '\xBF' ->
+      more (index + 2) && walk (index + 3)
+    | '\xF0', '\x90' .. '\xBF' | '\xF1' .. '\xF3', '\x80' .. '\xBF' | '\xF4', '\x80' .. '\x8F' ->
+      more (index + 2) && more (index + 3) && walk (index + 4)
+    | _ -> false
+  in
+  walk 0
+
+(* Percent-decode, and nothing else: `+` stays `+`, as on the wire. *)
 let uridecode (text : string) : string =
+  let refused () = fail "sekreto: sigv4: malformed escape in the query" in
   let out = Buffer.create (String.length text) in
   let len = String.length text in
-  let index = ref 0 in
 
-  while !index < len do
-    let taken = ref false in
+  let rec walk index =
+    if index < len then
+      if '%' <> text.[index] then begin
+        Buffer.add_char out text.[index];
+        walk (index + 1)
+      end
+      else if index + 2 >= len then refused ()
+      else
+        match (hexvalue text.[index + 1], hexvalue text.[index + 2]) with
+        | Some high, Some low ->
+          Buffer.add_char out (Char.chr ((high * 16) + low));
+          walk (index + 3)
+        | _ -> refused ()
+  in
+  walk 0;
 
-    if '%' = text.[!index] && !index + 2 < len then begin
-      match (hexvalue text.[!index + 1], hexvalue text.[!index + 2]) with
-      | Some high, Some low ->
-        Buffer.add_char out (Char.chr ((high * 16) + low));
-        index := !index + 3;
-        taken := true
-      | _ -> ()
-    end;
-
-    if not !taken then begin
-      Buffer.add_char out text.[!index];
-      incr index
-    end
-  done;
-
-  Buffer.contents out
+  let decoded = Buffer.contents out in
+  if isutf8 decoded then decoded else refused ()
 
 (* Split a query into pairs on `&`, then each on its FIRST `=`. A pair with
    no `=` keeps an empty value and is still emitted with one. *)

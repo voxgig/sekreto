@@ -270,6 +270,6 @@ typedef struct {
  *
  * It moved here with the aws plugin, and the core of no port imports a
  * hash function any more. */
-sek_map *sek_sigv4(sek_pool *pool, const sek_signing *input);
+sek_err sek_sigv4(sek_pool *pool, const sek_signing *input, sek_map **out);
 
 #endif /* VOXGIG_SEKRETO_PLUGINS_H */

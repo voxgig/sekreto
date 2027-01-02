@@ -25,7 +25,7 @@ import Httpjson (Answer (..), fetchjson, fromenv, vaultrefof)
 import Json (Json (..))
 import qualified Json
 import Names (VaultRef (..), awsparam)
-import Provider (Provider (..), forced)
+import Provider (Provider (..), forceall, forced)
 import Providers
   ( ProviderSpec (..),
     checkaddr,
@@ -80,20 +80,21 @@ awscall spec service target payload = do
 
   datetime <- awsnow
 
-  let signed =
-        sigv4
-          emptysigning
-            { signmethod = "POST",
-              signurl = url,
-              signservice = service,
-              signregion = region,
-              signkeyid = keyid,
-              signsecret = secret,
-              signdatetime = datetime,
-              signheaders = extras,
-              signbody = payload,
-              signsession = session
-            }
+  signed <-
+    forceall $
+      sigv4
+        emptysigning
+          { signmethod = "POST",
+            signurl = url,
+            signservice = service,
+            signregion = region,
+            signkeyid = keyid,
+            signsecret = secret,
+            signdatetime = datetime,
+            signheaders = extras,
+            signbody = payload,
+            signsession = session
+          }
 
   fetchjson "POST" url (extras ++ signed) (Just payload) (specrefuse spec)
 

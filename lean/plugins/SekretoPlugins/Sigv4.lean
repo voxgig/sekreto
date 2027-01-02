@@ -38,34 +38,33 @@ structure Signing where
   deriving Inhabited
 
 /-- Percent-decode, and nothing else: `+` stays `+`, as it is on the
-wire, and a malformed `%` escape is kept literally, the way a browser
-would. -/
-def uridecode (text : String) : String :=
-  let rec scan (chars : List Char) (out : ByteArray) : ByteArray :=
+wire. -/
+def uridecode (text : String) : Except String String :=
+  let rec scan (chars : List Char) (out : ByteArray) : Option ByteArray :=
     match chars with
-    | [] => out
+    | [] => some out
     | '%' :: high :: low :: rest =>
       match hexdigit high, hexdigit low with
       | some hi, some lo => scan rest (out.push (UInt8.ofNat (hi * 16 + lo)))
-      | _, _ => scan (high :: low :: rest) (out ++ "%".toUTF8)
+      | _, _ => none
+    | '%' :: _ => none
     | ch :: rest => scan rest (out ++ (String.singleton ch).toUTF8)
-  let bytes := scan text.toList ByteArray.empty
-  (String.fromUTF8? bytes).getD text
+  match (scan text.toList ByteArray.empty).bind String.fromUTF8? with
+  | some decoded => .ok decoded
+  | none => .error "sekreto: sigv4: malformed escape in the query"
 
 /-- The canonical query string: each pair RFC 3986-escaped, sorted by
 escaped key then escaped value. `?b=2&a=1` signs as `a=1&b=2`. -/
-def canonicalquery (query : String) : String :=
-  if query.isEmpty then ""
-  else
-    let pairs := (query.splitOn "&").map (fun pair =>
-      match indexOfChar pair '=' with
-      | none => (uriescape (uridecode pair), "")
-      | some eq =>
-        (uriescape (uridecode (pair.take eq).toString),
-         uriescape (uridecode (pair.drop (eq + 1)).toString)))
-    let ordered := pairs.mergeSort (fun left right =>
-      left.1 < right.1 || (left.1 == right.1 && left.2 ≤ right.2))
-    String.intercalate "&" (ordered.map (fun pair => pair.1 ++ "=" ++ pair.2))
+def canonicalquery (query : String) : Except String String := do
+  if query.isEmpty then
+    return ""
+  let pairs ← (query.splitOn "&").mapM (fun pair => do
+    let eq := (indexOfChar pair '=').getD pair.length
+    return (uriescape (← uridecode (pair.take eq).toString),
+      uriescape (← uridecode (pair.drop (eq + 1)).toString)))
+  let ordered := pairs.mergeSort (fun left right =>
+    left.1 < right.1 || (left.1 == right.1 && left.2 ≤ right.2))
+  return String.intercalate "&" (ordered.map (fun pair => pair.1 ++ "=" ++ pair.2))
 
 /-- The three parts of a URL that signing needs: the `host` header, the
 raw already-encoded path, and the raw query.
@@ -129,8 +128,9 @@ private def foldvalue (value : String) : String :=
 `x-amz-date`, and `x-amz-security-token` when a session token was given,
 in that order - the spec compares the result as a JSON object, and
 callers print it field by field. -/
-def sigv4 (input : Signing) : Pairs String :=
-  let (host, path, query) := splitsigurl input.url
+def sigv4 (input : Signing) : Except String (Pairs String) := do
+  let (host, path, rawquery) := splitsigurl input.url
+  let query ← canonicalquery rawquery
   let date := (input.datetime.take 8).toString
 
   -- Every header that will be signed: the caller's extras first, then
@@ -152,7 +152,7 @@ def sigv4 (input : Signing) : Pairs String :=
   let canonicalrequest := String.intercalate "\n" [
     asciiupper input.method,
     path,
-    canonicalquery query,
+    query,
     canonicalheaders,
     signedheaders,
     sha256hex input.body]
@@ -178,6 +178,6 @@ def sigv4 (input : Signing) : Pairs String :=
       ", Signature=" ++ signature),
     ("x-amz-date", input.datetime)]
 
-  if input.session.isEmpty then out else out ++ [("x-amz-security-token", input.session)]
+  return if input.session.isEmpty then out else out ++ [("x-amz-security-token", input.session)]
 
 end Sekreto

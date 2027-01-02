@@ -239,8 +239,9 @@ tryfromsub args = do
 -- Answers the ordered output map itself, which omni compares as a JSON
 -- object against the spec's known-answer signatures.
 sigv4sub :: Subject
-sigv4sub args =
-  pure (JMap [(key, Str value) | (key, value) <- sigv4 input])
+sigv4sub args = do
+  signed <- forceall (sigv4 input)
+  pure (JMap [(key, Str value) | (key, value) <- signed])
   where
     entry = head args
 

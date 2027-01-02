@@ -107,6 +107,11 @@ every port. It lives with the `aws` plugin — `@voxgig/sekreto/plugins/aws`,
 `plugins/aws` in go, `voxgig_sekreto.plugins.aws` in python — because it
 is the one place the library needs HMAC-SHA256, and the core never does.
 
+The query is signed as its escapes read: `%41` signs as `A`, and `+` is a
+plus and not a space. A `%` without two hex digits behind it, or bytes that
+are not UTF-8 once decoded, raise
+`sekreto: sigv4: malformed escape in the query`.
+
 Input: `method`, `url`, `headers?`, `body?`, `service`, `region`,
 `keyid`, `secret`, `session?`, `datetime`. Output: the headers to attach
 — `authorization`, `x-amz-date`, and `x-amz-security-token` when a
@@ -1065,6 +1070,7 @@ every port:
 | `sekreto: hashicorp login failed: <status>: <url>` | a kubernetes/approle login was refused |
 | `sekreto: aws: no region …` / `sekreto: aws: no credentials …` | an AWS store with nothing to sign with |
 | `sekreto: aws secretsmanager error: <status>` / `sekreto: aws ssm error: <status>` | AWS answered with anything but success or not-found |
+| `sekreto: sigv4: malformed escape in the query` | `sigv4` given a query with a bad `%` escape, or one that is not UTF-8 |
 | `sekreto: gcp: no project` / `sekreto: gcp error: <status>: <url>` | a GCP store misconfigured, or answering badly |
 | `sekreto: azure: no vault` / `sekreto: azure login failed: <status>` / `sekreto: azure error: <status>: <url>` | an Azure store misconfigured, refusing login, or answering badly |
 | `sekreto: onepassword: no vault named <vault>` | config names a Connect vault that is not there |

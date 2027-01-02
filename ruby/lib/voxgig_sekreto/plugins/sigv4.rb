@@ -55,7 +55,14 @@ module VoxgigSekreto
   def sigv4(input)
     get = ->(key) { input[key.to_s].nil? ? input[key] : input[key.to_s] }
 
-    uri = URI.parse(get.call(:url))
+    url = get.call(:url)
+    # Ahead of `URI.parse`, whose error repeats a malformed escape.
+    query = canonicalquery(url[/\A[^?#]*\?([^#]*)/, 1] || '')
+    begin
+      uri = URI.parse(url)
+    rescue URI::Error
+      raise SekretoError, 'sekreto: not a valid http(s) address: ' + safeaddr(url.split('?')[0])
+    end
     datetime = get.call(:datetime)
     date = datetime[0, 8]
     body = get.call(:body) || ''
@@ -90,7 +97,7 @@ module VoxgigSekreto
     canonicalrequest = [
       get.call(:method).upcase,
       path,
-      canonicalquery(uri.query || ''),
+      query,
       canonicalheaders,
       signedheaders,
       sha256hex(body)

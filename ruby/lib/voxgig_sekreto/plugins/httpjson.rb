@@ -283,7 +283,12 @@ module VoxgigSekreto
     end
   end
 
+  # Percent-decode, and nothing else: `+` stays `+`, as on the wire.
   def uridecode(text)
-    text.gsub(/%([0-9A-Fa-f]{2})/) { [Regexp.last_match(1)].pack('H2') }
+    decoded = text.b.gsub(/%([0-9A-Fa-f]{2})/) { [Regexp.last_match(1)].pack('H2') }
+    decoded.force_encoding(Encoding::UTF_8)
+    return decoded if decoded.valid_encoding? && !text.b.match?(/%(?![0-9A-Fa-f]{2})/)
+
+    raise SekretoError, 'sekreto: sigv4: malformed escape in the query'
   end
 end

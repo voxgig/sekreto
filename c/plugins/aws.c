@@ -87,7 +87,10 @@ static sek_err awscall(awsdata *data, const char *service, const char *targetnam
   input.body = payload;
   input.session = sek_empty(session) ? NULL : session;
 
-  signed_ = sek_sigv4(pool, &input);
+  err = sek_sigv4(pool, &input, &signed_);
+  if (NULL != err) {
+    return err;
+  }
 
   /* The signed headers go on top of the caller's. */
   for (index = 0; index < signed_->len; index++) {

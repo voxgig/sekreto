@@ -59,10 +59,10 @@ def awscall (region keyid secret session addr service target payload : String)
     ("content-type", "application/x-amz-json-1.1"),
     ("x-amz-target", target)]
 
-  let signed := sigv4 {
+  let signed ← ofResult (sigv4 {
     method := "POST", url := url, service := service, region := useregion,
     keyid := usekeyid, secret := usesecret, datetime := ← awsnow,
-    headers := extras, body := payload, session := usesession }
+    headers := extras, body := payload, session := usesession })
 
   fetchjson "POST" url (signed.foldl (fun out kv => Pairs.put out kv.1 kv.2) extras) (some payload)
     (refuse := refuse)

@@ -99,7 +99,7 @@ const Aws = struct {
             .{ .name = "x-amz-target", .value = target },
         };
 
-        const signed = try sigv4.sign(alloc, .{
+        const signed = switch (try sigv4.sign(alloc, .{
             .method = "POST",
             .url = url,
             .headers = &unsigned,
@@ -110,7 +110,10 @@ const Aws = struct {
             .secret = credentials.secret,
             .session = credentials.session,
             .datetime = try awsnow(alloc, self.config.io),
-        });
+        })) {
+            .err => |message| return .{ .err = message },
+            .ok => |got| got,
+        };
 
         var headers: std.ArrayList(httpjson.Header) = .empty;
         for (unsigned) |header| {

@@ -30,6 +30,9 @@ namespace Voxgig.Sekreto.Plugins
     {
         private static readonly Regex Whitespace = new Regex("\\s+", RegexOptions.Compiled);
 
+        private static readonly Regex Malformed =
+            new Regex("%(?![0-9A-Fa-f]{2})", RegexOptions.Compiled);
+
         /// <summary>
         /// Sign one request. Input keys: method, url, headers?, body?,
         /// service, region, keyid, secret, session?, and datetime
@@ -40,7 +43,22 @@ namespace Voxgig.Sekreto.Plugins
         /// </summary>
         public static Dictionary<string, object> Sign(Dictionary<string, object> input)
         {
-            var url = new Uri(Text(input.GetValueOrDefault("url")));
+            string addr = Text(input.GetValueOrDefault("url")) ?? "";
+
+            // `Uri.Query` writes a malformed escape anew, so that it reads well.
+            string[] parts = addr.Split('#')[0].Split('?', 2);
+            string query = CanonicalQuery(1 < parts.Length ? parts[1] : "");
+
+            Uri url;
+            try
+            {
+                url = new Uri(addr);
+            }
+            catch (UriFormatException)
+            {
+                throw new SekretoError(
+                    "sekreto: not a valid http(s) address: " + Addr.Safe(addr.Split('?')[0]));
+            }
 
             string datetime = Text(input.GetValueOrDefault("datetime"));
             string date = datetime.Substring(0, 8);
@@ -100,7 +118,7 @@ namespace Voxgig.Sekreto.Plugins
             {
                 method.ToUpperInvariant(),
                 path,
-                CanonicalQuery(url.Query.TrimStart('?')),
+                query,
                 canonicalheaders.ToString(),
                 signedheaders,
                 Sha256Hex(body),
@@ -157,8 +175,8 @@ namespace Voxgig.Sekreto.Plugins
                 string value = -1 == eq ? "" : pair.Substring(eq + 1);
                 pairs.Add(new[]
                 {
-                    UriEscape(Uri.UnescapeDataString(key)),
-                    UriEscape(Uri.UnescapeDataString(value)),
+                    UriEscape(UriDecode(key)),
+                    UriEscape(UriDecode(value)),
                 });
             }
 
@@ -175,6 +193,43 @@ namespace Voxgig.Sekreto.Plugins
             }
 
             return string.Join("&", out_);
+        }
+
+        /// <summary>
+        /// Percent-decode, and nothing else: `+` stays `+`, as on the wire.
+        /// `Uri.UnescapeDataString` keeps what it cannot read.
+        /// </summary>
+        private static string UriDecode(string text)
+        {
+            if (!Malformed.IsMatch(text))
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(text);
+                var out_ = new List<byte>();
+
+                for (int index = 0; index < bytes.Length; index++)
+                {
+                    if ('%' == bytes[index])
+                    {
+                        out_.Add(Convert.ToByte(Encoding.ASCII.GetString(bytes, index + 1, 2), 16));
+                        index += 2;
+                    }
+                    else
+                    {
+                        out_.Add(bytes[index]);
+                    }
+                }
+
+                try
+                {
+                    return new UTF8Encoding(false, true).GetString(out_.ToArray());
+                }
+                catch (DecoderFallbackException)
+                {
+                    // Refused below.
+                }
+            }
+
+            throw new SekretoError("sekreto: sigv4: malformed escape in the query");
         }
 
         /// <summary>

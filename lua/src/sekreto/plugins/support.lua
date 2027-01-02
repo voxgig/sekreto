@@ -217,35 +217,19 @@ function M.uriescape(text)
   return table.concat(out)
 end
 
-local HEX = '0123456789abcdefABCDEF'
+local HEX = '[0-9A-Fa-f]'
 
---- Percent-decode, and nothing else: `+` stays `+`, as on the wire, and a
---- malformed escape is kept literal.
+--- Percent-decode, and nothing else: `+` stays `+`, as on the wire. Nil
+--- where an escape is malformed, or the bytes are not UTF-8.
 function M.uridecode(text)
-  local out = {}
-  local index = 1
+  local good = true
 
-  while index <= #text do
-    local ch = text:sub(index, index)
+  local out = text:gsub('%%(.?.?)', function(digits)
+    good = good and nil ~= digits:find('^' .. HEX .. HEX .. '$')
+    return good and string.char(tonumber(digits, 16)) or nil
+  end)
 
-    if '%' == ch and index + 2 <= #text then
-      local digits = text:sub(index + 1, index + 2)
-      if nil ~= HEX:find(digits:sub(1, 1), 1, true) and
-        nil ~= HEX:find(digits:sub(2, 2), 1, true)
-      then
-        out[#out + 1] = string.char(tonumber(digits, 16))
-        index = index + 3
-        goto continue
-      end
-    end
-
-    out[#out + 1] = ch
-    index = index + 1
-
-    ::continue::
-  end
-
-  return table.concat(out)
+  return good and utf8.len(out) and out or nil
 end
 
 return M

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/voxgig/sekreto/go/plugins/httpjson"
 	"github.com/voxgig/sekreto/go/sekreto"
@@ -48,21 +49,20 @@ func hmacsha256(key []byte, text string) []byte {
 }
 
 // percentdecode undoes percent-encoding without treating `+` as a space,
-// the way the canonical port's decodeURIComponent does. A malformed
-// escape is left as it came - there is nothing better to sign.
-func percentdecode(text string) string {
+// the way the canonical port's decodeURIComponent does.
+func percentdecode(text string) (string, error) {
 	decoded, err := url.PathUnescape(text)
-	if nil != err {
-		return text
+	if nil != err || !utf8.ValidString(decoded) {
+		return "", sekreto.Fail("sekreto: sigv4: malformed escape in the query")
 	}
-	return decoded
+	return decoded, nil
 }
 
 // canonicalquery is the canonical query string: each pair RFC 3986-escaped,
 // sorted by escaped key then escaped value.
-func canonicalquery(query string) string {
+func canonicalquery(query string) (string, error) {
 	if "" == query {
-		return ""
+		return "", nil
 	}
 
 	pairs := [][2]string{}
@@ -73,10 +73,16 @@ func canonicalquery(query string) string {
 			key = pair[:eq]
 			value = pair[eq+1:]
 		}
-		pairs = append(pairs, [2]string{
-			httpjson.Escape(percentdecode(key)),
-			httpjson.Escape(percentdecode(value)),
-		})
+
+		key, err := percentdecode(key)
+		if nil != err {
+			return "", err
+		}
+		value, err = percentdecode(value)
+		if nil != err {
+			return "", err
+		}
+		pairs = append(pairs, [2]string{httpjson.Escape(key), httpjson.Escape(value)})
 	}
 
 	sort.Slice(pairs, func(left, right int) bool {
@@ -91,7 +97,7 @@ func canonicalquery(query string) string {
 		parts = append(parts, pair[0]+"="+pair[1])
 	}
 
-	return strings.Join(parts, "&")
+	return strings.Join(parts, "&"), nil
 }
 
 // SigV4 signs one request. It returns the headers to attach: authorization,
@@ -99,7 +105,13 @@ func canonicalquery(query string) string {
 func SigV4(input *Sigv4Input) (map[string]string, error) {
 	parsed, err := url.Parse(input.URL)
 	if nil != err {
-		return nil, sekreto.Fail("sekreto: sigv4: bad url: " + input.URL)
+		bare, _, _ := strings.Cut(input.URL, "?")
+		return nil, sekreto.Fail("sekreto: not a valid http(s) address: " + sekreto.SafeAddr(bare))
+	}
+
+	query, err := canonicalquery(parsed.RawQuery)
+	if nil != err {
+		return nil, err
 	}
 
 	date := input.Datetime
@@ -138,7 +150,7 @@ func SigV4(input *Sigv4Input) (map[string]string, error) {
 	canonicalrequest := strings.Join([]string{
 		strings.ToUpper(input.Method),
 		path,
-		canonicalquery(parsed.RawQuery),
+		query,
 		canonicalheaders.String(),
 		signedheaders,
 		sha256hex(body),

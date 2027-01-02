@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::crypto;
+use voxgig_sekreto::addr::safeaddr;
 use voxgig_sekreto::{Answer, SekretoError};
 
 /// One request to sign. Absent optional fields are empty strings.
@@ -44,35 +45,29 @@ fn uriescape(bytes: &[u8]) -> String {
     out
 }
 
-/// Undo percent-encoding, to bytes: the canonical form re-escapes from a
-/// clean slate, so what arrived encoded must not be encoded twice.
-fn percentdecode(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
+/// Undo percent-encoding: the canonical form re-escapes from a clean slate,
+/// so what arrived encoded must not be encoded twice. `None` is a malformed
+/// escape, or bytes that are not UTF-8.
+fn percentdecode(text: &str) -> Option<String> {
+    let digit = |byte: u8| (byte as char).to_digit(16);
     let mut out = Vec::new();
-    let mut at = 0;
+    let mut bytes = text.bytes();
 
-    while at < bytes.len() {
-        if b'%' == bytes[at] && at + 2 < bytes.len() {
-            let high = (bytes[at + 1] as char).to_digit(16);
-            let low = (bytes[at + 2] as char).to_digit(16);
-            if let (Some(high), Some(low)) = (high, low) {
-                out.push((16 * high + low) as u8);
-                at += 3;
-                continue;
-            }
-        }
-        out.push(bytes[at]);
-        at += 1;
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'%' => (16 * digit(bytes.next()?)? + digit(bytes.next()?)?) as u8,
+            _ => byte,
+        });
     }
 
-    out
+    String::from_utf8(out).ok()
 }
 
 /// The canonical query string: each pair RFC 3986-escaped, sorted by
 /// escaped key then escaped value.
-fn canonicalquery(query: &str) -> String {
+fn canonicalquery(query: &str) -> Option<String> {
     if query.is_empty() {
-        return String::new();
+        return Some(String::new());
     }
 
     let mut pairs: Vec<(String, String)> = query
@@ -82,20 +77,21 @@ fn canonicalquery(query: &str) -> String {
                 Some(at) => (&pair[..at], &pair[at + 1..]),
                 None => (pair, ""),
             };
-            (
-                uriescape(&percentdecode(key)),
-                uriescape(&percentdecode(value)),
-            )
+            Some((
+                uriescape(percentdecode(key)?.as_bytes()),
+                uriescape(percentdecode(value)?.as_bytes()),
+            ))
         })
-        .collect();
+        .collect::<Option<_>>()?;
 
     pairs.sort();
 
-    pairs
+    let parts: Vec<String> = pairs
         .iter()
         .map(|(key, value)| format!("{}={}", key, value))
-        .collect::<Vec<String>>()
-        .join("&")
+        .collect();
+
+    Some(parts.join("&"))
 }
 
 /// Split a url into the signed host (a default port stays implicit, the
@@ -107,8 +103,8 @@ fn parseurl(url: &str) -> Answer<(String, String, String)> {
             Some(rest) => (rest, "443"),
             None => {
                 return Err(SekretoError::new(format!(
-                    "sekreto: not an http url: {}",
-                    url
+                    "sekreto: not an http(s) address: {}",
+                    safeaddr(url.split('?').next().unwrap_or(""))
                 )))
             }
         },
@@ -139,6 +135,9 @@ fn parseurl(url: &str) -> Answer<(String, String, String)> {
 /// Sign one request. Returns the headers to attach.
 pub fn sigv4(input: &Sigv4Input) -> Answer<Sigv4Output> {
     let (host, path, query) = parseurl(&input.url)?;
+    let query = canonicalquery(&query).ok_or_else(|| {
+        SekretoError::new("sekreto: sigv4: malformed escape in the query")
+    })?;
 
     let date = input.datetime.get(..8).unwrap_or(&input.datetime);
 
@@ -164,7 +163,7 @@ pub fn sigv4(input: &Sigv4Input) -> Answer<Sigv4Output> {
     let canonicalrequest = [
         input.method.to_uppercase(),
         path,
-        canonicalquery(&query),
+        query,
         canonicalheaders,
         signedheaders.clone(),
         crypto::sha256hex(input.body.as_bytes()),

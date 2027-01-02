@@ -12,6 +12,9 @@
 //
 // A port of typescript/plugins/sigv4.ts, which is canonical.
 
+const { safeaddr } = require('../src/provider/addr')
+const { SekretoError } = require('../src/provider/support')
+
 // node:crypto is loaded ON FIRST USE, not at require time.
 //
 // This module lives under plugins/ and is reached only through the aws
@@ -52,6 +55,14 @@ function uriescape(text) {
   )
 }
 
+function uridecode(text) {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    throw new SekretoError('sekreto: sigv4: malformed escape in the query')
+  }
+}
+
 /** The canonical query string: each pair RFC 3986-escaped, sorted by
  * escaped key then escaped value. */
 function canonicalquery(query) {
@@ -63,7 +74,7 @@ function canonicalquery(query) {
     const eq = pair.indexOf('=')
     const key = -1 === eq ? pair : pair.slice(0, eq)
     const value = -1 === eq ? '' : pair.slice(eq + 1)
-    return [uriescape(decodeURIComponent(key)), uriescape(decodeURIComponent(value))]
+    return [uriescape(uridecode(key)), uriescape(uridecode(value))]
   })
 
   pairs.sort((left, right) => {
@@ -79,7 +90,14 @@ function canonicalquery(query) {
 /** Sign one request. Returns the headers to attach: authorization,
  * x-amz-date, and x-amz-security-token when a session token was given. */
 function sigv4(input) {
-  const url = new URL(input.url)
+  let url
+  try {
+    url = new URL(input.url)
+  } catch {
+    throw new SekretoError(
+      'sekreto: not a valid http(s) address: ' + safeaddr(input.url.split('?')[0]),
+    )
+  }
 
   const date = input.datetime.slice(0, 8)
   const body = input.body || ''

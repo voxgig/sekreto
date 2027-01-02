@@ -17,6 +17,7 @@
 
 (ns voxgig.sekreto.plugins.sigv4
   (:require [clojure.string :as string]
+            [voxgig.sekreto.addr :as addr]
             [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json]
             [voxgig.sekreto.plugins.httpjson :as http])
@@ -77,7 +78,13 @@
   (`YYYYMMDDTHHMMSSZ`, and it is the caller's, so that signing is a pure
   function of its input), and optionally `:headers`, `:body`, `:session`."
   [{:keys [method url service region keyid secret datetime headers body session]}]
-  (let [uri (URI/create url)
+  (let [;; Ahead of `URI/create`, whose error repeats the address.
+        query (canonicalquery (or (second (string/split (first (string/split url #"#" 2)) #"\?" 2)) ""))
+        uri (try (URI/create url)
+                 (catch IllegalArgumentException _
+                   (throw (core/sekretoerror
+                           (str "sekreto: not a valid http(s) address: "
+                                (addr/safeaddr (first (string/split url #"\?" 2))))))))
         date (subs datetime 0 8)
         body (or body "")
         session (core/notempty session)
@@ -113,7 +120,7 @@
                           "\n"
                           [(.toUpperCase ^String method Locale/ROOT)
                            path
-                           (canonicalquery (or (.getRawQuery uri) ""))
+                           query
                            canonicalheaders
                            signedheaders
                            (sha256hex body)])

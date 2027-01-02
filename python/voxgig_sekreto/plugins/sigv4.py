@@ -19,6 +19,9 @@ import hmac as hmaclib
 import re
 import urllib.parse
 
+from ..addr import safeaddr
+from ..sekreto import SekretoError
+
 
 def _sha256hex(text):
     return hashlib.sha256(text.encode('utf8')).hexdigest()
@@ -35,6 +38,19 @@ def _uriescape(text):
     return urllib.parse.quote(text, safe='-_.~')
 
 
+def _uridecode(text):
+    """Percent-decode, and nothing else: `+` stays `+`, as on the wire.
+    `unquote` by itself keeps a malformed escape."""
+    try:
+        if re.search('%(?![0-9A-Fa-f]{2})', text) is None:
+            decoded = urllib.parse.unquote(text, errors='strict')
+            decoded.encode('utf8')
+            return decoded
+    except UnicodeError:
+        pass
+    raise SekretoError('sekreto: sigv4: malformed escape in the query')
+
+
 def _canonicalquery(query):
     """The canonical query string: each pair RFC 3986-escaped, sorted by
     escaped key then escaped value."""
@@ -47,8 +63,8 @@ def _canonicalquery(query):
         key = pair if -1 == eq else pair[:eq]
         value = '' if -1 == eq else pair[eq + 1:]
         pairs.append((
-            _uriescape(urllib.parse.unquote(key)),
-            _uriescape(urllib.parse.unquote(value)),
+            _uriescape(_uridecode(key)),
+            _uriescape(_uridecode(value)),
         ))
 
     pairs.sort()
@@ -59,7 +75,12 @@ def _canonicalquery(query):
 def sigv4(input):
     """Sign one request. Returns the headers to attach: authorization,
     x-amz-date, and x-amz-security-token when a session token was given."""
-    url = urllib.parse.urlsplit(input['url'])
+    try:
+        url = urllib.parse.urlsplit(input['url'])
+    except ValueError:
+        raise SekretoError(
+            'sekreto: not a valid http(s) address: ' + safeaddr(input['url'].split('?')[0])
+        ) from None
 
     datetime = input['datetime']
     date = datetime[:8]

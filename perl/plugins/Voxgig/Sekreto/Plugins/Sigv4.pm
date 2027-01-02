@@ -27,7 +27,12 @@ use Digest::SHA ();
 
 use Exporter 'import';
 
+use Voxgig::Sekreto       ();
+use Voxgig::Sekreto::Addr ();
+
 our @EXPORT_OK = qw(sigv4 uriescape);
+
+sub fail { return Voxgig::Sekreto::fail(@_) }
 
 sub sha256hex {
     my ($text) = @_;
@@ -65,10 +70,18 @@ sub uriescape {
     return $text;
 }
 
-# Undo percent-encoding, byte by byte.
+# Percent-decode, and nothing else: `+` stays `+`, as on the wire.
 sub uridecode {
     my ($text) = @_;
+    my $malformed = $text =~ /%(?![0-9A-Fa-f]{2})/;
+    utf8::encode($text) if utf8::is_utf8($text);
     $text =~ s/%([0-9A-Fa-f]{2})/chr( hex($1) )/ge;
+
+    # `utf8::decode` takes surrogates, and what lies past U+10FFFF.
+    my $chars = $text;
+    fail('sekreto: sigv4: malformed escape in the query')
+        if $malformed || !utf8::decode($chars) || $chars =~ /[^\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}]/;
+
     return $text;
 }
 
@@ -101,8 +114,10 @@ sub parseurl {
     my ( $scheme, $host, $path, $query ) =
       ( defined $url ? $url : '' ) =~ m{^(https?)://([^/?#]+)([^?#]*)(?:\?([^#]*))?};
 
-    die 'sekreto: sigv4: not a parseable url: ' . ( defined $url ? $url : '' ) . "\n"
-      if !defined $host;
+    if ( !defined $host ) {
+        ( my $plain = defined $url ? $url : '' ) =~ s/\?.*//s;
+        fail( 'sekreto: not a valid http(s) address: ' . Voxgig::Sekreto::Addr::safeaddr($plain) );
+    }
 
     $host =~ s/:443$// if 'https' eq $scheme;
     $host =~ s/:80$//  if 'http' eq $scheme;

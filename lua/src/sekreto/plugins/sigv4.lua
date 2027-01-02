@@ -19,12 +19,18 @@
 -- A port of typescript/plugins/sigv4.ts, which is canonical.
 
 local crypto = require('sekreto.plugins.crypto')
+local err = require('sekreto.err')
 local support = require('sekreto.plugins.support')
 
 local M = {}
 
-local uriescape = support.uriescape
-local uridecode = support.uridecode
+local function reescape(text)
+  local decoded = support.uridecode(text)
+  if nil == decoded then
+    err.fail('sekreto: sigv4: malformed escape in the query')
+  end
+  return support.uriescape(decoded)
+end
 
 -- ASCII case folding, spelled out. `string.upper` and `string.lower` go
 -- through the C library's toupper/tolower, which follow the machine's
@@ -55,10 +61,7 @@ function M.canonicalquery(query)
     local key = eq and piece:sub(1, eq - 1) or piece
     local value = eq and piece:sub(eq + 1) or ''
 
-    pairlist[#pairlist + 1] = {
-      uriescape(uridecode(key)),
-      uriescape(uridecode(value)),
-    }
+    pairlist[#pairlist + 1] = { reescape(key), reescape(value) }
 
     if not stop then
       break

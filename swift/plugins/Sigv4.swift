@@ -71,37 +71,46 @@ public func hmac(_ key: [UInt8], _ text: String) -> [UInt8] {
 }
 
 
-/// Percent-decode, and nothing else: `+` stays `+`, as on the wire, and a
-/// malformed escape is kept literal.
-public func uridecode(_ text: String) -> String {
+/// Percent-decode, and nothing else: `+` stays `+`, as on the wire.
+public func uridecode(_ text: String) throws -> String {
+  let refused = SekretoError("sekreto: sigv4: malformed escape in the query")
   let chars = Array(text.utf8)
   var out: [UInt8] = []
   var index = 0
 
   while index < chars.count {
-    var taken = false
-
-    if 0x25 == chars[index], index + 2 < chars.count {  // '%'
-      let digits = String(decoding: chars[(index + 1)...(index + 2)], as: UTF8.self)
-      if let code = UInt8(digits, radix: 16) {
-        out.append(code)
-        index += 3
-        taken = true
-      }
-    }
-
-    if !taken {
+    if 0x25 != chars[index] {  // '%'
       out.append(chars[index])
       index += 1
+      continue
     }
+
+    guard index + 2 < chars.count,
+      let high = hexdigit(chars[index + 1]), let low = hexdigit(chars[index + 2])
+    else { throw refused }
+    out.append(16 * high + low)
+    index += 3
   }
 
-  return String(decoding: out, as: UTF8.self)
+  // Bytes that are not UTF-8 are replaced in the text, so it holds others.
+  let decoded = String(decoding: out, as: UTF8.self)
+  guard out.elementsEqual(decoded.utf8) else { throw refused }
+
+  return decoded
+}
+
+func hexdigit(_ byte: UInt8) -> UInt8? {
+  switch byte {
+  case 0x30...0x39: return byte - 0x30
+  case 0x41...0x46: return byte - 0x41 + 10
+  case 0x61...0x66: return byte - 0x61 + 10
+  default: return nil
+  }
 }
 
 /// The canonical query string: each pair RFC 3986-escaped, sorted by
 /// escaped key then escaped value.
-public func canonicalquery(_ query: String) -> String {
+public func canonicalquery(_ query: String) throws -> String {
   if query.isEmpty { return "" }
 
   var pairs: [(String, String)] = []
@@ -110,7 +119,7 @@ public func canonicalquery(_ query: String) -> String {
     let split = pair.firstIndex(of: "=")
     let key = nil == split ? pair : String(pair[pair.startIndex..<split!])
     let value = nil == split ? "" : String(pair[pair.index(after: split!)...])
-    pairs.append((uriescape(uridecode(key)), uriescape(uridecode(value))))
+    pairs.append((uriescape(try uridecode(key)), uriescape(try uridecode(value))))
   }
 
   pairs.sort { left, right in
@@ -232,7 +241,7 @@ func foldspace(_ text: String) -> String {
 /// x-amz-date, and x-amz-security-token when a session token was given, in
 /// that order - the spec compares the result as a JSON object, and callers
 /// print it field by field.
-public func sigv4(_ input: Signing) -> Ordered<String> {
+public func sigv4(_ input: Signing) throws -> Ordered<String> {
   let parts = urlparts(input.url)
 
   let date = String(input.datetime.prefix(8))
@@ -259,7 +268,7 @@ public func sigv4(_ input: Signing) -> Ordered<String> {
   let canonicalrequest = [
     asciiupper(input.method),
     parts.path,
-    canonicalquery(parts.query),
+    try canonicalquery(parts.query),
     canonicalheaders,
     signedheaders,
     sha256hex(input.body),

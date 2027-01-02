@@ -1799,6 +1799,162 @@
               "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date;x-amz-target, Signature=19e8a3f4b467cf96fd355ae7642f439d2df7698aafd1ec373ea2c6af42b8b273",
               "x-amz-date": "20150830T123600Z"
             }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%41"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=a152cff544a6b31e90cfe828ccc8a5265fd37c6cf4dc3e120fdf6012fb2c70ce",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%C3%A9"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=9839c9e86897207ff96ec921f28ecdb93fd391b11967a80b44f84e37656726c2",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%2B"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=1366db0dd7cd1411b374a65fed84bbcc69035c7b450e6a0eedaed81171aca045",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%00"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=0781651a94339f4105098a68b665518bd473a0583feb8f9f2ab4efcdac9e84fa",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%+5"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%-5"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?%zz=a"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%5"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%4g"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%FF"
+            }
+          },
+          {
+            "err": "/^sekreto: sigv4: malformed escape in the query$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com/?a=%C3"
+            }
           }
         ]
       },

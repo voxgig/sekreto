@@ -91,48 +91,33 @@ String uriescape(String text) {
   return out.toString();
 }
 
-/// Two hex digits as a byte, or nothing.
-int? _hexbyte(String text) {
-  var value = 0;
-
-  for (final unit in text.codeUnits) {
-    final digit = _HEX.indexOf(String.fromCharCode(unit).toLowerCase());
-    if (-1 == digit) {
-      return null;
-    }
-    value = value * 16 + digit;
-  }
-
-  return value;
-}
-
-const String _HEX = '0123456789abcdef';
+final RegExp _MALFORMED = RegExp('%(?![0-9A-Fa-f]{2})');
 
 /// Percent-decode, and nothing else: `+` stays `+`, as on the wire.
 String uridecode(String text) {
-  final out = <int>[];
-  var index = 0;
+  if (!_MALFORMED.hasMatch(text)) {
+    final bytes = utf8.encode(text);
+    final out = <int>[];
 
-  while (index < text.length) {
-    var taken = false;
-
-    if ('%' == text[index] && index + 2 < text.length) {
-      final code = _hexbyte(text.substring(index + 1, index + 3));
-      if (null != code) {
-        out.add(code);
-        index += 3;
-        taken = true;
+    for (var index = 0; index < bytes.length; index++) {
+      if (0x25 == bytes[index]) {
+        final digits = String.fromCharCodes(bytes, index + 1, index + 3);
+        out.add(int.parse(digits, radix: 16));
+        index += 2;
+      } else {
+        out.add(bytes[index]);
       }
     }
 
-    if (!taken) {
-      // A stray % is kept as-is, the way a browser would.
-      out.addAll(utf8.encode(text[index]));
-      index += 1;
+    try {
+      // A letter goes in front, as `utf8.decode` drops a byte order mark there.
+      return utf8.decode([0x61, ...out]).substring(1);
+    } on FormatException {
+      // Refused below.
     }
   }
 
-  return utf8.decode(out, allowMalformed: true);
+  throw SekretoError('sekreto: sigv4: malformed escape in the query');
 }
 
 /// What a finished child process left behind.

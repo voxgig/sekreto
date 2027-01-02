@@ -525,44 +525,62 @@ std::string uriescape(const std::string& text) {
   return out;
 }
 
-std::string uridecode(const std::string& text) {
-  std::string out;
+namespace {
+
+int hexdigit(char ch) {
+  if ('0' <= ch && '9' >= ch) return ch - '0';
+  if ('a' <= ch && 'f' >= ch) return ch - 'a' + 10;
+  if ('A' <= ch && 'F' >= ch) return ch - 'A' + 10;
+  return -1;
+}
+
+bool isutf8(const std::string& text) {
   size_t index = 0;
 
   while (index < text.size()) {
-    bool taken = false;
+    unsigned char head = static_cast<unsigned char>(text[index++]);
+    unsigned char low = 0xE0 == head ? 0xA0 : 0xF0 == head ? 0x90 : 0x80;
+    unsigned char high = 0xED == head ? 0x9F : 0xF4 == head ? 0x8F : 0xBF;
+    int more = 0;
 
-    if ('%' == text[index] && index + 2 < text.size()) {
-      std::string digits = text.substr(index + 1, 2);
-      bool ok = true;
-      unsigned int code = 0;
-
-      for (char digit : digits) {
-        unsigned int val = 0;
-        if ('0' <= digit && '9' >= digit) {
-          val = static_cast<unsigned int>(digit - '0');
-        } else if ('a' <= digit && 'f' >= digit) {
-          val = static_cast<unsigned int>(digit - 'a' + 10);
-        } else if ('A' <= digit && 'F' >= digit) {
-          val = static_cast<unsigned int>(digit - 'A' + 10);
-        } else {
-          ok = false;
-          break;
-        }
-        code = (code << 4) | val;
-      }
-
-      if (ok) {
-        out.push_back(static_cast<char>(code));
-        index += 3;
-        taken = true;
-      }
+    if (0xC2 <= head && 0xF4 >= head) {
+      more = 0xE0 > head ? 1 : 0xF0 > head ? 2 : 3;
+    } else if (0x80 <= head) {
+      return false;
     }
 
-    if (!taken) {
+    for (; 0 < more; more--) {
+      unsigned char next = index < text.size() ? static_cast<unsigned char>(text[index++]) : 0;
+      if (low > next || high < next) return false;
+      low = 0x80;
+      high = 0xBF;
+    }
+  }
+
+  return true;
+}
+
+}  // namespace
+
+std::string uridecode(const std::string& text) {
+  std::string out;
+  bool good = true;
+
+  for (size_t index = 0; good && index < text.size(); index++) {
+    if ('%' != text[index]) {
       out.push_back(text[index]);
-      index++;
+      continue;
     }
+
+    int high = index + 2 < text.size() ? hexdigit(text[index + 1]) : -1;
+    int low = index + 2 < text.size() ? hexdigit(text[index + 2]) : -1;
+    good = 0 <= high && 0 <= low;
+    if (good) out.push_back(static_cast<char>((high << 4) | low));
+    index += 2;
+  }
+
+  if (!good || !isutf8(out)) {
+    throw SekretoError("sekreto: sigv4: malformed escape in the query");
   }
 
   return out;

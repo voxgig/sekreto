@@ -23,7 +23,8 @@
            [java.net.http HttpClient HttpClient$Redirect HttpClient$Version
             HttpHeaders HttpRequest HttpRequest$BodyPublishers HttpRequest$Builder
             HttpResponse HttpResponse$BodyHandlers HttpTimeoutException]
-           [java.nio.charset StandardCharsets]
+           [java.nio ByteBuffer]
+           [java.nio.charset CharacterCodingException StandardCharsets]
            [java.time Duration]
            [javax.net.ssl SSLException]))
 
@@ -138,27 +139,24 @@
           (.append out (format "%%%02X" ch)))))
     (.toString out)))
 
-(defn- hexbyte
-  "Two hex digits as a byte, or nil. The usual number reads are decimal."
-  [^String text]
-  (try (Integer/parseInt text 16) (catch NumberFormatException _ nil)))
-
 (defn uridecode
   "Percent-decode, and nothing else: `+` stays `+`, as on the wire."
   [^String text]
-  (let [out (ByteArrayOutputStream.)]
+  (let [refused (fn [] (core/sekretoerror "sekreto: sigv4: malformed escape in the query"))
+        bytes (.getBytes text StandardCharsets/UTF_8)
+        digit (fn [at] (Character/digit (int (aget bytes at)) 16))
+        out (ByteArrayOutputStream.)]
+    (when (re-find #"%(?![0-9A-Fa-f]{2})" text)
+      (throw (refused)))
     (loop [index 0]
-      (if (<= (count text) index)
-        (String. (.toByteArray out) StandardCharsets/UTF_8)
-        (let [head (.charAt text index)
-              code (when (and (= \% head) (> (count text) (+ index 2)))
-                     (hexbyte (subs text (inc index) (+ index 3))))]
-          (if (some? code)
-            (do (.write out (int code))
-                (recur (+ index 3)))
-            ;; A stray % is kept as-is, the way a browser would.
-            (do (.write out (.getBytes (str head) StandardCharsets/UTF_8))
-                (recur (inc index)))))))))
+      (when (< index (alength bytes))
+        (if (= (int \%) (aget bytes index))
+          (do (.write out (int (+ (* 16 (digit (+ index 1))) (digit (+ index 2)))))
+              (recur (+ index 3)))
+          (do (.write out (int (aget bytes index)))
+              (recur (inc index))))))
+    (try (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap (.toByteArray out))))
+         (catch CharacterCodingException _ (throw (refused))))))
 
 (defn fetchjson
   "One JSON round-trip: `{:status <int> :body <json>}`, where the body is

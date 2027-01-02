@@ -91,23 +91,22 @@ defmodule Sekreto.Plugins.Http do
   end
 
   @doc "Percent-decode, and nothing else: `+` stays `+`, as on the wire."
-  def uridecode(text), do: uridecode(text, [])
+  def uridecode(text) do
+    decoded = if not (text =~ ~r/%(?![0-9A-Fa-f]{2})/), do: uridecode(text, [])
+
+    if nil == decoded or not String.valid?(decoded) do
+      raise Error, message: "sekreto: sigv4: malformed escape in the query"
+    end
+
+    decoded
+  end
 
   defp uridecode(<<>>, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
 
-  defp uridecode(<<?%, hi, lo, rest::binary>> = text, acc) do
-    case Integer.parse(<<hi, lo>>, 16) do
-      {code, ""} ->
-        uridecode(rest, [<<code>> | acc])
+  defp uridecode(<<?%, digits::binary-size(2), rest::binary>>, acc),
+    do: uridecode(rest, [String.to_integer(digits, 16) | acc])
 
-      # A stray % is kept as-is, the way a browser would.
-      _other ->
-        <<head, more::binary>> = text
-        uridecode(more, [<<head>> | acc])
-    end
-  end
-
-  defp uridecode(<<head, rest::binary>>, acc), do: uridecode(rest, [<<head>> | acc])
+  defp uridecode(<<head, rest::binary>>, acc), do: uridecode(rest, [head | acc])
 
   @doc """
   The `host` header value for a URL: the WHATWG `URL.host` - hostname

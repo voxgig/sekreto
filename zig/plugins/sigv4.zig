@@ -12,6 +12,7 @@
 //! lets the integration mock recompute the signature server-side.
 
 const std = @import("std");
+const sekreto = @import("sekreto");
 
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -141,24 +142,25 @@ fn hexdigit(ch: u8) ?u8 {
     return null;
 }
 
-fn percentdecode(alloc: Allocator, text: []const u8) Allocator.Error![]const u8 {
+/// Null is a malformed escape, or bytes that are not UTF-8.
+fn percentdecode(alloc: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
     var out: std.ArrayList(u8) = .empty;
 
     var at: usize = 0;
     while (at < text.len) : (at += 1) {
-        if ('%' == text[at] and at + 2 < text.len) {
-            const high = hexdigit(text[at + 1]);
-            const low = hexdigit(text[at + 2]);
-            if (null != high and null != low) {
-                try out.append(alloc, 16 * high.? + low.?);
-                at += 2;
-                continue;
-            }
+        if ('%' != text[at]) {
+            try out.append(alloc, text[at]);
+            continue;
         }
-        try out.append(alloc, text[at]);
+
+        if (at + 2 >= text.len) return null;
+        const high = hexdigit(text[at + 1]) orelse return null;
+        const low = hexdigit(text[at + 2]) orelse return null;
+        try out.append(alloc, 16 * high + low);
+        at += 2;
     }
 
-    return out.items;
+    return if (std.unicode.utf8ValidateSlice(out.items)) out.items else null;
 }
 
 fn lesspair(_: void, left: Pair, right: Pair) bool {
@@ -174,8 +176,8 @@ fn lessname(_: void, left: Pair, right: Pair) bool {
 }
 
 /// The canonical query string: each pair RFC 3986-escaped, sorted by
-/// escaped key then escaped value.
-fn canonicalquery(alloc: Allocator, query: []const u8) Allocator.Error![]const u8 {
+/// escaped key then escaped value. Null is a malformed escape.
+fn canonicalquery(alloc: Allocator, query: []const u8) Allocator.Error!?[]const u8 {
     if (0 == query.len) {
         return "";
     }
@@ -189,8 +191,8 @@ fn canonicalquery(alloc: Allocator, query: []const u8) Allocator.Error![]const u
         const value = if (eq) |at| pair[at + 1 ..] else "";
 
         try pairs.append(alloc, .{
-            .name = try uriescape(alloc, try percentdecode(alloc, key)),
-            .value = try uriescape(alloc, try percentdecode(alloc, value)),
+            .name = try uriescape(alloc, try percentdecode(alloc, key) orelse return null),
+            .value = try uriescape(alloc, try percentdecode(alloc, value) orelse return null),
         });
     }
 
@@ -244,8 +246,10 @@ fn collapse(alloc: Allocator, text: []const u8) Allocator.Error![]const u8 {
 /// Sign one request. Returns the headers to attach, in a fixed order:
 /// authorization, x-amz-date, and x-amz-security-token when a session token
 /// was given.
-pub fn sign(alloc: Allocator, input: Input) Allocator.Error![]const Pair {
+pub fn sign(alloc: Allocator, input: Input) Allocator.Error!sekreto.Answer([]const Pair) {
     const url = try parseurl(alloc, input.url);
+    const query = try canonicalquery(alloc, url.query) orelse
+        return .{ .err = "sekreto: sigv4: malformed escape in the query" };
 
     const date = if (8 <= input.datetime.len) input.datetime[0..8] else input.datetime;
 
@@ -288,7 +292,7 @@ pub fn sign(alloc: Allocator, input: Input) Allocator.Error![]const Pair {
     const canonicalrequest = try std.fmt.allocPrint(alloc, "{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{
         method,
         url.path,
-        try canonicalquery(alloc, url.query),
+        query,
         canonicalheaders.items,
         signedheaders.items,
         try sha256hex(alloc, input.body),
@@ -329,5 +333,5 @@ pub fn sign(alloc: Allocator, input: Input) Allocator.Error![]const Pair {
         try out.append(alloc, .{ .name = "x-amz-security-token", .value = input.session });
     }
 
-    return out.items;
+    return .{ .ok = out.items };
 }

@@ -220,7 +220,7 @@ def SIGV4 : Subject := fun args =>
     headers := pairsof (jget entry "headers"),
     body := textof (jget entry "body"),
     session := textof (jget entry "session") }
-  .ok (some (toomni (Sekreto.sigv4 input)))
+  (Sekreto.sigv4 input).map (fun signed => some (toomni signed))
 
 def REDACT : Subject := fun args =>
   let entry := args.getD 0 none

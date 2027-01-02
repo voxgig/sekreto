@@ -23,6 +23,7 @@ module Sigv4
 where
 
 import Bytes (hex, utf8decode, utf8encode)
+import Control.Exception (throw)
 import qualified Data.ByteString as B
 import Crypto (hmacsha256, sha256hex)
 import Http (uriescape)
@@ -30,6 +31,7 @@ import Data.Char (chr, digitToInt, isHexDigit, ord, toLower)
 import Data.List (intercalate, isPrefixOf, sortBy)
 import Data.Ord (comparing)
 import Data.Word (Word8)
+import Provider (SekretoError (..))
 
 -- | One request to sign - the same declarative shape the shared spec uses.
 -- @datetime@ is @YYYYMMDDTHHMMSSZ@, and it is the caller's.
@@ -61,16 +63,26 @@ emptysigning =
       signsession = ""
     }
 
--- | Percent-decode, and nothing else: @+@ stays @+@, as on the wire, and
--- a malformed escape is kept literal.
+-- | Percent-decode, and nothing else: @+@ stays @+@, as on the wire.
+--
+-- 'utf8decode' repairs what is not UTF-8, so the text then encodes to other
+-- bytes; but it takes a surrogate as it stands.
 uridecode :: String -> String
-uridecode = utf8decode . B.pack . walk
+uridecode text = case B.pack <$> walk text of
+  Just raw
+    | raw == utf8encode decoded && not (any surrogate decoded) -> decoded
+    where
+      decoded = utf8decode raw
+  _ -> throw (SekretoError "sekreto: sigv4: malformed escape in the query")
   where
-    walk [] = []
+    walk [] = Just []
     walk ('%' : first : second : rest)
       | isHexDigit first && isHexDigit second =
-          (fromIntegral (16 * digitToInt first + digitToInt second) :: Word8) : walk rest
-    walk (head : rest) = B.unpack (utf8encode [head]) ++ walk rest
+          ((fromIntegral (16 * digitToInt first + digitToInt second) :: Word8) :) <$> walk rest
+    walk ('%' : _) = Nothing
+    walk (head : rest) = (B.unpack (utf8encode [head]) ++) <$> walk rest
+
+    surrogate head = '\xd800' <= head && '\xdfff' >= head
 
 -- | The canonical query string: each half decoded then RFC 3986-escaped,
 -- sorted by escaped key then escaped value.

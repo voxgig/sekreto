@@ -306,7 +306,7 @@ lua5.4 cli/sekreto-cli.lua \
 - **The digests are not libcrypto's.** `src/sekreto/plugins/crypto.lua` carries
   FIPS 180-4 and RFC 2104 in Lua even though libcrypto is already linked,
   because the exception is cryptographic transport and nothing else. Both
-  are proved by the five SigV4 known-answer vectors in the corpus: a
+  are proved by the SigV4 known-answer vectors in the corpus: a
   signature is a chain of these primitives, so one wrong bit anywhere
   fails there.
 - **The transport request goes through a file, not a command line.**

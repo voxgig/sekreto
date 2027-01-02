@@ -307,7 +307,7 @@ fn callSigv4(_: *const omni.Subject, args: []const Json) omni.SubjectResult {
         }
     }
 
-    const signed = plugins.sigv4.sign(ALLOC, .{
+    const signed = switch (plugins.sigv4.sign(ALLOC, .{
         .method = field(entry, "method"),
         .url = field(entry, "url"),
         .headers = headers.items,
@@ -318,7 +318,10 @@ fn callSigv4(_: *const omni.Subject, args: []const Json) omni.SubjectResult {
         .secret = field(entry, "secret"),
         .session = field(entry, "session"),
         .datetime = field(entry, "datetime"),
-    }) catch return .{ .err = "sekreto: out of memory" };
+    }) catch return .{ .err = "sekreto: out of memory" }) {
+        .err => |message| return .{ .err = message },
+        .ok => |made| made,
+    };
 
     var out: std.json.ObjectMap = .{};
     for (signed) |header| {
