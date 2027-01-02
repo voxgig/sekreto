@@ -539,30 +539,20 @@ defmodule Sekreto.Plugins.Http do
   defp unchunk(url, body), do: unchunk(url, body, [])
 
   defp unchunk(url, body, acc) do
-    case :binary.split(body, "\r\n") do
-      [head, rest] ->
-        case chunksize(head) do
-          0 ->
-            acc |> Enum.reverse() |> IO.iodata_to_binary()
+    with [head, rest] <- :binary.split(body, "\r\n"),
+         count when is_integer(count) <- chunksize(head) do
+      case rest do
+        _any when 0 == count ->
+          acc |> Enum.reverse() |> IO.iodata_to_binary()
 
-          count when is_integer(count) and byte_size(rest) >= count ->
-            piece = binary_part(rest, 0, count)
-            tail = binary_part(rest, count, byte_size(rest) - count)
+        <<piece::binary-size(count), "\r\n", tail::binary>> ->
+          unchunk(url, tail, [piece | acc])
 
-            tail =
-              case tail do
-                "\r\n" <> more -> more
-                _other -> tail
-              end
-
-            unchunk(url, tail, [piece | acc])
-
-          _other ->
-            raise Error, message: "sekreto: malformed response from " <> bare(url)
-        end
-
-      [_only] ->
-        raise Error, message: "sekreto: malformed response from " <> bare(url)
+        _short ->
+          raise Error, message: "sekreto: malformed response from " <> bare(url)
+      end
+    else
+      _other -> raise Error, message: "sekreto: malformed response from " <> bare(url)
     end
   end
 

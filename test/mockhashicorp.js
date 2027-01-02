@@ -75,6 +75,14 @@ const NOTSIZE = {
   sizelargest: 'ffffffffffffffff',
 }
 
+const SECRET = '{"data":{"data":{"token":"no"}}}'
+const HEAD = 'HTTP/1.1 200 OK\r\nconnection: close\r\n'
+
+// Mounts that answer with these bytes, which are no answer.
+const BROKEN = {
+  chunkopen: HEAD + 'transfer-encoding: chunked\r\n\r\n20\r\n' + SECRET + '0\r\n\r\n',
+}
+
 // The same name split sekreto's `vaultref` performs, so that the mock and
 // the library agree without sharing code.
 function vaultref(name) {
@@ -170,7 +178,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (Object.hasOwn(NOTSIZE, mount)) {
-    return sendchunks(res, [[NOTSIZE[mount], '{"data":{"data":{"token":"no"}}}']])
+    return sendchunks(res, [[NOTSIZE[mount], SECRET]])
+  }
+
+  if (Object.hasOwn(BROKEN, mount)) {
+    return res.socket.end(BROKEN[mount])
   }
 
   if ('chunked' === mount) {

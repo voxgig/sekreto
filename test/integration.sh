@@ -404,18 +404,19 @@ for lang in $LANGS; do
   done
 
   # 3d. AN ANSWER IN CHUNKS. Under the first mount the secret comes in two
-  #     good ones. Under the other three the first size line is no size:
+  #     good ones. Under the next three the first size line is no size:
   #     a number with a sign, one that wraps past 64 bits once the place in
-  #     the body is added to it, and the largest 64 bits hold. The store
-  #     did not answer, so the error must be the port's own, which names
-  #     the address, and not one of its language's. The time limit is for a
-  #     port that reads the same place again without end.
+  #     the body is added to it, and the largest 64 bits hold. Under the
+  #     last no line end stands behind the chunk. The store did not answer,
+  #     so the error must be the port's own, which names the address, and
+  #     not one of its language's. The time limit is for a port that reads
+  #     the same place again without end.
   LABEL="$lang/hashicorp in chunks" STORE= check "$lang" hashicorp ok \
     VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
     VAULT_TOKEN="$VAULT_TOKEN" \
     VAULT_MOUNT=chunked
 
-  for mount in sizenegative sizewraps sizelargest; do
+  for mount in sizenegative sizewraps sizelargest chunkopen; do
     WHY="http://127.0.0.1:$VAULT_PORT/v1/$mount/data/api" LIMIT=20 \
       LABEL="$lang/hashicorp bad chunk: $mount" \
       STORE= check "$lang" hashicorp denied \
