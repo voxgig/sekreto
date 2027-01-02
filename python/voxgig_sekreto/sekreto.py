@@ -59,8 +59,12 @@ def _notjson(name):
 
 def readjson(text):
     """A value from JSON text, as JSON.parse reads it. json.loads alone also
-    takes NaN, Infinity and -Infinity, which JSON has not."""
-    return json.loads(text, parse_constant=_notjson)
+    takes NaN, Infinity and -Infinity, which JSON has not. Text nested past
+    the interpreter's own limit is refused as text that is not JSON is."""
+    try:
+        return json.loads(text, parse_constant=_notjson)
+    except RecursionError:
+        raise ValueError('not JSON: nested too deep') from None
 
 
 def validname(name):

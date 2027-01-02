@@ -272,6 +272,27 @@ fn a_documents_kv_is_judged_as_written() {
     }
 }
 
+#[test]
+fn a_kvjson_that_is_not_json_is_refused_as_written() {
+    for written in ["1 2", "2]", "[1}", "1,", "nullx", "falsey", "\u{a0}1"] {
+        let got = Sekreto::new(Options {
+            plugins: vec![hashicorp::plugin()],
+            providers: vec![ProviderSpec {
+                addr: "http://127.0.0.1:1".to_string(),
+                token: "t".to_string(),
+                kvjson: written.to_string(),
+                ..ProviderSpec::of("hashicorp")
+            }],
+            ..Default::default()
+        })
+        .err()
+        .map(|err| err.message());
+
+        let want = format!("sekreto: hashicorp: unsupported kv version: {}", written);
+        assert_eq!(Some(want), got);
+    }
+}
+
 // Options can hold a number that JSON has no text for. An infinite kv is
 // no version, and NaN is none given, as the address asked shows.
 #[test]

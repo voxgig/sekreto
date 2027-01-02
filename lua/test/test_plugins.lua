@@ -618,6 +618,37 @@ testcase("a number that is not JSON's is refused", function()
   same(type(json.parse('[0,10,0.5]')), 'table', '[0,10,0.5]')
 end)
 
+-- Texts that JSON.parse refuses, and texts that it reads, each with what it
+-- holds under `a`.
+testcase('a text is read as JSON.parse reads it', function()
+  local json = require('sekreto.plugins.json')
+
+  for _, text in ipairs({
+    '{"a":1} x', '{"a":1}{"a":2}', '{"a":1}}', '{"a":1},', '1 2', '[1]]', 'truex', 'nullx',
+    '{"a":1 "b":2}', '[1 2]', '{"a":1]', '[1}', '{"a":1,}', '[1,]', '{,"a":1}', '[,1]',
+    '{"a":1,,"b":2}', '[1,,2]', '{"a"}', '{"a" 1}', '{"a"=1}', '{"a":}', '{"a"::1}', '{a:1}',
+    "{'a':1}", "'a'", 'tru', 'True', 'undefined', '"\\q"', '"\\\'"', '"\\x41"', '"\\U0041"',
+    '"\\0"', '"\\\n"', '/* c */{"a":1}', '{"a":1/* c */}', '{"a":1}//c', '{"a":1//c\n}',
+    '#c\n{"a":1}', '"x\001y"', '"x\ty"', '"x\ny"', '"x\ry"', '"x\031y"', '"x\000y"', '{"x\ty":1}',
+    '[\f1]', '[\v1]', '[\0001]', '[\0281]', '[\u{85}1]', '[\u{a0}1]', '[\u{1680}1]', '[\u{2000}1]',
+    '[\u{2028}1]', '[\u{202f}1]', '[\u{205f}1]', '[\u{3000}1]', '\f1', '1\f', '1\000', '{"a":"b',
+    '{"a":"b"', '{"a":', '{"a"', '{"a', '{', '[1', '[', '"a', '"a\\', '"a\\u00', '', ' ',
+  }) do
+    same(json.parse(text), nil, string.format('%q', text))
+  end
+
+  for _, case in ipairs({
+    { ' \t\r\n{ "b" : [ ] , "c" : [ 1 , 2 ] , "a" : "x" } \t\r\n', 'x' },
+    { '{"b":{},"c":null,"d":true,"e":false,"f":-0.5e+1,"a":"x"}', 'x' },
+    { '{"a":"\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC"}', '"\\/\b\f\n\r\tA\u{e9}\u{20ac}' },
+    { '{"a":"\\\\q"}', '\\q' }, { '{"a":"// \\"/* \\\\"}', '// "/* \\' },
+    { '{"a":"\127\u{85}\u{2028}"}', '\127\u{85}\u{2028}' }, { '{"a":"x","a":"y"}', 'y' },
+    { '{"a":"x","b":1,"a":{"a":"z"},"a":"y"}', 'y' }, { '{"":"x","a":"y"}', 'y' },
+  }) do
+    same(json.dig(json.parse(case[1]), 'a'), case[2], string.format('%q', case[1]))
+  end
+end)
+
 -- An expiry is read as the canonical's Number() reads it. Each row is a
 -- text and the seconds from now to its renew time there: `never`, a count,
 -- or `1e30` for a time past any process.

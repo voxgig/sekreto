@@ -9,7 +9,7 @@ import time
 from ..addr import checkaddr
 from ..sekreto import SekretoError, awsparam, readjson, vaultref, writejson
 from ..providers import Provider, _environ, providerplugin
-from .httpjson import fetchjson
+from .httpjson import dig, fetchjson
 from .sigv4 import plainaddr, sigv4
 
 
@@ -79,7 +79,7 @@ def awscall(opts, service, target, payload):
 def awsmiss(body, types):
     """Does this AWS error body name one of the not-found types? Those are
     a miss; every other failure is a store that could not answer."""
-    errtype = body.get('__type') if isinstance(body, dict) else None
+    errtype = dig(body, '__type')
     if not isinstance(errtype, str):
         errtype = ''
     return any(name in errtype for name in types)
@@ -113,12 +113,12 @@ class AwssecretsProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: aws secretsmanager error: ' + str(status))
 
-        text = (body or {}).get('SecretString')
+        text = dig(body, 'SecretString')
 
         if not isinstance(text, str):
             # A binary secret has no fields to address; only the conventional
             # `value` field can mean "the bytes themselves".
-            binary = (body or {}).get('SecretBinary')
+            binary = dig(body, 'SecretBinary')
             if isinstance(binary, str) and 'value' == ref['field']:
                 # validate=True: b64decode silently SKIPS characters
                 # outside the alphabet, so a corrupted payload decoded to
@@ -172,7 +172,7 @@ class AwsparamsProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: aws ssm error: ' + str(status))
 
-        value = ((body or {}).get('Parameter') or {}).get('Value')
+        value = dig(body, 'Parameter', 'Value')
         return None if value is None else str(value)
 
     def describe(self):

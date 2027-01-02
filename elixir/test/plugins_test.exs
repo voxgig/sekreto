@@ -982,6 +982,44 @@ end
 
 state = PluginsTest.testcase("jsonnumber", jsonnumber, state)
 
+# Texts that JSON.parse refuses, and texts that it reads, each with what it
+# holds under `a`.
+jsontext = fn ->
+  refused = [
+    "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+    "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+    "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+    "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+    "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+    "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\u0001y\"", "\"x\ty\"", "\"x\ny\"",
+    "\"x\ry\"", "\"x\u001fy\"", "\"x\u0000y\"", "{\"x\ty\":1}", "[\f1]", "[\v1]", "[\u00001]",
+    "[\u001c1]", "[\u00851]", "[\u00a01]", "[\u16801]", "[\u20001]", "[\u20281]", "[\u202f1]",
+    "[\u205f1]", "[\u30001]", "\f1", "1\f", "1\u0000", "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":",
+    "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "", " "
+  ]
+
+  read = [
+    {" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"},
+    {"{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"},
+    {"{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\u00e9\u20ac"},
+    {"{\"a\":\"\\\\q\"}", "\\q"}, {"{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"},
+    {"{\"a\":\"\u007f\u0085\u2028\"}", "\u007f\u0085\u2028"}, {"{\"a\":\"x\",\"a\":\"y\"}", "y"},
+    {"{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"},
+    {"{\"\":\"x\",\"a\":\"y\"}", "y"}
+  ]
+
+  for text <- refused do
+    PluginsTest.same(:error, Sekreto.Json.parse(text), inspect(text))
+  end
+
+  for {text, want} <- read do
+    {:ok, held} = Sekreto.Json.parse(text)
+    PluginsTest.same({:str, want}, Sekreto.Json.dig(held, ["a"]), inspect(text))
+  end
+end
+
+state = PluginsTest.testcase("jsontext", jsontext, state)
+
 {_only, passcount, failcount} = state
 
 IO.puts("\n#{passcount} passed, #{failcount} failed")

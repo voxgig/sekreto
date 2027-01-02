@@ -100,7 +100,7 @@ object Json:
       try
         val reader = Reader(text)
         reader.skip()
-        val value = reader.value()
+        val value = reader.value(0)
         reader.skip()
         if !reader.done then throw JsonError(s"sekreto: json: trailing content at ${reader.at}")
         Some(value)
@@ -154,6 +154,10 @@ object Json:
   // "1." and ".5".
   private val NUMBER = "-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?".r
 
+  // How many lists and objects may stand one in another. A store's answer
+  // arrives before any trust check, and one without end overflows the stack.
+  private val MAXDEPTH = 128
+
   private class Reader(val text: String):
 
     var at: Int = 0
@@ -161,14 +165,16 @@ object Json:
     def done: Boolean = at >= text.length
 
     def skip(): Unit =
-      while !done && text(at).isWhitespace do at += 1
+      while !done && " \t\n\r".contains(text(at)) do at += 1
 
-    def value(): Json =
+    def value(depth: Int): Json =
       if done then throw JsonError("sekreto: json: unexpected end")
+      if MAXDEPTH == depth && "{[".contains(text(at)) then
+        throw JsonError(s"sekreto: json: too deep at $at")
 
       text(at) match
-        case '{' => obj()
-        case '[' => arr()
+        case '{' => obj(depth + 1)
+        case '[' => arr(depth + 1)
         case '"' => Json.Str(str())
         case 't' => word("true"); Json.Bool(true)
         case 'f' => word("false"); Json.Bool(false)
@@ -179,7 +185,7 @@ object Json:
       if !text.startsWith(want, at) then throw JsonError(s"sekreto: json: bad literal at $at")
       at += want.length
 
-    def obj(): Json =
+    def obj(depth: Int): Json =
       var out = ListMap.empty[String, Json]
       at += 1 // {
 
@@ -198,7 +204,7 @@ object Json:
         at += 1
 
         skip()
-        out = out.updated(key, value())
+        out = out.updated(key, value(depth))
         skip()
 
         if done then throw JsonError("sekreto: json: unterminated object")
@@ -210,7 +216,7 @@ object Json:
 
       Json.Obj(out)
 
-    def arr(): Json =
+    def arr(depth: Int): Json =
       val out = scala.collection.mutable.ListBuffer.empty[Json]
       at += 1 // [
 
@@ -222,7 +228,7 @@ object Json:
       var running = true
       while running do
         skip()
-        out += value()
+        out += value(depth)
         skip()
 
         if done then throw JsonError("sekreto: json: unterminated array")
@@ -245,6 +251,7 @@ object Json:
         at += 1
 
         if '"' == ch then return out.toString
+        if ' ' > ch then throw JsonError(s"sekreto: json: control character at $at")
 
         if '\\' != ch then out.append(ch)
         else

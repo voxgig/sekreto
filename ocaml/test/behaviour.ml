@@ -251,6 +251,36 @@ let () =
   (* A body arrives before any trust check, so it must not be able to
      recurse until the stack gives out. *)
   same "deep nesting is refused" None (Json.parse (String.concat "" (List.init 200 (fun _ -> "["))));
+  (* Texts that JSON.parse refuses, and texts that it reads, each with what
+     it holds under `a`. *)
+  List.iter
+    (fun text -> same (Json.quote text ^ " is refused") None (Json.parse text))
+    [
+      "{\"a\":1} x"; "{\"a\":1}{\"a\":2}"; "{\"a\":1}}"; "{\"a\":1},"; "1 2"; "[1]]"; "truex";
+      "nullx"; "{\"a\":1 \"b\":2}"; "[1 2]"; "{\"a\":1]"; "[1}"; "{\"a\":1,}"; "[1,]"; "{,\"a\":1}";
+      "[,1]"; "{\"a\":1,,\"b\":2}"; "[1,,2]"; "{\"a\"}"; "{\"a\" 1}"; "{\"a\"=1}"; "{\"a\":}";
+      "{\"a\"::1}"; "{a:1}"; "{'a':1}"; "'a'"; "tru"; "True"; "undefined"; "\"\\q\""; "\"\\'\"";
+      "\"\\x41\""; "\"\\U0041\""; "\"\\0\""; "\"\\\n\""; "/* c */{\"a\":1}"; "{\"a\":1/* c */}";
+      "{\"a\":1}//c"; "{\"a\":1//c\n}"; "#c\n{\"a\":1}"; "\"x\x01y\""; "\"x\ty\""; "\"x\ny\"";
+      "\"x\ry\""; "\"x\x1fy\""; "\"x\x00y\""; "{\"x\ty\":1}"; "[\x0c1]"; "[\x0b1]"; "[\x001]";
+      "[\x1c1]"; "[\u{85}1]"; "[\u{a0}1]"; "[\u{1680}1]"; "[\u{2000}1]"; "[\u{2028}1]";
+      "[\u{202f}1]"; "[\u{205f}1]"; "[\u{3000}1]"; "\x0c1"; "1\x0c"; "1\x00"; "{\"a\":\"b";
+      "{\"a\":\"b\""; "{\"a\":"; "{\"a\""; "{\"a"; "{"; "[1"; "["; "\"a"; "\"a\\"; "\"a\\u00"; "";
+      " ";
+    ];
+  List.iter
+    (fun (text, want) ->
+      same (Json.quote text ^ " is read") (Some want)
+        (Json.oasstr (Json.odig (Json.parse text) [ "a" ])))
+    [
+      (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x");
+      ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x");
+      ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\x0c\n\r\tA\u{e9}\u{20ac}");
+      ("{\"a\":\"\\\\q\"}", "\\q"); ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\");
+      ("{\"a\":\"\x7f\u{85}\u{2028}\"}", "\x7f\u{85}\u{2028}"); ("{\"a\":\"x\",\"a\":\"y\"}", "y");
+      ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y");
+      ("{\"\":\"x\",\"a\":\"y\"}", "y");
+    ];
   same "a control character is escaped" "\"a\\u0001b\"" (Json.quote "a\001b");
   same "non-ASCII is not escaped" "\"\xc3\xa9\"" (Json.quote "\xc3\xa9");
 

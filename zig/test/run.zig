@@ -1123,6 +1123,61 @@ fn seamExpiryNumber() !?[]const u8 {
     return rowsapart(&rows);
 }
 
+/// Texts that JSON.parse refuses, and texts that it reads, each with what it
+/// holds under `a`.
+fn seamJsonTexts() !?[]const u8 {
+    const refused = [_][]const u8{
+        "{\"a\":1} x",        "{\"a\":1}{\"a\":2}", "{\"a\":1}}",     "{\"a\":1},",
+        "1 2",                "[1]]",               "truex",          "nullx",
+        "{\"a\":1 \"b\":2}",  "[1 2]",              "{\"a\":1]",      "[1}",
+        "{\"a\":1,}",         "[1,]",               "{,\"a\":1}",     "[,1]",
+        "{\"a\":1,,\"b\":2}", "[1,,2]",             "{\"a\"}",        "{\"a\" 1}",
+        "{\"a\"=1}",          "{\"a\":}",           "{\"a\"::1}",     "{a:1}",
+        "{'a':1}",            "'a'",                "tru",            "True",
+        "undefined",          "\"\\q\"",            "\"\\'\"",        "\"\\x41\"",
+        "\"\\U0041\"",        "\"\\0\"",            "\"\\\n\"",       "/* c */{\"a\":1}",
+        "{\"a\":1/* c */}",   "{\"a\":1}//c",       "{\"a\":1//c\n}", "#c\n{\"a\":1}",
+        "\"x\x01y\"",         "\"x\ty\"",           "\"x\ny\"",       "\"x\ry\"",
+        "\"x\x1fy\"",         "\"x\x00y\"",         "{\"x\ty\":1}",   "[\x0c1]",
+        "[\x0b1]",            "[\x001]",            "[\x1c1]",        "[\u{85}1]",
+        "[\u{a0}1]",          "[\u{1680}1]",        "[\u{2000}1]",    "[\u{2028}1]",
+        "[\u{202f}1]",        "[\u{205f}1]",        "[\u{3000}1]",    "\x0c1",
+        "1\x0c",              "1\x00",              "{\"a\":\"b",     "{\"a\":\"b\"",
+        "{\"a\":",            "{\"a\"",             "{\"a",           "{",
+        "[1",                 "[",                  "\"a",            "\"a\\",
+        "\"a\\u00",           "",                   " ",
+    };
+    const read = [_][2][]const u8{
+        .{ " \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x" },
+        .{ "{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x" },
+        .{ "{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\x08\x0c\n\r\tA\u{e9}\u{20ac}" },
+        .{ "{\"a\":\"\\\\q\"}", "\\q" },
+        .{ "{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\" },
+        .{ "{\"a\":\"\x7f\u{85}\u{2028}\"}", "\x7f\u{85}\u{2028}" },
+        .{ "{\"a\":\"x\",\"a\":\"y\"}", "y" },
+        .{ "{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y" },
+        .{ "{\"\":\"x\",\"a\":\"y\"}", "y" },
+    };
+
+    for (refused) |body| {
+        if (std.json.parseFromSlice(std.json.Value, ALLOC, body, plugins.httpjson.JSONREAD)) |_| {
+            return try std.fmt.allocPrint(ALLOC, "{s} was read", .{body});
+        } else |_| {}
+    }
+
+    for (read) |row| {
+        const parsed = std.json.parseFromSlice(std.json.Value, ALLOC, row[0], plugins.httpjson.JSONREAD) catch |err| {
+            return try std.fmt.allocPrint(ALLOC, "{s}: {s}", .{ row[0], @errorName(err) });
+        };
+        const got = plugins.httpjson.jstr(plugins.httpjson.jget(parsed.value, "a")) orelse "nothing";
+        if (!std.mem.eql(u8, row[1], got)) {
+            return try std.fmt.allocPrint(ALLOC, "{s}: {s}, not {s}", .{ row[0], got, row[1] });
+        }
+    }
+
+    return null;
+}
+
 const Seam = struct { name: []const u8, check: *const fn () anyerror!?[]const u8 };
 
 const SEAMS = [_]Seam{
@@ -1137,6 +1192,7 @@ const SEAMS = [_]Seam{
     .{ .name = "plugins/rounds", .check = seamRoundCount },
     .{ .name = "plugins/expirytext", .check = seamExpiryText },
     .{ .name = "plugins/expirynumber", .check = seamExpiryNumber },
+    .{ .name = "plugins/jsontexts", .check = seamJsonTexts },
     .{ .name = "plugins/close", .check = seamClose },
     .{ .name = "plugins/replace", .check = seamReplace },
 };

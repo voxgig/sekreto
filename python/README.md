@@ -173,6 +173,11 @@ make vaulttest CASE=two_handles      # one case
   wrong, and both made python's request bodies and CLI line differ byte
   for byte from the other ports, which emit a secret's accented or
   non-Latin characters as the UTF-8 they already are.
+- **`readjson`, not `json.loads`, for anything read.** `json.loads` also
+  takes `NaN` and `Infinity`, which JSON has not, and ends in a
+  `RecursionError` on a text nested past the interpreter's own limit. To
+  `readjson`, both are text that is not JSON. A whole number of more than
+  4,300 digits is refused too, as the interpreter converts none that long.
 - **The environment is read as UTF-8 whatever the locale.** Python decodes
   `os.environ` by the locale, and keeps a byte it cannot read as a lone
   surrogate. The port reads the bytes of `os.environb` instead, and a byte

@@ -159,7 +159,9 @@ struct sek_json {
 
 /* Parse JSON text. Returns NULL when the text is not JSON - which is a
  * different answer from a parsed literal `null`, and fetchjson needs the
- * difference: only the first means the store could not answer. */
+ * difference: only the first means the store could not answer. NULL as
+ * well where a text or a name in it holds `\u0000`, as no C text can, and
+ * the piece in front of it is another secret or another name. */
 sek_json *sek_json_parse(sek_pool *pool, const char *text);
 
 sek_json *sek_json_null(sek_pool *pool);

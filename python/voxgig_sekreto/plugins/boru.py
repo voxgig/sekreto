@@ -7,7 +7,7 @@ import subprocess
 from ..addr import checkaddr
 from ..sekreto import SekretoError, checkname
 from ..providers import Provider, pathof, providerplugin, systembytes, textof
-from .httpjson import fetchjson
+from .httpjson import dig, fetchjson
 
 
 class BoruProvider(Provider):
@@ -108,9 +108,7 @@ class BoruProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: boru serve error: ' + str(status) + ': ' + url)
 
-        data = ((body or {}).get('data') or {}).get('data')
-        value = data.get('value') if isinstance(data, dict) else None
-
+        value = dig(body, 'data', 'data', 'value')
         return None if value is None else str(value)
 
     def describe(self):

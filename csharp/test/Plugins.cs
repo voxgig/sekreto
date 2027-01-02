@@ -26,6 +26,7 @@ using System.Reflection;
 using Voxgig.Plugin;
 using Voxgig.Sekreto;
 using Voxgig.Sekreto.Plugins;
+using Json = Voxgig.Sekreto.Json;
 
 internal static class Seam
 {
@@ -739,6 +740,56 @@ internal static class Seam
                 "sekreto: not a plugin definition: null"
                 + " - a plugin is what Support.ProviderPlugin(kind, make) returns",
                 "the message names the fix");
+        });
+
+        // Texts that JSON.parse refuses, and texts that it reads, each with
+        // what it holds under `a`.
+        Case("a text is read as JSON.parse reads it", () =>
+        {
+            string[] refused =
+            {
+                "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]",
+                "truex", "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}",
+                "[1,]", "{,\"a\":1}", "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}",
+                "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}", "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'",
+                "tru", "True", "undefined", "\"\\q\"", "\"\\'\"", "\"\\x41\"", "\"\\U0041\"",
+                "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}", "{\"a\":1}//c",
+                "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\u0001y\"", "\"x\ty\"", "\"x\ny\"",
+                "\"x\ry\"", "\"x\u001fy\"", "\"x\u0000y\"", "{\"x\ty\":1}", "[\f1]", "[\v1]",
+                "[\u00001]", "[\u001c1]", "[\u00851]", "[\u00a01]", "[\u16801]", "[\u20001]",
+                "[\u20281]", "[\u202f1]", "[\u205f1]", "[\u30001]", "\f1", "1\f", "1\u0000",
+                "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a",
+                "\"a\\", "\"a\\u00", "", " ",
+            };
+            var read = new (string, string)[]
+            {
+                (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+                ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+                ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\u00e9\u20ac"),
+                ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+                ("{\"a\":\"\u007f\u0085\u2028\"}", "\u007f\u0085\u2028"),
+                ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+                ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+                ("{\"\":\"x\",\"a\":\"y\"}", "y"),
+            };
+
+            foreach (string text in refused)
+            {
+                True(!Json.TryParse(text, out _), Json.Stringify(text) + " was read");
+            }
+
+            foreach ((string text, string want) in read)
+            {
+                True(Json.TryParse(text, out object held), Json.Stringify(text) + " was refused");
+                Eq(((IDictionary<string, object>)held)["a"], want, Json.Stringify(text));
+            }
+
+            // JSON.parse reads these. A string here could hold them as well,
+            // but the reader under this one does not.
+            foreach (string text in new[] { "\"\\ud83d\"", "\"\\ude00\"", "{\"\\ud83d\":1}" })
+            {
+                True(!Json.TryParse(text, out _), text + " was read");
+            }
         });
 
         Case("an expiry is read as Number() reads it", () =>

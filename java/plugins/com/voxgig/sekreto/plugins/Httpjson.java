@@ -151,7 +151,7 @@ public final class Httpjson {
     // null for anything unreadable, and only a literal `null` body is a
     // genuine JSON null.)
     Object parsed = Json.parse(text);
-    if (200 == response.statusCode() && null == parsed && !"null".equals(text.trim())) {
+    if (200 == response.statusCode() && null == parsed && !Json.isnull(text)) {
       throw new SekretoError("sekreto: malformed response from " + url.split("\\?")[0]);
     }
 

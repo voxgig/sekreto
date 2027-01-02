@@ -6,7 +6,7 @@ import time
 from ..addr import checkaddr
 from ..sekreto import SekretoError, vaultref, writejson
 from ..providers import Provider, filetext, providerplugin
-from .httpjson import fetchjson, tonumber
+from .httpjson import dig, fetchjson, tonumber
 
 
 def kvof(given):
@@ -106,13 +106,13 @@ class HashicorpProvider(Provider):
             'POST', url, self.baseheaders(), writejson(body), self.refuse
         )
 
-        got = ((resbody or {}).get('auth') or {}).get('client_token')
+        got = dig(resbody, 'auth', 'client_token')
         if 200 != status or not got:
             raise SekretoError(
                 'sekreto: hashicorp login failed: ' + str(status) + ': ' + url
             )
 
-        lease = tonumber(((resbody or {}).get('auth') or {}).get('lease_duration'))
+        lease = tonumber(dig(resbody, 'auth', 'lease_duration'))
         self.renewat = time.time() + max(lease - 60, 1) if 0 < lease else float('inf')
 
         return str(got)
@@ -138,12 +138,8 @@ class HashicorpProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: hashicorp error: ' + str(status) + ': ' + url)
 
-        if 1 == self.kv:
-            data = (body or {}).get('data')
-        else:
-            data = ((body or {}).get('data') or {}).get('data')
-
-        value = data.get(ref['field']) if isinstance(data, dict) else None
+        data = dig(body, 'data') if 1 == self.kv else dig(body, 'data', 'data')
+        value = dig(data, ref['field'])
 
         return None if value is None else str(value)
 

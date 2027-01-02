@@ -221,7 +221,9 @@ itself, and the core jar does not reach a plugin.
 - **No kotlinx.serialization, no Gson.** `Json.kt` is a sealed class plus a
   small parser. `Json.parse` answers `null` for text that is not JSON and
   `Json.Null` for the literal `null`, which is the distinction
-  `fetchjson` needs: only the first means the store could not answer.
+  `fetchjson` needs: only the first means the store could not answer. The
+  parser caps nesting at 128, because a response body arrives before any
+  trust check, and `[[[[…` must not overflow the stack.
 - **A `SekretoError` crosses the plugin boundary under the code
   `sekreto_error`** and comes back out as itself. The spec pins those
   messages byte for byte, and voxgig/plugin wraps a code-less error raised

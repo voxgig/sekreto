@@ -170,10 +170,17 @@ static sek_err awssecrets_lookup(sek_provider *self, const char *name, char **ou
   {
     /* The AWS idiom is one JSON map per secret, so the secret's own value
      * is parsed and the field taken out of it. */
-    sek_json *parsed = sek_json_parse(pool, text);
+    int nul = 0;
+    sek_json *parsed = sek_json_read(pool, text, &nul);
 
     if (NULL != parsed && SEK_JSON_OBJ == parsed->type) {
-      const char *found = sek_json_text(pool, sek_json_dig(parsed, ref.field, NULL));
+      const char *found;
+
+      if (nul) {
+        return sek_strdup(pool, "sekreto: aws secretsmanager: undecodable secret");
+      }
+
+      found = sek_json_text(pool, sek_json_dig(parsed, ref.field, NULL));
       if (NULL != found) {
         *out = sek_strdup(pool, found);
       }

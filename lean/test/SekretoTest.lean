@@ -706,6 +706,34 @@ def seamJsonNumbers : IO Fault := do
     reads "-0.5" (-0.5), reads "1e2" 100.0, reads "1E+2" 100.0, reads "1.5e-3" 0.0015,
     reads "0e0" 0.0])
 
+/-- Texts that JSON.parse refuses, and texts that it reads, each with what it
+holds under `a`. -/
+def seamJsonTexts : IO Fault := do
+  let refused := fun (text : String) =>
+    (Sekreto.Json.parse text).map (fun _ => s!"{Sekreto.Json.quote text} was read")
+  let reads := fun (row : String × String) =>
+    wants row.1 row.2 (((Sekreto.Json.parse row.1).bind (·.get? "a")).bind
+      Sekreto.Json.asstr |>.getD "<nothing>")
+
+  return firstfault ([
+    "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+    "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+    "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+    "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+    "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+    "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\x01y\"", "\"x\ty\"", "\"x\ny\"",
+    "\"x\ry\"", "\"x\x1fy\"", "\"x\x00y\"", "{\"x\ty\":1}", "[\x0c1]", "[\x0b1]", "[\x001]",
+    "[\x1c1]", "[\x851]", "[\xa01]", "[\u16801]", "[\u20001]", "[\u20281]", "[\u202f1]",
+    "[\u205f1]", "[\u30001]", "\x0c1", "1\x0c", "1\x00", "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":",
+    "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "", " "].map refused ++ [
+    (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+    ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+    ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\x08\x0c\n\r\tA\xe9\u20ac"),
+    ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+    ("{\"a\":\"\x7f\x85\u2028\"}", "\x7f\x85\u2028"), ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+    ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+    ("{\"\":\"x\",\"a\":\"y\"}", "y")].map reads)
+
 /-- Each number that is read is one JSON.parse reads, as its double's bits.
 Digits and an exponent may be as many as a store sends, so none of them may
 end the process or take its time. -/
@@ -911,6 +939,7 @@ def SEAMS : List Seam := [
   { name := "plugins/pluginimports", check := seamPluginImports },
   { name := "json/surrogates", check := seamSurrogates },
   { name := "json/numbers", check := seamJsonNumbers },
+  { name := "json/texts", check := seamJsonTexts },
   { name := "json/numbersizes", check := seamJsonNumberSizes },
   { name := "plugins/expiry", check := seamExpiry },
   { name := "plugins/rounding", check := seamRounding },

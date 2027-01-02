@@ -37,7 +37,7 @@ import Defs (Definition (..))
 import Hashicorp (hashicorp)
 import qualified Host as Plugin
 import Httpjson (never, nowms, renewtime, textnumber)
-import Json (Json (..), parse)
+import Json (Json (..), dig, parse)
 import Provider (Provider (..), SekretoError (..))
 import Providers
   ( ProviderSpec (..),
@@ -617,6 +617,38 @@ anumberthatisnotjsonsisrefused = do
       ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0)
     ]
 
+-- Texts that JSON.parse refuses, and texts that it reads, each with what it
+-- holds under `a`.
+atextisreadasjsonparsereadsit :: IO ()
+atextisreadasjsonparsereadsit = do
+  mapM_
+    (\text -> same (show text) Nothing (parse text))
+    [
+      "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+      "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+      "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+      "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+      "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+      "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\x1y\"", "\"x\ty\"", "\"x\ny\"",
+      "\"x\ry\"", "\"x\x1Fy\"", "\"x\x0y\"", "{\"x\ty\":1}", "[\f1]", "[\v1]", "[\x0\&1]",
+      "[\x1C\&1]", "[\x85\&1]", "[\xA0\&1]", "[\x1680\&1]", "[\x2000\&1]", "[\x2028\&1]",
+      "[\x202F\&1]", "[\x205F\&1]", "[\x3000\&1]", "\f1", "1\f", "1\x0", "{\"a\":\"b",
+      "{\"a\":\"b\"", "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "",
+      " "
+    ]
+
+  mapM_
+    (\(text, want) -> same (show text) (Just (JStr want)) (dig (parse text) ["a"]))
+    [
+      (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+      ("{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"),
+      ("{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\xE9\x20AC"),
+      ("{\"a\":\"\\\\q\"}", "\\q"), ("{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"),
+      ("{\"a\":\"\x7F\x85\x2028\"}", "\x7F\x85\x2028"), ("{\"a\":\"x\",\"a\":\"y\"}", "y"),
+      ("{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"),
+      ("{\"\":\"x\",\"a\":\"y\"}", "y")
+    ]
+
 -- Digits and an exponent may be as many as a store sends, and each number
 -- that is read is the one JSON.parse reads.
 anumberofanysizeisreadasjsonsis :: IO ()
@@ -997,6 +1029,7 @@ main = do
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
   check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
   check "a text that is not UTF-8 is read as the canonical reads it" atextthatisnotutf8isread
+  check "a text is read as JSON.parse reads it" atextisreadasjsonparsereadsit
   check "a number of any size is read as JSON's is" anumberofanysizeisreadasjsonsis
   check "an expiry is read as Number() reads it" anexpiryisreadasnumberreadsit
   check "a number is rounded once" anumberisroundedonce

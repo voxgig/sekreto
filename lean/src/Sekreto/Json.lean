@@ -301,11 +301,23 @@ private partial def readstr (chars : List Char) (out : String) : Option (String 
       | some (ch, more) => readstr more (out.push ch)
       | none => none
     else none
-  | ch :: rest => readstr rest (out.push ch)
+  | ch :: rest => if ch.toNat < 0x20 then none else readstr rest (out.push ch)
 
 private def word (chars : List Char) (want : String) : Option (List Char) :=
   let wanted := want.toList
   if wanted.isPrefixOf chars then some (chars.drop wanted.length) else none
+
+/-- An object's fields in their order, from those read, which come last
+first. A name given twice keeps its first place and takes its last value,
+as `JSON.parse` has it. -/
+private def lastwins (read : List (String × Json)) : List (String × Json) :=
+  let byname := read.reverse.zipIdx.mergeSort fun a b => a.1.1 ≤ b.1.1
+  let merged := byname.foldl (init := []) fun out field =>
+    match out with
+    | held :: rest =>
+      if held.1.1 == field.1.1 then (field.1, held.2) :: rest else field :: out
+    | [] => [field]
+  (merged.mergeSort fun a b => a.2 ≤ b.2).map Prod.fst
 
 mutual
 
@@ -350,9 +362,9 @@ private partial def readobj (reader : Reader) (out : List (String × Json)) : Op
         | some (value, next) =>
           let next := skipws next
           match next.rest with
-          | ',' :: tail => readobj { next with rest := tail } (out ++ [(key, value)])
+          | ',' :: tail => readobj { next with rest := tail } ((key, value) :: out)
           | '}' :: tail =>
-            some (Json.obj (out ++ [(key, value)]),
+            some (Json.obj (lastwins ((key, value) :: out)),
               { next with rest := tail, depth := next.depth - 1 })
           | _ => none
       | _ => none

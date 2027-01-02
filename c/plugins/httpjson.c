@@ -614,7 +614,8 @@ sek_err sek_fetchjson(sek_pool *pool, const char *method, const char *url, const
   }
 
   out->status = res.status;
-  out->body = sek_json_parse(pool, res.body);
+  /* No JSON holds a byte 00, and the reader sees nothing behind one. */
+  out->body = res.bodylen == strlen(res.body) ? sek_json_parse(pool, res.body) : NULL;
 
   /* A success status promised JSON. A body that does not parse means the
    * store could not answer coherently, and treating that as a miss would

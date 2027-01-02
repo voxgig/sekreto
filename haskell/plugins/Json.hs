@@ -30,7 +30,7 @@ module Json
   )
 where
 
-import Data.Char (chr, isDigit, isHexDigit, isSpace, ord)
+import Data.Char (chr, isDigit, isHexDigit, ord)
 import Data.List (foldl')
 import Numeric (readHex, showHex)
 
@@ -142,7 +142,7 @@ maxdepth :: Int
 maxdepth = 128
 
 skip :: String -> String
-skip = dropWhile isSpace
+skip = dropWhile (`elem` " \t\n\r")
 
 value :: Int -> String -> Maybe (Json, String)
 value depth body
@@ -211,7 +211,9 @@ jstring = walk ""
         (char, left) <- unicode rest
         walk (char : sofar) left
       _ -> Nothing
-    walk sofar (head : rest) = walk (head : sofar) rest
+    walk sofar (head : rest)
+      | ' ' > head = Nothing
+      | otherwise = walk (head : sofar) rest
 
 -- | The rest of a @\\u@ escape as one character. A high surrogate joins the
 -- low one escaped after it; a half on its own is U+FFFD.

@@ -156,6 +156,14 @@ def fetchjson(method, url, headers, body=None, refuse=None):
         return status, None
 
 
+def dig(value, *keys):
+    """What an answer holds under the keys, one object in another. None
+    where a step is no object, as in an answer of another shape."""
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
 def urlpart(text):
     """One URL component, escaped the way encodeURIComponent does it -
     the addresses built here must match the canonical port's byte for

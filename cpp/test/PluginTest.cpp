@@ -1194,6 +1194,47 @@ void anumberthatisnotjsonsisrefused() {
   }
 }
 
+// Texts that JSON.parse refuses, and texts that it reads, each with what it
+// holds under `a`.
+void atextisreadasjsonparsereadsit() {
+  using namespace std::string_literals;
+  const std::vector<std::string> refused = {
+      "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+      "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+      "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+      "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+      "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+      "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\001y\"", "\"x\ty\"", "\"x\ny\"",
+      "\"x\ry\"", "\"x\037y\"", "\"x\000y\""s, "{\"x\ty\":1}", "[\f1]", "[\v1]", "[\0001]"s,
+      "[\0341]", "[\302\2051]", "[\302\2401]", "[\341\232\2001]", "[\342\200\2001]",
+      "[\342\200\2501]", "[\342\200\2571]", "[\342\201\2371]", "[\343\200\2001]", "\f1", "1\f",
+      "1\000"s, "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":", "{\"a\"", "{\"a", "{", "[1", "[", "\"a",
+      "\"a\\", "\"a\\u00", "", " ",
+  };
+  const std::vector<std::pair<std::string, std::string>> read = {
+      {" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"},
+      {"{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"},
+      {"{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\303\251\342\202\254"},
+      {"{\"a\":\"\\\\q\"}", "\\q"}, {"{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"},
+      {"{\"a\":\"\177\302\205\342\200\250\"}", "\177\302\205\342\200\250"},
+      {"{\"a\":\"x\",\"a\":\"y\"}", "y"},
+      {"{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"},
+      {"{\"\":\"x\",\"a\":\"y\"}", "y"},
+  };
+  sekreto::Json doc;
+
+  for (const std::string& text : refused) {
+    truth(!sekreto::Json::parse(text, doc), sekreto::Json::quote(text) + " was read");
+  }
+
+  for (const auto& entry : read) {
+    std::string held;
+    truth(sekreto::Json::parse(entry.first, doc), entry.first + " was refused");
+    truth(doc.get("a").asstr(held), entry.first + " holds no text");
+    same(held, entry.second, entry.first);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1230,6 +1271,7 @@ int main(int argc, char** argv) {
   testcase("locale", thelocaleistheoneasked);
   testcase("numbers", anumberisjsonsinanylocale);
   testcase("grammar", anumberthatisnotjsonsisrefused);
+  testcase("jsontext", atextisreadasjsonparsereadsit);
   testcase("numberexpiry", anexpiryisreadasnumberreadsit);
   testcase("radixrounding", aliteralinanotherradixisroundedonce);
   testcase("roundsread", adocumentsroundcountisacountornone);

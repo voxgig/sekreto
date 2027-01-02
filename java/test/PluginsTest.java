@@ -402,6 +402,58 @@ public final class PluginsTest {
     same(List.of(0.0, 10.0, 0.5), Json.parse("[0,10,0.5]"), "[0,10,0.5]");
   }
 
+  // Texts that JSON.parse refuses, and texts that it reads, each with what
+  // it holds under `a`.
+  static void atextisreadasjsonparsereadsit() {
+    String[] refused = {
+      "{\"a\":1} x", "{\"a\":1}{\"a\":2}", "{\"a\":1}}", "{\"a\":1},", "1 2", "[1]]", "truex",
+      "nullx", "{\"a\":1 \"b\":2}", "[1 2]", "{\"a\":1]", "[1}", "{\"a\":1,}", "[1,]", "{,\"a\":1}",
+      "[,1]", "{\"a\":1,,\"b\":2}", "[1,,2]", "{\"a\"}", "{\"a\" 1}", "{\"a\"=1}", "{\"a\":}",
+      "{\"a\"::1}", "{a:1}", "{'a':1}", "'a'", "tru", "True", "undefined", "\"\\q\"", "\"\\'\"",
+      "\"\\x41\"", "\"\\U0041\"", "\"\\0\"", "\"\\\n\"", "/* c */{\"a\":1}", "{\"a\":1/* c */}",
+      "{\"a\":1}//c", "{\"a\":1//c\n}", "#c\n{\"a\":1}", "\"x\u0001y\"", "\"x\ty\"", "\"x\ny\"",
+      "\"x\ry\"", "\"x\u001fy\"", "\"x\u0000y\"", "{\"x\ty\":1}", "[\f1]", "[\u000b1]", "[\u00001]",
+      "[\u001c1]", "[\u00851]", "[\u00a01]", "[\u16801]", "[\u20001]", "[\u20281]", "[\u202f1]",
+      "[\u205f1]", "[\u30001]", "\f1", "1\f", "1\u0000", "{\"a\":\"b", "{\"a\":\"b\"", "{\"a\":",
+      "{\"a\"", "{\"a", "{", "[1", "[", "\"a", "\"a\\", "\"a\\u00", "", " ",
+    };
+    String[][] read = {
+      {" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"},
+      {"{\"b\":{},\"c\":null,\"d\":true,\"e\":false,\"f\":-0.5e+1,\"a\":\"x\"}", "x"},
+      {"{\"a\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC\"}", "\"\\/\b\f\n\r\tA\u00e9\u20ac"},
+      {"{\"a\":\"\\\\q\"}", "\\q"}, {"{\"a\":\"// \\\"/* \\\\\"}", "// \"/* \\"},
+      {"{\"a\":\"\u007f\u0085\u2028\"}", "\u007f\u0085\u2028"}, {"{\"a\":\"x\",\"a\":\"y\"}", "y"},
+      {"{\"a\":\"x\",\"b\":1,\"a\":{\"a\":\"z\"},\"a\":\"y\"}", "y"},
+      {"{\"\":\"x\",\"a\":\"y\"}", "y"},
+    };
+
+    for (String text : refused) {
+      same(null, Json.parse(text), text);
+      same(false, Json.isnull(text), text);
+    }
+
+    for (String[] pair : read) {
+      same(pair[1], ((Map<?, ?>) Json.parse(pair[0])).get("a"), pair[0]);
+    }
+
+    for (String text : new String[] {"null", " \t\r\nnull\n"}) {
+      same(null, Json.parse(text), text);
+      same(true, Json.isnull(text), text);
+    }
+  }
+
+  // A store's answer arrives before any trust check, so one without end must
+  // not overflow the stack.
+  static void nestinghasalimit() {
+    for (String[] shape : new String[][] {{"[", "", "]"}, {"{\"a\":", "1", "}"}}) {
+      for (int depth : new int[] {1, 128, 129, 100000}) {
+        String text = shape[0].repeat(depth) + shape[1] + shape[2].repeat(depth);
+        same(128 >= depth, null != Json.parse(text), depth + " levels of " + shape[0]);
+        same(null, Json.parse(shape[0].repeat(depth)), depth + " levels cut off");
+      }
+    }
+  }
+
   // An expiry is read as the canonical's Number() reads it. Each row is a
   // text and the seconds from now to its renew time there: never, a count,
   // or 1e30 for a time past any process, which a clock of whole
@@ -763,6 +815,8 @@ public final class PluginsTest {
     testcase("unreachedstore", PluginsTest::astorethatcannotbereachedfails);
     testcase("notaproviderplugin", PluginsTest::adefinitionthatisnotaproviderpluginisrefused);
     testcase("jsonnumber", PluginsTest::anumberthatisnotjsonsisrefused);
+    testcase("jsontext", PluginsTest::atextisreadasjsonparsereadsit);
+    testcase("nesting", PluginsTest::nestinghasalimit);
     testcase("numberexpiry", PluginsTest::anexpiryisreadasnumberreadsit);
     testcase("escapedigits", PluginsTest::anescapeisfourhexdigits);
 

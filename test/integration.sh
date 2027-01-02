@@ -400,11 +400,16 @@ for lang in $LANGS; do
 
   # 3c. A 200 WHOSE BODY IS NOT JSON IS A FAILURE, NOT A MISS. Under the
   #     first two mounts the vault answers with a number that JSON has not,
-  #     "01" and then "NaN". Under the other four a `\u` escape is not four
+  #     "01" and then "NaN". Under the next four a `\u` escape is not four
   #     hex digits: a sign, a digit of another script or an underscore
-  #     stands in one's place. JSON.parse refuses all six, so a port whose
-  #     reader takes one goes on with a value no other port has.
-  for mount in leadingzero nan escapeplus escapeminus escapewide escapeunderscore; do
+  #     stands in one's place. The last nine, one each: the escape `\q`,
+  #     text after the value, no comma between two names, the other bracket
+  #     at the end of a map, a comment, a line feed inside a text, a form
+  #     feed in front, a byte 00 behind, and an end inside the secret.
+  #     JSON.parse refuses them all, so a port whose reader takes one goes
+  #     on with a value no other port has.
+  for mount in leadingzero nan escapeplus escapeminus escapewide escapeunderscore \
+    escapeother textafter nocomma otherbracket comment linefeed formfeed nulafter cutoff; do
     WHY='malformed response' LABEL="$lang/hashicorp not JSON: $mount" \
       STORE= check "$lang" hashicorp denied \
       VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
@@ -534,6 +539,25 @@ for lang in $LANGS; do
     VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
     VAULT_TOKEN="$VAULT_TOKEN" \
     VAULT_MOUNT=exponents
+
+  # 3j. A FIELD THAT IS THERE TWICE. The last one counts, as JSON.parse has
+  #     it, and the first is not the secret.
+  LABEL="$lang/hashicorp a field twice" STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN" \
+    VAULT_MOUNT=twice
+
+  # 3k. JSON OF ANOTHER SHAPE IS A MISS. The whole answer is a list, then a
+  #     text, and then one of them stands where the fields should be. There
+  #     is no secret in it, and a port must say so itself, with no error of
+  #     its language.
+  for mount in onlylist onlytext datalist datatext; do
+    WHY='unknown secret' LABEL="$lang/hashicorp another shape: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
 
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
@@ -665,6 +689,16 @@ for lang in $LANGS; do
     check "$lang" awssecrets ok \
     AWS_ENDPOINT="http://127.0.0.1:0$AWS_PORT" \
     AWS_REGION=us-east-1 \
+    AWS_ACCESS_KEY_ID="$AWS_KEYID" \
+    AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
+
+  #     In the region `textafter` the SecretString is a map with more text
+  #     behind it. That is no JSON, so it is a plain text with no fields,
+  #     and a port that reads the map out of it hands over the wrong one.
+  WHY='unknown secret' LABEL="$lang/awssecrets text after the map" \
+    STORE= check "$lang" awssecrets denied \
+    AWS_ENDPOINT="http://127.0.0.1:$AWS_PORT" \
+    AWS_REGION=textafter \
     AWS_ACCESS_KEY_ID="$AWS_KEYID" \
     AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
 

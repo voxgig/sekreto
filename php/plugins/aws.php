@@ -187,12 +187,12 @@ class AwsSecretsProvider implements Provider
             return null;
         }
 
-        // Decoded without assoc, so a JSON object is distinguishable from a
-        // JSON array: only an object carries named fields.
-        $parsed = json_decode($text);
+        // Only a JSON object carries named fields, and PHP reads a JSON
+        // array as an array too.
+        $parsed = json_decode($text, true);
 
-        if ($parsed instanceof \stdClass) {
-            $value = $parsed->{$ref['field']} ?? null;
+        if (is_array($parsed) && str_starts_with(ltrim($text), '{')) {
+            $value = $parsed[$ref['field']] ?? null;
             return null === $value ? null : (string) $value;
         }
 

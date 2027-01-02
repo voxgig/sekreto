@@ -38,6 +38,10 @@ private fun hex4(text: String, from: Int): Int {
 // "1." and ".5".
 private val NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 
+// How many lists and objects may stand one in another. A store's answer
+// arrives before any trust check, and one without end overflows the stack.
+private const val MAXDEPTH = 128
+
 sealed class Json {
 
     object Null : Json()
@@ -106,7 +110,7 @@ sealed class Json {
             return try {
                 val reader = Reader(text)
                 reader.skip()
-                val value = reader.value()
+                val value = reader.value(0)
                 reader.skip()
                 if (!reader.done()) {
                     throw JsonError("sekreto: json: trailing content at ${reader.at}")
@@ -186,19 +190,22 @@ sealed class Json {
         fun done(): Boolean = at >= text.length
 
         fun skip() {
-            while (at < text.length && text[at].isWhitespace()) {
+            while (at < text.length && text[at] in " \t\n\r") {
                 at++
             }
         }
 
-        fun value(): Json {
+        fun value(depth: Int): Json {
             if (done()) {
                 throw JsonError("sekreto: json: unexpected end")
             }
+            if (MAXDEPTH == depth && text[at] in "{[") {
+                throw JsonError("sekreto: json: too deep at $at")
+            }
 
             return when (text[at]) {
-                '{' -> obj()
-                '[' -> arr()
+                '{' -> obj(depth + 1)
+                '[' -> arr(depth + 1)
                 '"' -> Str(str())
                 't' -> { word("true"); Bool(true) }
                 'f' -> { word("false"); Bool(false) }
@@ -214,7 +221,7 @@ sealed class Json {
             at += want.length
         }
 
-        fun obj(): Json {
+        fun obj(depth: Int): Json {
             val out = LinkedHashMap<String, Json>()
             at++ // {
 
@@ -235,7 +242,7 @@ sealed class Json {
                 at++
 
                 skip()
-                out[key] = value()
+                out[key] = value(depth)
                 skip()
 
                 if (done()) {
@@ -254,7 +261,7 @@ sealed class Json {
             }
         }
 
-        fun arr(): Json {
+        fun arr(depth: Int): Json {
             val out = mutableListOf<Json>()
             at++ // [
 
@@ -266,7 +273,7 @@ sealed class Json {
 
             while (true) {
                 skip()
-                out.add(value())
+                out.add(value(depth))
                 skip()
 
                 if (done()) {
@@ -298,6 +305,10 @@ sealed class Json {
 
                 if ('"' == ch) {
                     return out.toString()
+                }
+
+                if (' ' > ch) {
+                    throw JsonError("sekreto: json: control character at $at")
                 }
 
                 if ('\\' != ch) {

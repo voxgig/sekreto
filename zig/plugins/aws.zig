@@ -206,7 +206,7 @@ pub const AwsSecretsProvider = struct {
                 return .{ .err = try sekreto.fail(alloc, "sekreto: aws secretsmanager: undecodable secret", .{}) } };
         };
 
-        const parsed = std.json.parseFromSlice(std.json.Value, alloc, text, .{}) catch {
+        const parsed = std.json.parseFromSlice(std.json.Value, alloc, text, httpjson.JSONREAD) catch {
             // A plain-string secret is the whole value; it has no named
             // fields.
             return .{ .ok = if (std.mem.eql(u8, "value", ref.field)) text else null };

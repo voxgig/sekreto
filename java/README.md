@@ -129,6 +129,13 @@ it named, and nothing else.
 
 ## Notes
 
+- **No Jackson, no Gson.** `Json.java` is a reader and a writer over plain
+  Java values. `Json.parse` answers `null` for text that is not JSON: text
+  behind the value, a missing comma, a body that was cut off. A literal
+  `null` reads as `null` too, so `Json.isnull` is there for the distinction
+  `fetchjson` needs: only the first means the store could not answer. The
+  reader caps nesting at 128, because a response body arrives before any
+  trust check, and `[[[[…` must not overflow the stack.
 - **stdout and stderr are opened as UTF-8, not left to the platform.**
   `System.out` encodes with the default character set, and a process
   started with no `LANG` — a container, a systemd unit — gets ASCII,

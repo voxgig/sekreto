@@ -28,6 +28,14 @@ public final class Json {
   // "1.", ".5", "NaN" and "1d".
   private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 
+  private static final Pattern NULL = Pattern.compile("[ \t\n\r]*null[ \t\n\r]*");
+
+  // How many lists and objects may stand one in another. A store's answer
+  // arrives before any trust check, and one without end overflows the stack.
+  private static final int MAXDEPTH = 128;
+
+  // Each step throws where the text is not JSON, and reading past its end
+  // throws as well.
   private static final class Reader {
     private final String text;
     private int at;
@@ -37,33 +45,38 @@ public final class Json {
     }
 
     void skip() {
-      while (at < text.length() && Character.isWhitespace(text.charAt(at))) {
+      while (at < text.length() && 0 <= " \t\n\r".indexOf(text.charAt(at))) {
         at++;
       }
     }
 
     char peek() {
-      return at < text.length() ? text.charAt(at) : '\0';
+      return text.charAt(at);
+    }
+
+    void take(char want) {
+      if (want != text.charAt(at)) {
+        throw new IllegalArgumentException("not JSON");
+      }
+      at++;
     }
 
     boolean done() {
       return at >= text.length();
     }
 
-    Object value() {
+    Object value(int depth) {
       skip();
-
-      if (done()) {
-        return null;
-      }
-
       char head = peek();
 
+      if (MAXDEPTH == depth && ('{' == head || '[' == head)) {
+        throw new IllegalArgumentException("too deep");
+      }
       if ('{' == head) {
-        return object();
+        return object(depth + 1);
       }
       if ('[' == head) {
-        return array();
+        return array(depth + 1);
       }
       if ('"' == head) {
         return string();
@@ -84,7 +97,7 @@ public final class Json {
       return number();
     }
 
-    Map<String, Object> object() {
+    Map<String, Object> object(int depth) {
       Map<String, Object> out = new LinkedHashMap<>();
       at++; // {
       skip();
@@ -94,12 +107,12 @@ public final class Json {
         return out;
       }
 
-      while (!done()) {
+      while (true) {
         skip();
         String key = string();
         skip();
-        at++; // :
-        out.put(key, value());
+        take(':');
+        out.put(key, value(depth));
         skip();
 
         if (',' == peek()) {
@@ -107,14 +120,12 @@ public final class Json {
           continue;
         }
 
-        at++; // }
-        break;
+        take('}');
+        return out;
       }
-
-      return out;
     }
 
-    List<Object> array() {
+    List<Object> array(int depth) {
       List<Object> out = new ArrayList<>();
       at++; // [
       skip();
@@ -124,8 +135,8 @@ public final class Json {
         return out;
       }
 
-      while (!done()) {
-        out.add(value());
+      while (true) {
+        out.add(value(depth));
         skip();
 
         if (',' == peek()) {
@@ -133,11 +144,9 @@ public final class Json {
           continue;
         }
 
-        at++; // ]
-        break;
+        take(']');
+        return out;
       }
-
-      return out;
     }
 
     // Four hex digits and nothing else: Integer.parseInt takes a sign, and
@@ -157,13 +166,17 @@ public final class Json {
 
     String string() {
       StringBuilder out = new StringBuilder();
-      at++; // opening quote
+      take('"');
 
-      while (at < text.length()) {
+      while (true) {
         char head = text.charAt(at++);
 
         if ('"' == head) {
-          break;
+          return out.toString();
+        }
+
+        if (0x20 > head) {
+          throw new IllegalArgumentException("control character");
         }
 
         if ('\\' != head) {
@@ -173,6 +186,11 @@ public final class Json {
 
         char next = text.charAt(at++);
         switch (next) {
+          case '"':
+          case '\\':
+          case '/':
+            out.append(next);
+            break;
           case 'n':
             out.append('\n');
             break;
@@ -193,11 +211,9 @@ public final class Json {
             at += 4;
             break;
           default:
-            out.append(next);
+            throw new IllegalArgumentException("escape");
         }
       }
-
-      return out.toString();
     }
 
     Double number() {
@@ -224,10 +240,21 @@ public final class Json {
     }
 
     try {
-      return new Reader(text).value();
+      Reader reader = new Reader(text);
+      Object value = reader.value(0);
+      reader.skip();
+      return reader.done() ? value : null;
     } catch (RuntimeException err) {
       return null;
     }
+  }
+
+  /**
+   * Whether a text is the JSON null, which {@link #parse} answers as it
+   * does text that is not JSON.
+   */
+  public static boolean isnull(String text) {
+    return NULL.matcher(text).matches();
   }
 
   /** Render a value as compact JSON. */

@@ -385,7 +385,11 @@ obligation is made to fail before it is made to pass.
   before any trust check, and `[[[[…` must not overflow the stack. A
   number is scanned by JSON's grammar before `sek_numread` converts it:
   that scanner would also take `+1`, `01`, `1.` and `.5`, and an answer
-  that holds one of those is malformed, as it is to `JSON.parse`.
+  that holds one of those is malformed, as it is to `JSON.parse`. So is one
+  that holds `\u0000` in a text or a name, which `JSON.parse` reads: a C text
+  ends there, and the piece in front of it is another secret. In the
+  `SecretString` of AWS Secrets Manager it is an error for the same reason,
+  and no plain text.
 - **HTTP/1.1 is framed in-tree, and that is why the binding is OpenSSL
   and not libcurl.** libcurl is an HTTP client; taking it would carry the
   framing across the line the dependency rule draws. The client follows

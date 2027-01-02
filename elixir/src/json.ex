@@ -253,9 +253,18 @@ defmodule Sekreto.Json do
 
     case skip(rest) do
       <<?,, more::binary>> -> pobj(skip(more), depth, acc)
-      <<?}, more::binary>> -> {{:obj, Enum.reverse(acc)}, more}
+      <<?}, more::binary>> -> {{:obj, settled(Enum.reverse(acc))}, more}
       _other -> throw(:badjson)
     end
+  end
+
+  # A name given twice keeps its first place and takes its last value.
+  defp settled(pairs) do
+    last = Map.new(pairs)
+
+    pairs
+    |> Enum.uniq_by(fn {key, _value} -> key end)
+    |> Enum.map(fn {key, _value} -> {key, Map.fetch!(last, key)} end)
   end
 
   defp parr(<<?], rest::binary>>, _depth, []), do: {{:arr, []}, rest}
@@ -291,6 +300,8 @@ defmodule Sekreto.Json do
   end
 
   defp pstr(<<>>, _acc), do: throw(:badjson)
+
+  defp pstr(<<ch, _rest::binary>>, _acc) when ch < 0x20, do: throw(:badjson)
 
   defp pstr(<<ch::utf8, rest::binary>>, acc), do: pstr(rest, [<<ch::utf8>> | acc])
 

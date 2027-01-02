@@ -129,7 +129,7 @@ module VoxgigSekreto
       end
 
       parsed = begin
-        JSON.parse(text)
+        VoxgigSekreto.readjson(text)
       rescue JSON::ParserError
         nil
       end

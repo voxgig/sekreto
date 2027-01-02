@@ -21,7 +21,10 @@ use warnings;
 
 use File::Basename qw(dirname);
 use File::Spec;
-use Test::More tests => 19;
+use IO::Socket::INET ();
+use JSON::PP ();
+use POSIX ();
+use Test::More tests => 21;
 
 use PluginHome ();
 
@@ -560,6 +563,122 @@ subtest 'an expiry is read as Number() reads it' => sub {
         like( $lead->($text), qr/\A(?:1e30|never)\z/, 'a lifetime near the largest float' );
     }
     is( $lead->("3600\xFF"),             'never', 'a byte that is not UTF-8' );
+};
+
+# --- a text as JSON ------------------------------------------------------
+
+# Texts that JSON.parse refuses, as the bytes a store sends.
+my @NOTJSON = (
+    '{"a":1} x', '{"a":1}{"a":2}', '{"a":1}}', '{"a":1},', '1 2', '[1]]', 'truex', 'nullx',
+    '{"a":1 "b":2}', '[1 2]', '{"a":1]', '[1}', '{"a":1,}', '[1,]', '{,"a":1}', '[,1]',
+    '{"a":1,,"b":2}', '[1,,2]', '{"a"}', '{"a" 1}', '{"a"=1}', '{"a":}', '{"a"::1}', '{a:1}',
+    "{'a':1}", "'a'", 'tru', 'True', 'undefined', '"\\q"', "\"\\'\"", '"\\x41"', '"\\U0041"',
+    '"\\0"', "\"\\\n\"", '/* c */{"a":1}', '{"a":1/* c */}', '{"a":1}//c', "{\"a\":1//c\n}",
+    "#c\n{\"a\":1}", "\"x\x01y\"", "\"x\ty\"", "\"x\ny\"", "\"x\ry\"", "\"x\x1Fy\"", "\"x\x00y\"",
+    "{\"x\ty\":1}", "[\f1]", "[\x0B1]", "[\x001]", "[\x1C1]", "[\xC2\x851]", "[\xC2\xA01]",
+    "[\xE1\x9A\x801]", "[\xE2\x80\x801]", "[\xE2\x80\xA81]", "[\xE2\x80\xAF1]", "[\xE2\x81\x9F1]",
+    "[\xE3\x80\x801]", "\f1", "1\f", "1\x00", '{"a":"b', '{"a":"b"', '{"a":', '{"a"', '{"a', '{',
+    '[1', '[', '"a', '"a\\', '"a\\u00', '', ' ',
+);
+
+# Texts that it reads, each with what it holds under `a`.
+my @ISJSON = (
+    [ " \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", 'x' ],
+    [ '{"b":{},"c":null,"d":true,"e":false,"f":-0.5e+1,"a":"x"}', 'x' ],
+    [ '{"a":"\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20AC"}', "\"\\/\b\f\n\r\tA\xC3\xA9\xE2\x82\xAC" ],
+    [ '{"a":"\\\\q"}', '\\q' ], [ '{"a":"// \\"/* \\\\"}', '// "/* \\' ],
+    [ "{\"a\":\"\x7F\xC2\x85\xE2\x80\xA8\"}", "\x7F\xC2\x85\xE2\x80\xA8" ],
+    [ '{"a":"x","a":"y"}', 'y' ], [ '{"a":"x","b":1,"a":{"a":"z"},"a":"y"}', 'y' ],
+    [ '{"":"x","a":"y"}', 'y' ],
+);
+
+# What a chain of one store makes of the answers, which a server in a
+# process of its own gives, one a request.
+sub asked {
+    my ( $spec, $name, $lookups, @answers ) = @_;
+
+    my $server = IO::Socket::INET->new( Listen => 5, LocalAddr => '127.0.0.1' )
+        or die "cannot listen: $!";
+    my $addr  = 'http://127.0.0.1:' . $server->sockport;
+    my $child = fork;
+    die "cannot fork: $!" if !defined $child;
+
+    if ( !$child ) {
+        for my $answer (@answers) {
+            my $conn   = $server->accept or last;
+            my $length = 0;
+            while ( my $line = <$conn> ) {
+                $length = $1 if $line =~ /\Acontent-length:\s*([0-9]+)/i;
+                last if "\r\n" eq $line;
+            }
+            read $conn, my $body, $length if $length;
+            print {$conn} "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                . length($answer) . "\r\n\r\n" . $answer;
+            close $conn;
+        }
+        POSIX::_exit(0);
+    }
+    close $server;
+
+    my $secrets = Voxgig::Sekreto->new(
+        {
+            plugins   => allplugins(),
+            providers => [ { %$spec, addr => $addr } ],
+            cache     => 0,
+        }
+    );
+    # A store that escapes a letter past ASCII gives it as a character, and
+    # one that does not as its bytes.
+    my @made = map {
+        local $SIG{__WARN__} = sub { die @_ };
+        my $value = eval { $secrets->try($name) };
+        $value = "$@" if $@;
+        utf8::encode($value) if defined $value && $value =~ /[^\x00-\xFF]/;
+        $value;
+    } 1 .. $lookups;
+
+    kill 'TERM', $child;
+    waitpid $child, 0;
+    return \@made;
+}
+
+subtest 'a text is read as JSON.parse reads it' => sub {
+    my %vault = ( kind => 'hashicorp', token => 't', kv => 1 );
+    my %aws   = ( kind => 'awssecrets', region => 'r', keyid => 'k', secret => 's' );
+    my $held  = sub { JSON::PP->new->encode( { SecretString => $_[0] } ) };
+
+    my $made = asked( \%vault, 'api.a', scalar(@NOTJSON), @NOTJSON );
+    my @read = grep { ( $made->[$_] // 'nothing' ) !~ /malformed response/ } 0 .. $#NOTJSON;
+    is_deeply( [ @NOTJSON[@read] ], [], 'an answer that is not JSON is malformed' );
+
+    my @plain = map { $held->($_) } @NOTJSON;
+    is_deeply( asked( \%aws, 'api', scalar(@plain), @plain ),
+        \@NOTJSON, 'a SecretString that is not is a plain text' );
+    is_deeply( asked( \%aws, 'api.a', scalar(@plain), @plain ),
+        [ map { undef } @NOTJSON ], 'with no fields' );
+
+    my @wanted = map { $_->[1] } @ISJSON;
+    my @under  = map { '{"data":' . $_->[0] . '}' } @ISJSON;
+    is_deeply( asked( \%vault, 'api.a', scalar(@under), @under ),
+        \@wanted, 'an answer that is JSON is read' );
+    my @map = map { $held->( $_->[0] ) } @ISJSON;
+    is_deeply( asked( \%aws, 'api.a', scalar(@map), @map ),
+        \@wanted, 'and a SecretString that is' );
+};
+
+# An entry that is no map has no id, and an item with no list has no fields.
+subtest 'a 1Password item of another shape holds no secret' => sub {
+    my @answers = '[{"id":"v"}]';
+    for my $held ( '"x"', '1', '[1]', 'true', 'null', '{}' ) {
+        for my $pair ( '[$] {}', '[{"id":"i"}] $', '[{"id":"i"}] {"fields":$}',
+            '[{"id":"i"}] {"fields":[$]}' )
+        {
+            push @answers, split / /, $pair =~ s/\$/$held/r;
+        }
+    }
+    my $spec = { kind => 'onepassword', token => 't', vault => 'v' };
+
+    is_deeply( asked( $spec, 'api.token', 24, @answers ), [ (undef) x 24 ], 'an item' );
 };
 
 # A custom provider: anything with `lookup` and `describe`.

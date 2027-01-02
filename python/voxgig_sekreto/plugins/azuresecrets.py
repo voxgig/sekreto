@@ -5,7 +5,7 @@ import time
 from ..addr import checkaddr
 from ..sekreto import SekretoError, flatname
 from ..providers import Provider, providerplugin
-from .httpjson import fetchjson, tonumber, urlpart
+from .httpjson import dig, fetchjson, tonumber, urlpart
 
 
 class AzuresecretsProvider(Provider):
@@ -56,11 +56,11 @@ class AzuresecretsProvider(Provider):
                 self.opts.get('refuse'),
             )
 
-            got = (body or {}).get('access_token')
+            got = dig(body, 'access_token')
             if 200 != status or not got:
                 raise SekretoError('sekreto: azure login failed: ' + str(status))
 
-            self.renewat = self.expiry((body or {}).get('expires_in'))
+            self.renewat = self.expiry(dig(body, 'expires_in'))
             return str(got)
 
         imds = ((opts.get('imdsaddr') or 'http://169.254.169.254').rstrip('/')
@@ -69,13 +69,13 @@ class AzuresecretsProvider(Provider):
 
         status, body = fetchjson('GET', imds, {'Metadata': 'true'}, None, self.opts.get('refuse'))
 
-        got = (body or {}).get('access_token')
+        got = dig(body, 'access_token')
         if 200 != status or not got:
             raise SekretoError(
                 'sekreto: azure: no token, no client credentials, and IMDS did not answer'
             )
 
-        self.renewat = self.expiry((body or {}).get('expires_in'))
+        self.renewat = self.expiry(dig(body, 'expires_in'))
         return str(got)
 
     def lookup(self, name):
@@ -110,7 +110,7 @@ class AzuresecretsProvider(Provider):
                 'sekreto: azure error: ' + str(status) + ': ' + url.split('?')[0]
             )
 
-        value = (body or {}).get('value')
+        value = dig(body, 'value')
         return None if value is None else str(value)
 
     def describe(self):

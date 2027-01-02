@@ -55,6 +55,9 @@ module VoxgigSekreto
   PASTFLOAT = (2**1024) - (2**970)
   LEASTHALF = Rational(1, 2**1075)
 
+  JSONESCAPE = %r{\\(?:["\\/bfnrt]|u\h{4})}n
+  JSONTEXT = /"[^"]*"/n
+
   module_function
 
   # Internal: where the white space that `bytes` starts with ends. The
@@ -173,6 +176,19 @@ module VoxgigSekreto
     1 == lengths.size && /\A[0-9]+[ \t]*\z/.match?(lengths[0]) && !res.key?('transfer-encoding')
   end
 
+  # A value from JSON text, as the canonical's JSON.parse reads it. Ruby's
+  # own also takes an escape that JSON has not, and a comment: a backslash
+  # is left when JSON's escapes are out, or a slash when the texts are.
+  def readjson(text)
+    plain = text.b.gsub(JSONESCAPE, '')
+
+    if plain.include?('\\') || plain.gsub(JSONTEXT, '').include?('/')
+      raise JSON::ParserError, 'not JSON'
+    end
+
+    JSON.parse(text)
+  end
+
   # One JSON round-trip, returning [status, parsed-json-or-nil]. A 404 is
   # a normal answer here, not an exception: callers decide on status
   # first. Network failure is always an error - an unreachable store is a
@@ -259,7 +275,7 @@ module VoxgigSekreto
     end
 
     parsed = begin
-      JSON.parse(text)
+      readjson(text)
     rescue JSON::ParserError, TypeError
       # A success status promised JSON; a body that does not parse means
       # the store could not answer coherently, and treating it as a miss

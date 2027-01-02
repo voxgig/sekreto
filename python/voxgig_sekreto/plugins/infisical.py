@@ -5,7 +5,7 @@ import time
 from ..addr import checkaddr
 from ..sekreto import SekretoError, envkey, writejson
 from ..providers import Provider, providerplugin
-from .httpjson import fetchjson, tonumber, urlpart
+from .httpjson import dig, fetchjson, tonumber, urlpart
 
 
 class InfisicalProvider(Provider):
@@ -42,11 +42,11 @@ class InfisicalProvider(Provider):
             self.opts.get('refuse'),
         )
 
-        got = (body or {}).get('accessToken')
+        got = dig(body, 'accessToken')
         if 200 != status or not got:
             raise SekretoError('sekreto: infisical login failed: ' + str(status))
 
-        expires = tonumber((body or {}).get('expiresIn'))
+        expires = tonumber(dig(body, 'expiresIn'))
         self.renewat = time.time() + max(expires - 60, 1) if 0 < expires else float('inf')
 
         return str(got)
@@ -79,7 +79,7 @@ class InfisicalProvider(Provider):
         if 200 != status:
             raise SekretoError('sekreto: infisical error: ' + str(status))
 
-        value = ((body or {}).get('secret') or {}).get('secretValue')
+        value = dig(body, 'secret', 'secretValue')
         return None if value is None else str(value)
 
     def describe(self):

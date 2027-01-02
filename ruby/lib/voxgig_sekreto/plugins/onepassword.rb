@@ -62,9 +62,9 @@ module VoxgigSekreto
 
       return nil if found.empty?
 
+      itemid = found[0].is_a?(Hash) ? found[0]['id'].to_s : ''
       status, item = VoxgigSekreto.fetchjson(
-        'GET', addr + '/v1/vaults/' + @vaultid + '/items/' + found[0]['id'].to_s, auth, nil,
-        @opts['refuse']
+        'GET', addr + '/v1/vaults/' + @vaultid + '/items/' + itemid, auth, nil, @opts['refuse']
       )
 
       if 200 != status

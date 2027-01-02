@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <string_view>
 
 namespace sekreto {
 
@@ -80,6 +82,22 @@ std::string shortest(double val) {
   }
 
   return out;
+}
+
+// A name given twice keeps its first place and takes its last value.
+void settle(std::vector<std::pair<std::string, Json>>& entries) {
+  std::map<std::string_view, size_t> last;
+  for (size_t at = 0; at < entries.size(); at++) last[entries[at].first] = at;
+  if (last.size() == entries.size()) return;
+
+  std::vector<std::pair<std::string, Json>> kept;
+  for (const auto& entry : entries) {
+    auto found = last.find(entry.first);
+    if (last.end() == found) continue;
+    kept.emplace_back(entry.first, entries[found->second].second);
+    last.erase(found);
+  }
+  entries = std::move(kept);
 }
 
 struct Reader {
@@ -190,6 +208,7 @@ struct Reader {
       if ('}' == text[pos]) {
         pos++;
         depth--;
+        settle(entries);
         return Json::obj(entries);
       }
 
@@ -317,6 +336,8 @@ struct Reader {
         pos++;
         return true;
       }
+
+      if (0x20 > static_cast<unsigned char>(ch)) break;
 
       if ('\\' != ch) {
         out.push_back(ch);

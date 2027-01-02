@@ -74,6 +74,9 @@ pub const CONNECT_TIMEOUT_MS = 10_000;
 /// bounds the time, not the allocation.
 const MAXBODY: u64 = 8 * 1024 * 1024;
 
+/// A name given twice is its last value, as JSON.parse has it.
+pub const JSONREAD: std.json.ParseOptions = .{ .duplicate_field_behavior = .use_last };
+
 /// Bounds one request by shutting its socket down if it outlasts
 /// CONNECT_TIMEOUT_MS.
 ///
@@ -304,7 +307,7 @@ pub fn fetchjson(
 
     const raw = text.writer.buffered();
 
-    const parsed = std.json.parseFromSlice(std.json.Value, alloc, raw, .{}) catch {
+    const parsed = std.json.parseFromSlice(std.json.Value, alloc, raw, JSONREAD) catch {
         // A success status promised JSON; a body that does not parse means
         // the store could not answer coherently.
         if (200 == status) {

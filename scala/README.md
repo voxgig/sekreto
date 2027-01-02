@@ -234,7 +234,9 @@ plugin.
   `Some(Json.Null)` for the literal `null`, which is the distinction
   `fetchjson` needs: only the first means the store could not answer. The
   same reads are offered on `Option[Json]` as extension methods, so a
-  provider can walk a response body without unwrapping at every step.
+  provider can walk a response body without unwrapping at every step. The
+  parser caps nesting at 128, because a response body arrives before any
+  trust check, and `[[[[…` must not overflow the stack.
 - **A provider crosses the plugin boundary as a `VOpaque`.**
   voxgig/plugin's Scala port models values as a sealed hierarchy rather
   than as `Any`, and a live provider is not data; `VOpaque` is that port's

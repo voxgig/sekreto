@@ -280,6 +280,10 @@ local function parsestring(text, pos)
       return table.concat(out), at + 1
     end
 
+    if 0x20 > ch:byte() then
+      bad('string')
+    end
+
     if '\\' ~= ch then
       out[#out + 1] = ch
       at = at + 1

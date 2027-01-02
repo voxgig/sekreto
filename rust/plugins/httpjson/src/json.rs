@@ -92,11 +92,12 @@ pub fn parse(text: &str) -> Option<Json> {
     let chars: Vec<char> = text.chars().collect();
     let mut at = 0usize;
     let value = value(&chars, &mut at, 0)?;
-    Some(value)
+    skip(&chars, &mut at);
+    (chars.len() == at).then_some(value)
 }
 
 fn skip(chars: &[char], at: &mut usize) {
-    while *at < chars.len() && chars[*at].is_whitespace() {
+    while *at < chars.len() && matches!(chars[*at], ' ' | '\t' | '\n' | '\r') {
         *at += 1;
     }
 }
@@ -156,20 +157,14 @@ fn map(chars: &[char], at: &mut usize, depth: usize) -> Option<Json> {
         out.insert(key, value(chars, at, depth + 1)?);
         skip(chars, at);
 
-        if *at >= chars.len() {
-            return None;
+        let next = chars.get(*at)?;
+        *at += 1;
+        match next {
+            ',' => continue,
+            '}' => return Some(Json::Map(out)),
+            _ => return None,
         }
-
-        if ',' == chars[*at] {
-            *at += 1;
-            continue;
-        }
-
-        *at += 1; // }
-        break;
     }
-
-    Some(Json::Map(out))
 }
 
 fn list(chars: &[char], at: &mut usize, depth: usize) -> Option<Json> {
@@ -186,20 +181,14 @@ fn list(chars: &[char], at: &mut usize, depth: usize) -> Option<Json> {
         out.push(value(chars, at, depth + 1)?);
         skip(chars, at);
 
-        if *at >= chars.len() {
-            return None;
+        let next = chars.get(*at)?;
+        *at += 1;
+        match next {
+            ',' => continue,
+            ']' => return Some(Json::List(out)),
+            _ => return None,
         }
-
-        if ',' == chars[*at] {
-            *at += 1;
-            continue;
-        }
-
-        *at += 1; // ]
-        break;
     }
-
-    Some(Json::List(out))
 }
 
 fn string(chars: &[char], at: &mut usize) -> Option<String> {
@@ -218,6 +207,10 @@ fn string(chars: &[char], at: &mut usize) -> Option<String> {
             return Some(out);
         }
 
+        if ' ' > head {
+            return None;
+        }
+
         if '\\' != head {
             out.push(head);
             continue;
@@ -231,13 +224,14 @@ fn string(chars: &[char], at: &mut usize) -> Option<String> {
         *at += 1;
 
         match next {
+            '"' | '\\' | '/' => out.push(next),
             'n' => out.push('\n'),
             'r' => out.push('\r'),
             't' => out.push('\t'),
             'b' => out.push('\u{0008}'),
             'f' => out.push('\u{000c}'),
             'u' => out.push(unicode(chars, at)?),
-            _ => out.push(next),
+            _ => return None,
         }
     }
 
@@ -382,6 +376,40 @@ mod tests {
         }
 
         assert!(parse("[0,10,0.5]").is_some());
+    }
+
+    #[test]
+    fn a_text_is_read_as_json_parse_reads_it() {
+        let refused = [
+            r#"{"a":1} x"#, r#"{"a":1}{"a":2}"#, r#"{"a":1}}"#, r#"{"a":1},"#, "1 2", "[1]]",
+            "truex", "nullx", r#"{"a":1 "b":2}"#, "[1 2]", r#"{"a":1]"#, "[1}", r#"{"a":1,}"#,
+            "[1,]", r#"{,"a":1}"#, "[,1]", r#"{"a":1,,"b":2}"#, "[1,,2]", r#"{"a"}"#, r#"{"a" 1}"#,
+            r#"{"a"=1}"#, r#"{"a":}"#, r#"{"a"::1}"#, "{a:1}", "{'a':1}", "'a'", "tru", "True",
+            "undefined", r#""\q""#, r#""\'""#, r#""\x41""#, r#""\U0041""#, r#""\0""#, "\"\\\n\"",
+            r#"/* c */{"a":1}"#, r#"{"a":1/* c */}"#, r#"{"a":1}//c"#, "{\"a\":1//c\n}",
+            "#c\n{\"a\":1}", "\"x\x01y\"", "\"x\ty\"", "\"x\ny\"", "\"x\ry\"", "\"x\x1fy\"",
+            "\"x\x00y\"", "{\"x\ty\":1}", "[\x0c1]", "[\x0b1]", "[\x001]", "[\x1c1]", "[\u{85}1]",
+            "[\u{a0}1]", "[\u{1680}1]", "[\u{2000}1]", "[\u{2028}1]", "[\u{202f}1]", "[\u{205f}1]",
+            "[\u{3000}1]", "\x0c1", "1\x0c", "1\x00", r#"{"a":"b"#, r#"{"a":"b""#, r#"{"a":"#,
+            r#"{"a""#, r#"{"a"#, "{", "[1", "[", r#""a"#, r#""a\"#, r#""a\u00"#, "", " ",
+        ];
+        let read = [
+            (" \t\r\n{ \"b\" : [ ] , \"c\" : [ 1 , 2 ] , \"a\" : \"x\" } \t\r\n", "x"),
+            (r#"{"b":{},"c":null,"d":true,"e":false,"f":-0.5e+1,"a":"x"}"#, "x"),
+            (r#"{"a":"\"\\\/\b\f\n\r\t\u0041\u00e9\u20AC"}"#, "\"\\/\x08\x0c\n\r\tA\u{e9}\u{20ac}"),
+            (r#"{"a":"\\q"}"#, r#"\q"#), (r#"{"a":"// \"/* \\"}"#, r#"// "/* \"#),
+            ("{\"a\":\"\x7f\u{85}\u{2028}\"}", "\x7f\u{85}\u{2028}"), (r#"{"a":"x","a":"y"}"#, "y"),
+            (r#"{"a":"x","b":1,"a":{"a":"z"},"a":"y"}"#, "y"), (r#"{"":"x","a":"y"}"#, "y"),
+        ];
+
+        for text in refused {
+            assert!(parse(text).is_none(), "{:?} was read", text);
+        }
+
+        for (text, want) in read {
+            let held = parse(text).and_then(|held| held.get("a").cloned());
+            assert_eq!(held, Some(Json::Str(want.to_string())), "{:?}", text);
+        }
     }
 
     #[test]

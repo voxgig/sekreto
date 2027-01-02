@@ -11,11 +11,11 @@
 // That is HashiCorp's published wire protocol, so this mock is a genuine
 // stand-in: the provider talks to it exactly as it would to a real Vault.
 //
-// The answers no Vault gives: a read under the mount `leadingzero` or
-// `nan` is a 200 whose body holds a number that JSON has not, and under a
-// mount named `escape...` one whose `\u` escape is not four hex digits.
-// Every port must refuse each as JSON.parse does. Under a mount named
-// `size...` the body comes in chunks, and the first size line is no size.
+// The answers no Vault gives: a read under a mount of `NOTJSON` below is a
+// 200 whose body JSON.parse refuses, and every port must refuse it too.
+// Under a mount of `OTHERSHAPE` the body is JSON, with no map where the
+// fields of a secret are due. Under a mount named `size...` the body comes
+// in chunks, and the first size line is no size.
 //
 // Under the mount `chunked` the secret comes in two good chunks, which meet
 // inside a character of two bytes.
@@ -28,7 +28,8 @@
 // break and a header behind it.
 //
 // Under the mount `exponents` the secret has two numbers beside it that
-// JSON.parse reads as 0, with exponents of ten digits and of twenty.
+// JSON.parse reads as 0, with exponents of ten digits and of twenty. Under
+// the mount `twice` the field is there twice, and the last is the secret.
 //
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
@@ -77,6 +78,22 @@ const NOTJSON = {
   escapeminus: '{"data":{"data":{"token":"\\u-041"}}}',
   escapewide: '{"data":{"data":{"token":"\\u004\uff11"}}}',
   escapeunderscore: '{"data":{"data":{"token":"\\u00_1"}}}',
+  escapeother: '{"data":{"data":{"token":"\\q"}}}',
+  textafter: '{"data":{"data":{"token":"no"}}} x',
+  nocomma: '{"data":{"data":{"at":1 "token":"no"}}}',
+  otherbracket: '{"data":{"data":{"token":"no"]}}',
+  comment: '{"data":{"data":{/**/"token":"no"}}}',
+  linefeed: '{"data":{"data":{"token":"n\no"}}}',
+  formfeed: '\f{"data":{"data":{"token":"no"}}}',
+  nulafter: '{"data":{"data":{"token":"no"}}}\0',
+  cutoff: '{"data":{"data":{"token":"no',
+}
+
+const OTHERSHAPE = {
+  onlylist: '[1]',
+  onlytext: '"no"',
+  datalist: '{"data":[1]}',
+  datatext: '{"data":"no"}',
 }
 
 const NOTSIZE = {
@@ -217,9 +234,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   const mount = (req.url.match(/^\/v1\/([^/]+)\//) || [])[1]
-  if (Object.hasOwn(NOTJSON, mount)) {
-    res.writeHead(200, { 'content-type': 'application/json' })
-    return res.end(NOTJSON[mount])
+  for (const bodies of [NOTJSON, OTHERSHAPE]) {
+    if (Object.hasOwn(bodies, mount)) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(bodies[mount])
+    }
   }
 
   if (Object.hasOwn(NOTSIZE, mount)) {
@@ -244,6 +263,12 @@ const server = http.createServer(async (req, res) => {
     const held = JSON.stringify(pathdata('api')).slice(1, -1)
     res.writeHead(200, { 'content-type': 'application/json' })
     return res.end(`{"data":{"data":{${held},"low":1e-9999999999,"none":0e99999999999999999999}}}`)
+  }
+
+  if ('twice' === mount) {
+    const last = JSON.stringify(pathdata('api')).slice(1)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return res.end(`{"data":{"data":{"token":"no",${last}}}`)
   }
 
   const kv2 = req.url.match(/^\/v1\/([^/]+)\/data\/([^?]+)/)

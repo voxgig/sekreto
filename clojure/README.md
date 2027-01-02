@@ -247,7 +247,9 @@ java -cp build/sekreto-cli.jar sekreto.Cli \
   answers `NONE` for text that is not JSON and `nil` for the literal `null`,
   which is the distinction `fetchjson` needs — only the first means the
   store could not answer. `dig` walks a response body and answers `NONE` the
-  moment a step is missing, so a provider never checks each step.
+  moment a step is missing, so a provider never checks each step. The reader
+  caps nesting at 128, because a response body arrives before any trust
+  check, and `[[[[…` must not overflow the stack.
 - **Ordered maps are built, not grown.** `array-map` keeps insertion order
   only until `assoc` grows it past eight entries, after which it promotes to
   a hash map with an order of its own. `json/omap` builds one from its pairs

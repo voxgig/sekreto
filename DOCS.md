@@ -728,9 +728,10 @@ follow the region's partition: a `cn-*` region resolves under
 
 `awssecrets`: `api.token` reads the secret named `api` (the `vaultref`
 path) and takes the `token` field of its JSON `SecretString` — the AWS
-idiom of one JSON map per secret. A plain-string secret is the value
-itself, under the conventional field `value`. A
-`ResourceNotFoundException` is a miss; any other failure raises.
+idiom of one JSON map per secret. A plain-string secret, which is any
+that `JSON.parse` refuses or that is no map, is the value itself, under
+the conventional field `value`. A `ResourceNotFoundException` is a miss;
+any other failure raises.
 
 `awsparams`: `db.pass.main` reads parameter `/db/pass/main` (under
 `prefix`), decrypted. `ParameterNotFound` is a miss.
@@ -1100,7 +1101,7 @@ every port:
 | `sekreto: secretspec error: <why>` | the `secretspec` CLI failed for a reason that is not a missing secret |
 | `sekreto: file provider cannot read <file>: <why>` | a secret file that exists but cannot be read |
 | `sekreto: cannot reach <url>: <why>` | the store could not be contacted, or its answer broke off; `<why>` may name the HTTP client's error, and never repeats what the store sent |
-| `sekreto: malformed response from <url>` | a store answered with something that is not HTTP, with a body that is not as long as its head says, or 200 with a body that is not JSON |
+| `sekreto: malformed response from <url>` | a store answered with something that is not HTTP, with a body that is not as long as its head says, or 200 with a body that is not JSON; no port takes one that `JSON.parse` refuses |
 | `sekreto: hashicorp: unsupported kv version: <kv>` | a `kv` other than 1 or 2 |
 | `sekreto: minivault: no vault file: <file>` | a vault store whose file is not there, without `create` |
 | `sekreto: minivault: wrong passphrase for key <key>, or a damaged vault` | a key ring that would not unwrap |
