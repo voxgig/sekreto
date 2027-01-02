@@ -525,9 +525,12 @@ is JSON, which has to be UTF-8, so a port may refuse an answer that is not.
 
 The system is given UTF-8 as well: the path of a file, and the program, the
 arguments, and the variables of a child. Where no file has the UTF-8 name, the
-name as the language itself would write it is tried. With no locale, or with
-`LC_ALL=C`, a JVM cannot give a child any text past ASCII, so `boru` and
-`secretspec` refuse there to run one.
+name as the language itself would write it is tried.
+
+With no locale, or with `LC_ALL=C`, a JVM cannot give a child any text past
+ASCII. Haskell cannot give it an argument past ASCII there, unless the program
+sets an encoding as [its page](haskell/README.md#notes) says. So `boru` and
+`secretspec` refuse there to run a child that would get less.
 
 ### `env` — built in
 

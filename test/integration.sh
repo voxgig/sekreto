@@ -247,6 +247,15 @@ EOF
 mkdir -p "$WORK/dotenv/é☃"
 cp "$WORK/dotenv/.env" "$WORK/dotenv/é☃/.env"
 
+# A stand-in for boru there, which answers only an alias and a home that
+# arrive whole.
+cat >"$WORK/dotenv/é☃/boru" <<EOF
+#!/bin/sh
+[ "\$4|\${BORU_HOME##*/}" = "é☃:api.token|é☃" ] || exit 1
+echo "$TOKEN"
+EOF
+chmod +x "$WORK/dotenv/é☃/boru"
+
 # A .env holding the wrong token, to prove a source is really being used.
 cat >"$WORK/wrong/.env" <<EOF
 API_TOKEN=not-the-real-token
@@ -568,6 +577,15 @@ for lang in $LANGS; do
   else
     noted_skip "$lang/boru" "no boru binary"
   fi
+
+  # 4a. A program, an argument, and a variable past ASCII, with no locale. A
+  #     JVM cannot write an argument there, and has to say so.
+  whole=ok
+  case $lang in java | kotlin | scala | clojure) whole=deny ;; esac
+  LABEL="$lang/boru past ASCII" WHY='in this locale' check "$lang" boru $whole \
+    BORU_COMMAND="$WORK/dotenv/é☃/boru" \
+    BORU_NAMESPACE='é☃' \
+    BORU_HOME="$WORK/dotenv/é☃"
 
   # 5. The full chain, with only the HashiCorp vault holding the secret:
   #    this is the real configuration, where earlier providers miss and a

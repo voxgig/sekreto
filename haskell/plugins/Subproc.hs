@@ -14,11 +14,14 @@ import Bytes (utf8decode)
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, throwIO, try)
 import qualified Data.ByteString as B
-import Providers (fail', pathof, trim)
+import qualified GHC.Foreign as Foreign
+import GHC.IO.Encoding (getForeignEncoding)
+import Providers (fail', pathof, systemtext, trim)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.IO (hClose)
 import System.IO.Error (ioeGetFileName, ioeSetFileName)
+import System.Info (os)
 import System.Process
   ( CreateProcess (..),
     StdStream (CreatePipe),
@@ -46,21 +49,18 @@ data Ran = Ran {ranout :: String, ranwhy :: String, ranstatus :: Int}
 --
 -- Arguments are passed as a list, never through a shell, and no secret
 -- ever goes on a command line where the process table would publish it.
--- They and the variables come as 'pathof' and 'systemtext' shape them.
-runcmd :: String -> [String] -> [(String, String)] -> IO Ran
+-- They come as bytes, and the variables as 'pathof' shapes them.
+runcmd :: String -> [B.ByteString] -> [(String, String)] -> IO Ran
 runcmd command args extraenv = do
-  base <- getEnvironment
   program <- pathof command
+  given <- mapM (argument command) args
 
   let shaped =
-        (proc program args)
-          { env = if null extraenv then Nothing else Just (foldl setvar base extraenv),
-            std_in = CreatePipe,
-            std_out = CreatePipe,
-            std_err = CreatePipe
-          }
+        (proc program given) {std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe}
 
-  outcome <- try (withCreateProcess shaped finished)
+  outcome <- try $ do
+    vars <- if null extraenv then pure Nothing else Just <$> getEnvironment
+    withCreateProcess shaped {env = fmap (\base -> foldl setvar base extraenv) vars} finished
 
   case outcome :: Either IOException (ExitCode, B.ByteString, B.ByteString) of
     Left err ->
@@ -89,3 +89,27 @@ runcmd command args extraenv = do
       code <- waitForProcess child
       pure (code, printed, said)
     finished _ _ _ _ = ioError (userError "no pipe to the child")
+
+-- | The text that the runtime writes as this argument, or an error.
+--
+-- A newer process library does not write an argument as it writes a name:
+-- it drops what the locale has no character for. A NUL ends one in any
+-- version. Neither raises, and the child would be asked for another secret.
+-- An older library is held to the same, so that the compiler makes no
+-- difference.
+argument :: String -> B.ByteString -> IO String
+argument command raw = do
+  text <- systemtext raw
+  encoding <- getForeignEncoding
+  given <- try (Foreign.withCString encoding text B.packCString)
+
+  if Right raw == (given :: Either IOException B.ByteString) || "mingw32" == os
+    then pure text
+    else
+      fail'
+        ( "sekreto: cannot run " ++ command ++ ": "
+            ++ ( if B.elem 0 raw
+                   then "an argument holds a NUL"
+                   else "the runtime hands over no text past ASCII in this locale (use a UTF-8 one)"
+               )
+        )

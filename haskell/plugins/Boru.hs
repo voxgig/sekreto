@@ -19,13 +19,13 @@ import Names (checkname)
 import Provider (Provider (..), forced)
 import Providers
   ( ProviderSpec (..),
+    bytesof,
     checkaddr,
     chomp,
     fail',
     first,
     pathof,
     providerplugin,
-    systemtext,
     trimslash,
   )
 import Subproc (Ran (..), runcmd)
@@ -63,7 +63,7 @@ boruprovider spec =
             ran <-
               runcmd
                 command
-                ["vault", "get", "--reveal", systemtext alias]
+                (map bytesof ["vault", "get", "--reveal", alias])
                 [("BORU_HOME", home) | not (null home)]
 
             if 0 == ranstatus ran

@@ -24,11 +24,14 @@
 -- A port of typescript/src/provider/support.ts and
 -- typescript/src/provider/builtin.ts, which are canonical.
 
+{-# LANGUAGE ForeignFunctionInterface #-}
+
 module Providers
   ( AuthSpec (..),
     ProviderSpec (..),
     builtinkinds,
     builtins,
+    bytesof,
     checkaddr,
     chomp,
     emptyauth,
@@ -39,6 +42,7 @@ module Providers
     holdprovider,
     first,
     loading,
+    nameof,
     optionsof,
     pathof,
     placeof,
@@ -58,13 +62,15 @@ where
 
 import Bytes (utf8decode, utf8encode)
 import Control.Exception (IOException, evaluate, throwIO, try)
-import Control.Monad (when)
+import Control.Monad (msum, when)
 import qualified Data.ByteString as B
-import Data.Char (chr, digitToInt, isDigit, isSpace, toLower)
+import Data.Char (chr, digitToInt, isDigit, isSpace, ord, toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (elemIndex, isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
 import Foreign.C.Error (Errno (..), eNOTDIR)
+import Foreign.C.String (CString)
+import Foreign.Marshal.Utils (maybePeek)
 import qualified GHC.Foreign as Foreign
 import GHC.IO.Encoding (getFileSystemEncoding)
 import GHC.IO.Exception (ioe_errno)
@@ -72,10 +78,11 @@ import Host (instExport)
 import Names (envkey, parsedotenv)
 import Provider (Provider (..), Refuse, SekretoError (..), forced)
 import System.Directory (getModificationTime)
-import System.Environment (getEnvironment, lookupEnv)
+import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.IO.Error (ioeSetFileName, isDoesNotExistError)
 import System.IO.Unsafe (unsafePerformIO)
+import System.Info (os)
 import Types (details2, raise)
 import Value (Value (..), asBool, asNum, asStr, isBool, isMap, isNum, renderJson, vget, vkeys, vset)
 
@@ -458,63 +465,83 @@ absent err = isDoesNotExistError err || Just code == ioe_errno err
 
 -- | The path of the file that @text@ names, as the runtime is to be given
 -- it. Internal, as 'envtext' is.
+pathof :: String -> IO String
+pathof text = nameof text >>= systemtext
+
+-- | The bytes of that file's name. Internal, as 'envtext' is.
 --
 -- A name is UTF-8 whatever the locale. The runtime writes one by the
--- locale, and so misses the file or refuses the name. It is given the name
--- as it is where that is UTF-8 too, and where the file of that name is
--- there and the UTF-8 one is not.
-pathof :: String -> IO String
-pathof text = do
-  fs <- getFileSystemEncoding
-  let written name = Foreign.withCStringLen fs name B.packCStringLen
-  raw <- written (systemtext text)
+-- locale, and so misses the file or refuses the name. The name as it writes
+-- it is taken where that file is there and the UTF-8 one is not.
+nameof :: String -> IO B.ByteString
+nameof text = do
   own <- try (written text)
 
   case own :: Either IOException B.ByteString of
-    Left _ -> pure (systemtext text)
-    Right same | raw == same -> pure text
-    Right _ -> do
-      taken <- (&&) <$> missing (systemtext text) <*> (not <$> missing text)
-      pure (if taken then text else systemtext text)
+    Right same | raw /= same -> do
+      name <- systemtext raw
+      taken <- (&&) <$> missing name <*> (not <$> missing text)
+      pure (if taken then same else raw)
+    _ -> pure raw
   where
+    raw = bytesof text
     missing name = either absent (const False) <$> try (getModificationTime name)
 
--- | Text for the system in UTF-8, as an argument or a variable of a child.
--- Internal, as 'envtext' is.
---
--- The runtime writes text by the locale, but for the escape in which it
--- keeps a byte it cannot read. So every byte past ASCII goes as that
--- escape, and an escape that is there already stays.
-systemtext :: String -> String
-systemtext = concatMap shape
+-- | Text for the system, in UTF-8. Internal, as 'envtext' is. A byte that
+-- the runtime could not read, and keeps as an escape, is that byte again.
+bytesof :: String -> B.ByteString
+bytesof = B.concat . map shape
   where
     shape head
-      | '\x80' > head || ('\xd800' <= head && '\xdfff' >= head) = [head]
-      | otherwise = map (chr . (0xdc00 +) . fromIntegral) (B.unpack (utf8encode [head]))
+      | '\xdc80' <= head && '\xdcff' >= head = B.singleton (fromIntegral (ord head))
+      | otherwise = utf8encode [head]
+
+-- | The text that the runtime writes as these bytes: what it reads them as.
+-- Internal, as 'envtext' is.
+--
+-- Where that is not written back whole, each byte past ASCII goes as an
+-- escape. A program that sets an encoding itself may have turned the
+-- escapes off, so they come last.
+systemtext :: B.ByteString -> IO String
+systemtext raw = do
+  fs <- getFileSystemEncoding
+  outcome <- try $ do
+    text <- B.useAsCStringLen raw (Foreign.peekCStringLen fs)
+    same <- written text
+    pure (if raw == same then text else escaped)
+  pure (either (const escaped) id (outcome :: Either IOException String))
+  where
+    escaped = map shape (B.unpack raw)
+    shape byte = chr (fromIntegral byte + (if 0x80 > byte then 0 else 0xdc00))
+
+-- | Text as the runtime writes a name.
+written :: String -> IO B.ByteString
+written text = do
+  fs <- getFileSystemEncoding
+  Foreign.withCStringLen fs text B.packCStringLen
 
 -- ---------------------------------------------------------- built in
+
+foreign import ccall unsafe "getenv" c_getenv :: CString -> IO CString
 
 -- | An environment variable as UTF-8 text, or Nothing when it is not set.
 -- Internal: the kinds and this port's own tool read the environment
 -- through it, and it is no part of the API.
 --
--- The runtime reads a name and a value by the locale, and keeps a byte it
--- cannot read as an escape. So a name is looked for as the runtime would
--- have read its bytes, and a value goes back to the bytes it came from
--- and is read as UTF-8. A name that the program itself put there is found
--- as the runtime reads it. The whole environment is searched, since
--- 'lookupEnv' writes a name by an encoding that drops those escapes. A
--- name no variable can have is left to 'lookupEnv', as before.
+-- The system is asked for the bytes, since the runtime reads a name and a
+-- value by the locale, or by what the program set. A name that the program
+-- itself put there is found as the runtime writes it. A name no variable
+-- can have is left to 'lookupEnv', and so is Windows, where a variable is
+-- text.
 envtext :: String -> IO (Maybe String)
 envtext name
-  | null name || any (`elem` "=\0") name = lookupEnv name
+  | null name || any (`elem` "=\0") name || "mingw32" == os = lookupEnv name
   | otherwise = do
-      fs <- getFileSystemEncoding
-      key <- B.useAsCStringLen (utf8encode name) (Foreign.peekCStringLen fs)
-      held <- getEnvironment
-      case lookup key held of
-        Just text -> Just . utf8decode <$> Foreign.withCStringLen fs text B.packCStringLen
-        Nothing -> pure (lookup name held)
+      own <- try (written name) :: IO (Either IOException B.ByteString)
+      found <- mapM held (utf8encode name : either (const []) pure own)
+      pure (utf8decode <$> msum found)
+  where
+    held key = B.useAsCString key c_getenv >>= maybePeek B.packCString
 
 -- | Environment variables: @api.token@ from @API_TOKEN@.
 envprovider :: String -> Provider

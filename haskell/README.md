@@ -360,14 +360,20 @@ make build
   both handles first, so the output does not depend on how the caller was
   started.
 - **The environment is read as UTF-8 whatever the locale.** The runtime
-  decodes a variable by the locale, and keeps a byte it cannot read as an
-  escape. The port takes the bytes back and reads them as UTF-8, and a
-  byte that is not UTF-8 becomes U+FFFD.
+  decodes a variable by the locale. The port asks the system for its bytes
+  and reads them as UTF-8, and a byte that is not UTF-8 becomes U+FFFD.
 - **A path is UTF-8 whatever the locale.** The runtime writes a file's name
-  by the locale, and so what it gives a child, but it writes an escape as
-  the byte it stands for. The port gives it every byte past ASCII as an
-  escape. Where only the name as the runtime writes it is there, that file
-  is read.
+  by the locale. The port gives it the text that it writes as the UTF-8
+  name: what it reads those bytes as, with an escape for a byte that it
+  cannot read. Where only the name as the runtime writes it is there, that
+  file is read. A child's program and variables go the same way.
+- **An argument past ASCII needs a locale that can hold it.** From version
+  1.6.22 the `process` library drops from an argument what the locale has no
+  character for, and raises no error. The port looks first, whatever the
+  version, and `boru` and `secretspec` refuse to run a child that would get
+  less. A UTF-8 locale always serves. So does a program that calls
+  `getFileSystemEncoding >>= setForeignEncoding` at its start, as this
+  port's tool does.
 
 ## API
 

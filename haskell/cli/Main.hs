@@ -21,6 +21,7 @@ module Main (main) where
 import AllPlugins (allplugins)
 import Control.Exception (SomeException, displayException, toException, try)
 import Data.Char (isDigit)
+import GHC.IO.Encoding (getFileSystemEncoding, setForeignEncoding)
 import qualified Http
 import Httpjson (jsspace)
 import qualified Json
@@ -288,6 +289,9 @@ main = do
   -- output must not depend on how the caller was started.
   hSetEncoding stdout utf8
   hSetEncoding stderr utf8
+
+  -- So that a child gets an argument past ASCII in every locale.
+  getFileSystemEncoding >>= setForeignEncoding
 
   args <- getArgs
 
