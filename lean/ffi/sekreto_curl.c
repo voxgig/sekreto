@@ -48,7 +48,8 @@
  * The answer is a ByteArray, framed so that nothing about it can be
  * mistaken for a body:
  *
- *   byte 0      'O' answered | 'E' could not reach | 'Z' oversized
+ *   byte 0      'O' answered | 'E' could not reach | 'Z' oversized |
+ *               'M' malformed
  *   bytes 1..4  the HTTP status, big-endian ('O' only, else zero)
  *   bytes 5..   the body bytes ('O') or the failure text ('E')
  *
@@ -76,6 +77,8 @@ typedef struct {
   char *data;
   size_t size;
   int over;
+  int bad;
+  int head; /* 0 a status line is due | 1 in an interim head | 2 in the last */
 } sekreto_buffer;
 
 static size_t sekreto_write(char *chunk, size_t width, size_t count, void *into) {
@@ -100,6 +103,28 @@ static size_t sekreto_write(char *chunk, size_t width, size_t count, void *into)
   buf->data[buf->size] = '\0';
 
   return add;
+}
+
+/* One line of a head, or of the trailers, which come this way too. libcurl
+ * takes "HTTP/2 200" and "http/1.1 200" for a status line, and no port that
+ * reads the line does. */
+static size_t sekreto_headline(char *line, size_t width, size_t count, void *into) {
+  sekreto_buffer *buf = (sekreto_buffer *)into;
+  size_t size = width * count;
+
+  if (0 == buf->head) {
+    if (14 > size ||
+        (0 != memcmp(line, "HTTP/1.1 ", 9) && 0 != memcmp(line, "HTTP/1.0 ", 9)) ||
+        3 != strspn(line + 9, "0123456789") || (' ' != line[12] && '\r' != line[12])) {
+      buf->bad = 1;
+      return 0;
+    }
+    buf->head = '1' == line[9] ? 1 : 2;
+  } else if (1 == buf->head && ('\r' == line[0] || '\n' == line[0])) {
+    buf->head = 0;
+  }
+
+  return size;
 }
 
 /* Extra roots, IN ADDITION to the ones libcurl has already loaded.
@@ -161,7 +186,7 @@ LEAN_EXPORT lean_obj_res sekreto_curl_fetch(b_lean_obj_arg method, b_lean_obj_ar
     return lean_io_result_mk_ok(sekreto_bytes('E', 0, "no curl handle", 14));
   }
 
-  sekreto_buffer buf = {NULL, 0, 0};
+  sekreto_buffer buf = {NULL, 0, 0, 0, 0};
   struct curl_slist *list = NULL;
 
   /* One header per line, as the Lean side framed them. A private copy,
@@ -198,6 +223,8 @@ LEAN_EXPORT lean_obj_res sekreto_curl_fetch(b_lean_obj_arg method, b_lean_obj_ar
   curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, sekreto_write);
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, (void *)&buf);
+  curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, sekreto_headline);
+  curl_easy_setopt(handle, CURLOPT_HEADERDATA, (void *)&buf);
 
   /* Obligation 1: the chain, against libcurl's default (system) store.
    * CURLOPT_CAINFO is deliberately left alone - setting it REPLACES the
@@ -244,6 +271,8 @@ LEAN_EXPORT lean_obj_res sekreto_curl_fetch(b_lean_obj_arg method, b_lean_obj_ar
     answer = sekreto_bytes('O', (unsigned)status, buf.data, buf.size);
   } else if (0 != buf.over) {
     answer = sekreto_bytes('Z', 0, "", 0);
+  } else if (0 != buf.bad) {
+    answer = sekreto_bytes('M', 0, "", 0);
   } else {
     const char *why = curl_easy_strerror(outcome);
     answer = sekreto_bytes('E', 0, why, strlen(why));

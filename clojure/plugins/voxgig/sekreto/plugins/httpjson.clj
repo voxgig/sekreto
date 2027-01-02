@@ -19,12 +19,13 @@
             [voxgig.sekreto.core :as core]
             [voxgig.sekreto.json :as json])
   (:import [java.io ByteArrayOutputStream IOException]
-           [java.net URI]
+           [java.net SocketException URI]
            [java.net.http HttpClient HttpClient$Redirect HttpClient$Version
             HttpRequest HttpRequest$BodyPublishers HttpRequest$Builder
-            HttpResponse HttpResponse$BodyHandlers]
+            HttpResponse HttpResponse$BodyHandlers HttpTimeoutException]
            [java.nio.charset StandardCharsets]
-           [java.time Duration]))
+           [java.time Duration]
+           [javax.net.ssl SSLException]))
 
 ;; How long any single vault round-trip may take before it is treated as
 ;; unreachable. Ports carry the same bound.
@@ -79,9 +80,15 @@
              (.build))))
 
 (defn- why
-  "What an exception has to say for itself, never the empty string."
+  "The client's words where no answer had begun. Behind that they repeat the
+  answer, so the error is named alone. So is one that has no words, as a
+  refused connection has none."
   [^Throwable err]
-  (or (core/notempty (.getMessage err)) (str err)))
+  (or (when (or (instance? SocketException err)
+                (instance? HttpTimeoutException err)
+                (instance? SSLException err))
+        (core/notempty (.getMessage err)))
+      (.getName (class err))))
 
 (defn bare
   "A URL without its query string, for a message that must not leak one."
@@ -159,16 +166,13 @@
          response (try
                     (.send ^HttpClient @CLIENT (.build builder)
                            (HttpResponse$BodyHandlers/ofInputStream))
-                    ;; A refused connection arrives with a null message, so
-                    ;; the class name stands in - "cannot reach ...: null"
-                    ;; says nothing at all.
-                    (catch IOException err
-                      (throw (core/sekretoerror
-                              (str "sekreto: cannot reach " (bare url) ": " (why err)))))
                     (catch InterruptedException _
                       (.interrupt (Thread/currentThread))
                       (throw (core/sekretoerror
-                              (str "sekreto: cannot reach " (bare url) ": interrupted")))))
+                              (str "sekreto: cannot reach " (bare url) ": interrupted"))))
+                    (catch Exception err
+                      (throw (core/sekretoerror
+                              (str "sekreto: cannot reach " (bare url) ": " (why err))))))
 
          ^java.io.InputStream stream (.body ^HttpResponse response)
 

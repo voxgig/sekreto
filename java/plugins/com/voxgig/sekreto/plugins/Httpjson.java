@@ -14,14 +14,17 @@ import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.Support;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import javax.net.ssl.SSLException;
 
 public final class Httpjson {
 
@@ -113,9 +116,8 @@ public final class Httpjson {
     HttpResponse<java.io.InputStream> response;
     try {
       response = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-    } catch (IOException err) {
-      throw new SekretoError(
-          "sekreto: cannot reach " + url.split("\\?")[0] + ": " + err.getMessage());
+    } catch (IOException | RuntimeException err) {
+      throw new SekretoError("sekreto: cannot reach " + url.split("\\?")[0] + ": " + why(err));
     } catch (InterruptedException err) {
       Thread.currentThread().interrupt();
       throw new SekretoError("sekreto: cannot reach " + url.split("\\?")[0] + ": interrupted");
@@ -133,8 +135,7 @@ public final class Httpjson {
       }
       text = new String(raw, StandardCharsets.UTF_8);
     } catch (IOException err) {
-      throw new SekretoError(
-          "sekreto: cannot reach " + url.split("\\?")[0] + ": " + err.getMessage());
+      throw new SekretoError("sekreto: cannot reach " + url.split("\\?")[0] + ": " + why(err));
     }
 
     // A success status promised JSON; a body that does not parse means
@@ -149,6 +150,16 @@ public final class Httpjson {
     }
 
     return new Answer(response.statusCode(), parsed);
+  }
+
+  /**
+   * The client's words where no answer had begun. Behind that they repeat
+   * the answer, so the error is named alone.
+   */
+  private static String why(Exception err) {
+    boolean before = err instanceof SocketException || err instanceof HttpTimeoutException
+        || err instanceof SSLException;
+    return before && null != err.getMessage() ? err.getMessage() : err.getClass().getName();
   }
 
   /** A one-pair header map, the shape most requests here need. */

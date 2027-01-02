@@ -440,6 +440,14 @@ fn roundtrip(
 
     var response = try req.receiveHead(&.{});
 
+    // std has checked the version and the space, and takes any three bytes
+    // behind them for the status.
+    const line = response.head.bytes;
+    for (line[9..12]) |digit| {
+        if (!std.ascii.isDigit(digit)) return error.HttpHeadersInvalid;
+    }
+    if (' ' != line[12] and '\r' != line[12]) return error.HttpHeadersInvalid;
+
     var transfer: [1024]u8 = undefined;
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var decompress: std.http.Decompress = undefined;

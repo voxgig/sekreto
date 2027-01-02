@@ -220,7 +220,12 @@ module VoxgigSekreto
       # weaker store on an attacker's cue.
       raise
     rescue StandardError => e
-      raise SekretoError, 'sekreto: cannot reach ' + url.split('?')[0] + ': ' + e.message
+      # The client's words where no answer had begun. Behind that they repeat
+      # the answer, so the error is named alone.
+      before = [SystemCallError, SocketError, Timeout::Error].any? { |kind| e.is_a?(kind) } ||
+               ('https' == uri.scheme && e.is_a?(OpenSSL::SSL::SSLError))
+      raise SekretoError,
+            'sekreto: cannot reach ' + url.split('?')[0] + ': ' + (before ? e.message : e.class.name)
     end
 
     parsed = begin

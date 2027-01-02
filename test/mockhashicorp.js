@@ -20,6 +20,10 @@
 // Under the mount `chunked` the secret comes in two good chunks, which meet
 // inside a character of two bytes.
 //
+// Under a mount of `BROKEN` the bytes are no answer at all, with the real
+// secret in them: a port that takes them hands it over, and one that quotes
+// them shows it.
+//
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
 // proven end to end, the way Vault Enterprise would demand it.
@@ -76,11 +80,23 @@ const NOTSIZE = {
 }
 
 const SECRET = '{"data":{"data":{"token":"no"}}}'
-const HEAD = 'HTTP/1.1 200 OK\r\nconnection: close\r\n'
 
-// Mounts that answer with these bytes, which are no answer.
+const GOOD = JSON.stringify({ data: { data: { token: secrets['api.token'] } } })
+const HEAD = 'connection: close\r\n'
+const WHOLE = `\r\n${HEAD}content-length: ${Buffer.byteLength(GOOD)}\r\n\r\n${GOOD}`
+
 const BROKEN = {
-  chunkopen: HEAD + 'transfer-encoding: chunked\r\n\r\n20\r\n' + SECRET + '0\r\n\r\n',
+  chunkopen: 'HTTP/1.1 200 OK\r\n' + HEAD + 'transfer-encoding: chunked\r\n\r\n' +
+    Buffer.byteLength(GOOD).toString(16) + '\r\n' + GOOD + '0\r\n\r\n',
+  statusnone: GOOD,
+  statusletters: 'HTTP/1.1 200abc OK' + WHOLE,
+  statusplus: 'HTTP/1.1 +404 OK' + WHOLE,
+  statusbrackets: 'HTTP/1.1 (404) OK' + WHOLE,
+  statushex: 'HTTP/1.1 0x194 OK' + WHOLE,
+  statusoctal: 'HTTP/1.1 0o624 OK' + WHOLE,
+  statuswraps32: 'HTTP/1.1 4294967700 OK' + WHOLE,
+  statuswraps64: 'HTTP/1.1 18446744073709551816 OK' + WHOLE,
+  headeropen: 'HTTP/1.1 200 OK\r\n' + HEAD + GOOD + '\r\n\r\n',
 }
 
 // The same name split sekreto's `vaultref` performs, so that the mock and

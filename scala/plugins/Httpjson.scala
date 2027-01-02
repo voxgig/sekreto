@@ -13,12 +13,15 @@ package com.voxgig.sekreto.plugins
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import javax.net.ssl.SSLException
 
 import com.voxgig.sekreto.*
 
@@ -155,9 +158,7 @@ private[plugins] def fetchjson(
   val response: HttpResponse[InputStream] =
     try CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
     catch
-      // A refused connection arrives with a null message, so the class name
-      // stands in - "cannot reach ...: null" says nothing at all.
-      case err: IOException =>
+      case err: (IOException | RuntimeException) =>
         throw SekretoError(s"sekreto: cannot reach ${bare(url)}: ${why(err)}")
       case err: InterruptedException =>
         Thread.currentThread.interrupt()
@@ -189,8 +190,16 @@ private[plugins] def fetchjson(
 
   Answer(response.statusCode(), parsed)
 
-/** What an exception has to say for itself, never the empty string. */
-private def why(err: Throwable): String = Option(err.getMessage).getOrElse(err.toString)
+/** The client's words where no answer had begun. Behind that they repeat the
+  * answer, so the error is named alone. So is one that has no words, as a
+  * refused connection has none.
+  */
+private def why(err: Exception): String =
+  val before = err match
+    case _: (SocketException | HttpTimeoutException | SSLException) => true
+    case _                                                          => false
+
+  Option(err.getMessage).filter(_ => before).getOrElse(err.getClass.getName)
 
 /** A URL without its query string, for a message that must not leak one. */
 private[plugins] def bare(url: String): String = url.takeWhile(_ != '?')

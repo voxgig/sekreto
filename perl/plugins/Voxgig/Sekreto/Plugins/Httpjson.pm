@@ -77,6 +77,14 @@ sub unbase64 {
 }
 
 
+# HTTP::Tiny's failures have a text and no type, and where an answer had
+# begun the text repeats it. This is how the others begin.
+my $UNANSWERED = qr{\A(?:
+    Could\ not\ (?:connect\ to|read\ from|write\ to)\ |
+    Timed\ out\ while\ | Socket\ closed\ by\ |
+    SSL\ connection\ failed\ for\ | SSL_ca_file\ | Couldn't\ find\ a\ CA\ bundle\ |
+    IO::Socket::SSL\ | Net::SSLeay\ )}x;
+
 # One JSON round-trip, returning (status, decoded-json-or-undef). A 404 is
 # a normal answer here, not a failure: it means the store has no such
 # secret. Network failure is always an error - an unreachable store is a
@@ -95,6 +103,9 @@ sub fetchjson {
 
     my $options = { headers => $headers || {} };
     $options->{content} = $body if defined $body;
+
+    # HTTP::Tiny warns with the text of a length or a size that is no number.
+    local $SIG{__WARN__} = sub { };
 
     # A secrets client dials the address it was configured with and nowhere
     # else. HTTP::Tiny's constructor calls _set_proxies, which reads
@@ -125,14 +136,16 @@ sub fetchjson {
     # rather than become a miss - the latter would fall through to a
     # weaker store on an attacker's cue.
     if ( 599 == $response->{status}
-        && -1 != index( $response->{content} || '', 'Size of response body exceeds' ) )
+        && 0 == index( $response->{content} || '', 'Size of response body exceeds' ) )
     {
         fail( 'sekreto: oversized response from ' . $plain );
     }
 
     # HTTP::Tiny reports transport failures as a synthetic 599.
     if ( 599 == $response->{status} ) {
-        fail( 'sekreto: cannot reach ' . $plain . ': ' . ( $response->{content} || '' ) );
+        my $why = $response->{content} || '';
+        fail( 'sekreto: cannot reach ' . $plain . ': ' . $why ) if $why =~ $UNANSWERED;
+        fail( 'sekreto: malformed response from ' . $plain );
     }
 
     my $parsed = eval { JSON::PP->new->decode( $response->{content} ) };

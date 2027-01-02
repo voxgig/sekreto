@@ -269,6 +269,7 @@ defmodule Sekreto.Plugins.Http do
 
   defp reason(why) when is_binary(why), do: why
   defp reason(why) when is_atom(why), do: to_string(:inet.format_error(why))
+  defp reason({:tls_alert, {name, _text}}), do: "TLS alert: " <> to_string(name)
   defp reason(why), do: inspect(why)
 
   defp connect(url, host, port, false, deadline) do
@@ -427,18 +428,37 @@ defmodule Sekreto.Plugins.Http do
   defp close(:tcp, sock), do: :gen_tcp.close(sock)
   defp close(:tls, sock), do: :ssl.close(sock)
 
-  # The status line and the headers, decoded by OTP's own HTTP packet mode.
+  # The headers are decoded by OTP's own HTTP packet mode. The status line is
+  # not: that mode lets a status wrap around at 32 bits.
   defp readhead(url, kind, sock, deadline) do
-    tsetopts(kind, sock, packet: :http_bin)
+    tsetopts(kind, sock, packet: :line)
+    line = readline(url, kind, sock, deadline, "")
+    tsetopts(kind, sock, packet: :httph_bin)
 
-    status =
-      case trecv(kind, sock, 0, left(url, deadline)) do
-        {:ok, {:http_response, _version, code, _phrase}} -> code
-        {:ok, other} -> unreachable(url, "not an http response: " <> inspect(other))
-        {:error, why} -> unreachable(url, reason(why))
-      end
+    case Regex.run(~r"\AHTTP/1\.[01] ([0-9]{3})(?: .*)?\r\n\z"s, line) do
+      [_all, code] ->
+        {String.to_integer(code), readheaders(url, kind, sock, deadline, [], 0)}
 
-    {status, readheaders(url, kind, sock, deadline, [], 0)}
+      nil ->
+        raise Error, message: "sekreto: malformed response from " <> bare(url)
+    end
+  end
+
+  # A line longer than the socket's buffer comes in pieces.
+  defp readline(url, kind, sock, deadline, taken) do
+    if @maxhead < byte_size(taken) do
+      raise Error, message: "sekreto: oversized response from " <> bare(url)
+    end
+
+    case trecv(kind, sock, 0, left(url, deadline)) do
+      {:ok, piece} ->
+        if String.ends_with?(piece, "\n"),
+          do: taken <> piece,
+          else: readline(url, kind, sock, deadline, taken <> piece)
+
+      {:error, why} ->
+        unreachable(url, reason(why))
+    end
   end
 
   defp readheaders(url, kind, sock, deadline, acc, taken) do

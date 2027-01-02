@@ -143,6 +143,31 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   }
 }
 
+/// How libcurl begins what it says of TLS, or of a host with no route to
+/// it: on Linux these have no code of their own.
+private let UNCODED: [String] = [
+  "SSL", "OpenSSL", "TLS", "error setting certificate", "Failed to connect to ",
+]
+
+/// The client's words where no answer had begun. Behind that they may
+/// repeat the answer, so the error is named alone.
+private func unanswered(_ failure: Error) -> String {
+  guard let known = failure as? URLError else { return "\(type(of: failure))" }
+
+  let text = why(known)
+
+  switch known.code {
+  case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet,
+    .networkConnectionLost, .timedOut, .secureConnectionFailed, .serverCertificateUntrusted,
+    .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+    return text
+  case .unknown where UNCODED.contains(where: { text.hasPrefix($0) }):
+    return text
+  default:
+    return "URLError \(known.errorCode)"
+  }
+}
+
 /// One JSON round-trip. Network failure is always an error - an
 /// unreachable store is a store that could not answer.
 func fetchjson(
@@ -202,7 +227,7 @@ func fetchjson(
   }
 
   if let failure = result.failure {
-    throw SekretoError("sekreto: cannot reach \(bare(url)): \(why(failure))")
+    throw SekretoError("sekreto: cannot reach \(bare(url)): \(unanswered(failure))")
   }
 
   let text = String(decoding: result.data, as: UTF8.self)

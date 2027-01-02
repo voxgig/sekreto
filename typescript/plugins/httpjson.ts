@@ -23,6 +23,12 @@ export async function fetchjson(
 
   splitaddr(url.split('?')[0])
 
+  try {
+    new URL(url)
+  } catch {
+    throw new SekretoError('sekreto: not a valid http(s) address: ' + url.split('?')[0])
+  }
+
   let res: Response
   try {
     res = await fetch(url, {

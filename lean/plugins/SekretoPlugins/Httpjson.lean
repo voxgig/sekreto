@@ -117,6 +117,9 @@ def fetchjson (method url : String) (headers : Pairs String := [])
   if 'Z'.toNat.toUInt8 == tag then
     fail ("sekreto: oversized response from " ++ bareurl url)
 
+  if 'M'.toNat.toUInt8 == tag then
+    fail ("sekreto: malformed response from " ++ bareurl url)
+
   if 'E'.toNat.toUInt8 == tag then
     let why := (String.fromUTF8? payload).getD "transport failure"
     fail ("sekreto: cannot reach " ++ bareurl url ++ ": " ++ why)

@@ -172,7 +172,7 @@ namespace Voxgig.Sekreto.Plugins
             catch (Exception err)
             {
                 throw new SekretoError(
-                    "sekreto: cannot reach " + url.Split('?')[0] + ": " + err.Message);
+                    "sekreto: cannot reach " + url.Split('?')[0] + ": " + Why(err));
             }
 
             if (!Json.TryParse(text, out object parsed) && 200 == status)
@@ -182,6 +182,21 @@ namespace Voxgig.Sekreto.Plugins
             }
 
             return (status, parsed);
+        }
+
+        // The client's words where no answer had begun. Behind that they
+        // repeat the answer, so the error is named alone.
+        private static string Why(Exception err)
+        {
+            bool before = err is OperationCanceledException
+                || err is HttpRequestException
+                {
+                    HttpRequestError: HttpRequestError.NameResolutionError
+                        or HttpRequestError.ConnectionError
+                        or HttpRequestError.SecureConnectionError
+                };
+
+            return before ? err.Message : err.GetType().Name;
         }
     }
     /// <summary>Text as the canonical port reads it.</summary>

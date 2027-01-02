@@ -425,6 +425,28 @@ for lang in $LANGS; do
       VAULT_MOUNT="$mount"
   done
 
+  # 3e. AN ANSWER THAT IS NOT HTTP. No status line at all, a status that is
+  #     404 or 200 to whoever reads a radix, brackets or a number that wraps
+  #     around, and a body where the next header should stand. No port may
+  #     take one for a secret or for a miss, nor repeat it in its error.
+  #     python's client and the JVM's read a sign or letters behind three
+  #     digits before the port sees them.
+  broken='statusnone statusbrackets statushex statusoctal statuswraps32 statuswraps64
+    headeropen'
+  case "$lang" in
+    python | java | kotlin | scala | clojure) ;;
+    *) broken="$broken statusplus statusletters" ;;
+  esac
+
+  for mount in $broken; do
+    WHY="http://127.0.0.1:$VAULT_PORT/v1/$mount/data/api" LIMIT=20 \
+      LABEL="$lang/hashicorp not HTTP: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
     STORE= check "$lang" boru ok \

@@ -158,8 +158,8 @@ function M.request(method, url, headers, body)
   local head = raw:sub(1, mark - 1)
   local rest = raw:sub(mark + 4)
 
-  local first = head:match('^([^\r\n]*)')
-  local status = tonumber(first:match('^%S+%s+(%d+)') or '')
+  local first = (head .. '\r\n'):match('^(.-)\r\n')
+  local status = tonumber((first .. ' '):match('^HTTP/1%.[01] ([0-9][0-9][0-9]) ') or '')
   if nil == status then
     return nil, 'the store answered with no status'
   end

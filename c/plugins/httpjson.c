@@ -331,6 +331,20 @@ static int dechunk(sek_pool *pool, const char *raw, size_t len, sek_buf *out) {
   }
 }
 
+/* The status of "HTTP/1.1 200 OK", or -1 where the line is none: atoi
+ * alone would take a sign, and stop at the first byte that is no digit. */
+static int statusof(const char *line) {
+  const char *code = line + strlen("HTTP/1.1 ");
+
+  if ((!sek_has_prefix(line, "HTTP/1.1 ") && !sek_has_prefix(line, "HTTP/1.0 ")) ||
+      3 != strspn(code, "0123456789") ||
+      (' ' != code[3] && !sek_has_prefix(code + 3, "\r\n"))) {
+    return -1;
+  }
+
+  return atoi(code);
+}
+
 sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_map *headers,
                  const char *body, sek_response *out) {
   target to;
@@ -476,17 +490,9 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
    * until every length-counted slice has been taken. */
   head = sek_strndup(pool, raw.data, (size_t)(split_at - raw.data));
 
-  {
-    /* "HTTP/1.1 200 OK" - the status is the second whitespace-separated
-     * field of the first line. */
-    const char *space = strchr(head, ' ');
-    if (NULL == space) {
-      return sek_fmt(pool, "sekreto: malformed response from %s", bare);
-    }
-    out->status = (int)strtol(space + 1, NULL, 10);
-    if (0 == out->status) {
-      return sek_fmt(pool, "sekreto: malformed response from %s", bare);
-    }
+  out->status = statusof(raw.data);
+  if (0 > out->status) {
+    return sek_fmt(pool, "sekreto: malformed response from %s", bare);
   }
 
   {

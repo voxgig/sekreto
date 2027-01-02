@@ -312,10 +312,9 @@ fn exchange(
     let rawbody = &raw[split_at + 4..];
 
     let status = head
-        .lines()
+        .split("\r\n")
         .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
+        .and_then(statusof)
         .ok_or_else(|| format!("sekreto: no status from {}", nakedurl(url)))?;
 
     // A server that does not know the body length up front sends it in
@@ -338,6 +337,20 @@ fn exchange(
     let body = String::from_utf8_lossy(&bodybytes).to_string();
 
     Ok(Response { status, body })
+}
+
+/// The status of `HTTP/1.1 200 OK`. `parse` alone would take a plus sign.
+fn statusof(line: &str) -> Option<u16> {
+    let rest = line
+        .strip_prefix("HTTP/1.1 ")
+        .or_else(|| line.strip_prefix("HTTP/1.0 "))?;
+    let code = rest.split(' ').next()?;
+
+    if 3 != code.len() || !code.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    code.parse().ok()
 }
 
 fn findbytes(hay: &[u8], needle: &[u8]) -> Option<usize> {

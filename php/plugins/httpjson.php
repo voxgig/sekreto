@@ -166,15 +166,21 @@ function fetchjson(
         $options['content'] = $body;
     }
 
-    $context = stream_context_create(['http' => $options]);
+    $stream = @fopen($dialled, 'rb', false, stream_context_create(['http' => $options]));
+
+    if (false === $stream) {
+        throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0]);
+    }
 
     // maxlen + 1: an endless body would otherwise be accumulated in memory
     // until the deadline, which on a loopback or datacentre link is
     // gigabytes. One byte over the bound is enough to know it was exceeded.
-    $text = @file_get_contents($dialled, false, $context, 0, HTTP_MAXBODY + 1);
+    $text = (string) @stream_get_contents($stream, HTTP_MAXBODY + 1);
+    $meta = stream_get_meta_data($stream);
+    fclose($stream);
 
-    if (false === $text) {
-        throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0]);
+    if ($meta['timed_out']) {
+        throw new SekretoError('sekreto: cannot reach ' . explode('?', $url)[0] . ': timed out');
     }
 
     // An endless body is a store that could not answer, so this raises
@@ -184,12 +190,11 @@ function fetchjson(
         throw new SekretoError('sekreto: oversized response from ' . explode('?', $url)[0]);
     }
 
-    $status = 0;
-    foreach ($http_response_header ?? [] as $line) {
-        if (1 === preg_match('#^HTTP/\S+\s+(\d+)#', $line, $match)) {
-            $status = (int) $match[1];
-        }
+    $line = $meta['wrapper_data'][0] ?? '';
+    if (1 !== preg_match('#\AHTTP/1\.[01] ([0-9]{3})(?: |\z)#', $line, $match)) {
+        throw new SekretoError('sekreto: malformed response from ' . explode('?', $url)[0]);
     }
+    $status = (int) $match[1];
 
     $parsed = json_decode($text, true);
 

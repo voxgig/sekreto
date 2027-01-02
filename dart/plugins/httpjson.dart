@@ -316,7 +316,11 @@ Future<Answer> _fetchjson(
     // The body bound above; already the message it should be.
     rethrow;
   } catch (err) {
-    throw SekretoError('sekreto: cannot reach ${bare(url)}: ${why(err)}');
+    // The client's words where no answer had begun. Behind that they repeat
+    // the answer and the query, so the error is named alone.
+    final before = err is SocketException || err is TlsException || err is TimeoutException;
+    throw SekretoError(
+        'sekreto: cannot reach ${bare(url)}: ${before ? why(err) : err.runtimeType}');
   }
 
   // A success status promised JSON; a body that does not parse means the

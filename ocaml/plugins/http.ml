@@ -255,6 +255,15 @@ let dechunk (raw : string) : string option =
 
   walk 0
 
+(* The status of `HTTP/1.1 200 OK`. `int_of_string` alone would take a sign,
+   a radix and underscores. *)
+let statusof (line : string) : int option =
+  match String.split_on_char ' ' line with
+  | ("HTTP/1.1" | "HTTP/1.0") :: code :: _
+    when 3 = String.length code && String.for_all (fun ch -> '0' <= ch && ch <= '9') code ->
+    Some (int_of_string code)
+  | _ -> None
+
 (* One HTTP exchange: any method, a set of headers, an optional body. A
    non-2xx status is answered, not raised: a 404 from a vault means "no such
    secret", which is a miss rather than a failure. *)
@@ -336,15 +345,13 @@ let request (meth : string) (url : string) (headers : (string * string) list)
     let rawbody = String.sub raw (split_at + 4) (String.length raw - split_at - 4) in
 
     let lines = String.split_on_char '\n' head in
-    let statusline = match lines with first :: _ -> first | [] -> "" in
 
     let status =
-      match String.split_on_char ' ' (String.trim statusline) with
-      | _ :: code :: _ -> ( match int_of_string_opt code with Some value -> value | None -> -1)
-      | _ -> -1
+      let stop = Option.value (findbytes head "\r\n") ~default:split_at in
+      match statusof (String.sub head 0 stop) with
+      | Some status -> status
+      | None -> fail ("sekreto: malformed response from " ^ bare url)
     in
-
-    if -1 = status then fail ("sekreto: malformed response from " ^ bare url);
 
     let chunked =
       List.exists

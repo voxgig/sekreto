@@ -297,6 +297,22 @@ bool dechunk(const std::string& raw, std::string& out) {
   }
 }
 
+/// The status of "HTTP/1.1 200 OK", or -1 where the line is none: atoi
+/// alone would take a sign, and stop at the first byte that is no digit.
+int statusof(const std::string& line) {
+  std::string version = line.substr(0, 9);
+  std::string code = line.substr(version.size(), 3);
+  std::string next = line.substr(version.size() + code.size(), 1);
+
+  if (("HTTP/1.1 " != version && "HTTP/1.0 " != version) || 3 != code.size() ||
+      std::string::npos != code.find_first_not_of("0123456789") ||
+      ("" != next && " " != next)) {
+    return -1;
+  }
+
+  return std::atoi(code.c_str());
+}
+
 }  // namespace
 
 std::vector<std::string> pemcerts(const std::string& text) {
@@ -397,20 +413,12 @@ Response httprequest(const std::string& method, const std::string& url,
   std::string head = raw.substr(0, split_at);
   std::string rawbody = raw.substr(split_at + 4);
 
-  // "HTTP/1.1 200 OK" - the second whitespace-separated field is the
-  // status.
   size_t endline = head.find("\r\n");
-  std::string statusline = (std::string::npos == endline) ? head : head.substr(0, endline);
-
-  size_t firstspace = statusline.find(' ');
-  if (std::string::npos == firstspace) {
-    throw SekretoError("sekreto: malformed response from " + bareurl(url));
-  }
 
   Response out;
-  out.status = std::atoi(statusline.c_str() + firstspace + 1);
+  out.status = statusof(head.substr(0, endline));
 
-  if (0 == out.status) {
+  if (0 > out.status) {
     throw SekretoError("sekreto: malformed response from " + bareurl(url));
   }
 

@@ -24,7 +24,7 @@ where
 import Bytes (utf8decode, utf8encode)
 import Control.Exception (finally, throwIO)
 import qualified Data.ByteString as B
-import Data.Char (chr, isSpace, toLower)
+import Data.Char (chr, isDigit, isSpace, toLower)
 import Data.List (isInfixOf, isPrefixOf)
 import Numeric (readHex)
 import Provider (SekretoError (..))
@@ -139,8 +139,9 @@ exchange conn target method url headers body = do
       -- may fall inside a multibyte character.
       let head' = utf8decode (B.take at raw)
           rawbody = B.drop (at + 4) raw
+          line = utf8decode (fst (B.breakSubstring (utf8encode "\r\n") raw))
 
-      status <- case statusof head' of
+      status <- case statusof line of
         Nothing -> throwIO (SekretoError ("sekreto: no status from " ++ nakedurl url))
         Just code -> pure code
 
@@ -189,13 +190,18 @@ drain conn url sofar
           | B.null chunk -> pure sofar
           | otherwise -> drain conn url (B.append sofar chunk)
 
--- | "HTTP/1.1 200 OK" - the second whitespace-separated field.
+-- | The status of @HTTP/1.1 200 OK@. 'reads' alone would take a radix,
+-- brackets and a sign.
 statusof :: String -> Maybe Int
-statusof head' = case words (takeWhile ('\r' /=) (takeWhile ('\n' /=) head')) of
-  (_ : code : _) -> case reads code :: [(Int, String)] of
-    [(status, "")] -> Just status
-    _ -> Nothing
-  _ -> Nothing
+statusof line
+  | version `elem` ["HTTP/1.1 ", "HTTP/1.0 "]
+      && 3 == length digits
+      && take 1 rest `elem` ["", " "] =
+      Just (read digits)
+  | otherwise = Nothing
+  where
+    (version, code) = splitAt 9 line
+    (digits, rest) = span isDigit code
 
 -- | A server that does not know the body length up front sends it in
 -- chunks - which is what a vault answering from a store usually does.

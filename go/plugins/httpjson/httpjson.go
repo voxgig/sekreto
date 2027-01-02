@@ -1,12 +1,17 @@
 package httpjson
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
+	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/voxgig/sekreto/go/internal/jstext"
@@ -61,10 +66,22 @@ func Call(method string, target string, headers map[string]string, payload strin
 		request.Header.Set(key, value)
 	}
 
+	var begun atomic.Bool
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(),
+		&httptrace.ClientTrace{GotFirstResponseByte: func() { begun.Store(true) }}))
+
 	response, err := client.Do(request)
 	if nil != err {
-		return 0, nil, sekreto.Fail("sekreto: cannot reach " + SafeURL(target) + ": " +
-			strings.ReplaceAll(err.Error(), target, SafeURL(target)))
+		// The wrapper repeats the query. What it wraps repeats the answer
+		// once one has begun, and so can its error for the time limit.
+		why := errors.Unwrap(err)
+		if begun.Load() {
+			if !os.IsTimeout(err) {
+				return 0, nil, sekreto.Fail("sekreto: malformed response from " + SafeURL(target))
+			}
+			why = context.DeadlineExceeded
+		}
+		return 0, nil, sekreto.Fail("sekreto: cannot reach " + SafeURL(target) + ": " + why.Error())
 	}
 	defer response.Body.Close()
 

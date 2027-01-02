@@ -18,12 +18,15 @@ import com.voxgig.sekreto.SekretoError
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.math.BigInteger
+import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import javax.net.ssl.SSLException
 
 /** How long any single vault round-trip may take before it is treated
  * as unreachable. Ports carry the same bound. */
@@ -158,15 +161,11 @@ internal fun fetchjson(
     // which on a loopback or datacentre link is gigabytes.
     val response: HttpResponse<java.io.InputStream> = try {
         CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-    } catch (err: IOException) {
-        // A refused connection arrives with a null message, so the class
-        // name stands in - "cannot reach ...: null" says nothing at all.
-        throw SekretoError(
-            "sekreto: cannot reach ${bare(url)}: ${err.message ?: err.toString()}",
-        )
     } catch (err: InterruptedException) {
         Thread.currentThread().interrupt()
         throw SekretoError("sekreto: cannot reach ${bare(url)}: interrupted")
+    } catch (err: Exception) {
+        throw SekretoError("sekreto: cannot reach ${bare(url)}: ${why(err)}")
     }
 
     // A success status promised JSON; a body that does not parse means
@@ -186,9 +185,7 @@ internal fun fetchjson(
             String(raw, StandardCharsets.UTF_8)
         }
     } catch (err: IOException) {
-        throw SekretoError(
-            "sekreto: cannot reach ${bare(url)}: ${err.message ?: err.toString()}",
-        )
+        throw SekretoError("sekreto: cannot reach ${bare(url)}: ${why(err)}")
     }
 
     val parsed = Json.parse(text)
@@ -197,6 +194,16 @@ internal fun fetchjson(
     }
 
     return Answer(response.statusCode(), parsed)
+}
+
+/**
+ * The client's words where no answer had begun. Behind that they repeat the
+ * answer, so the error is named alone. So is one that has no words, as a
+ * refused connection has none.
+ */
+private fun why(err: Exception): String {
+    val before = err is SocketException || err is HttpTimeoutException || err is SSLException
+    return err.message.takeIf { before } ?: err.javaClass.name
 }
 
 /** A URL without its query string, for a message that must not leak one. */
