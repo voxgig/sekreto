@@ -125,7 +125,7 @@ our @EXPORT_OK = qw(hashicorp);
                 my $handle;
                 Voxgig::Sekreto::fail(
                     'sekreto: hashicorp: cannot read jwt file ' . $file )
-                  if !open( $handle, '<', $file );
+                  if !open( $handle, '<', Voxgig::Sekreto::Providers::systempath($file) );
                 local $/ = undef;
                 $jwt = <$handle>;
                 close($handle);

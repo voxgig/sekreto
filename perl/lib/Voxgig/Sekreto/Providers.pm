@@ -39,13 +39,50 @@ use Scalar::Util  ();
 
 use Voxgig::Plugin::Types ();
 
-our @EXPORT_OK = qw(providerplugin builtins kinds PROVIDER_EXPORT ERROR_CODE);
+our @EXPORT_OK = qw(
+  providerplugin builtins kinds systembytes systempath PROVIDER_EXPORT ERROR_CODE
+);
 
 # Loaded lazily inside the subs below: Voxgig::Sekreto uses this module, so
 # a `use` here would be a cycle.
 sub envkey    { return Voxgig::Sekreto::envkey(@_) }
 sub checkname { return Voxgig::Sekreto::checkname(@_) }
 sub fail      { return Voxgig::Sekreto::fail(@_) }
+
+# A setting as the bytes the system is given. Perl hands over the bytes that
+# a text holds inside, and two equal texts of characters can hold different
+# ones. A text that is UTF-8 already is bytes, and stays as it is.
+sub systembytes {
+    my ($text) = @_;
+
+    return $text if !defined $text || ref($text);
+
+    my $bytes = $text;
+    return $bytes if utf8::downgrade( $bytes, 1 ) && utf8::decode( my $read = $bytes );
+
+    $bytes = $text;
+    utf8::encode($bytes);
+
+    return $bytes;
+}
+
+# The same for a path. Where no file has it and one has the very text that
+# was given, that one is meant: a path need not be UTF-8.
+sub systempath {
+    my ( $given, $path ) = @_;
+
+    $path = systembytes($given) if !defined $path;
+
+    return $path if $path eq $given || -e $path || !( $!{ENOENT} || $!{ENOTDIR} );
+    return -e $given ? $given : $path;
+}
+
+# What a table whose names were read as bytes holds under a name.
+sub heldunder {
+    my ( $table, $name ) = @_;
+    my $bytes = systembytes($name);
+    return exists $table->{$bytes} ? $table->{$bytes} : $table->{$name};
+}
 
 # A store's file, whole: its text, or undef for one that is not there. An
 # absent file - or an absent directory - means "no secrets here". Anything
@@ -54,10 +91,10 @@ sub fail      { return Voxgig::Sekreto::fail(@_) }
 # fall through to a weaker store. `open` succeeds on a directory, so the
 # read and the close are checked as well.
 sub slurp {
-    my ( $kind, $file ) = @_;
+    my ( $kind, $file, $path ) = @_;
 
     my $why;
-    if ( open( my $handle, '<', $file ) ) {
+    if ( open( my $handle, '<', systempath( $file, $path ) ) ) {
         local $/ = undef;
         $! = 0;
         my $text = <$handle>;
@@ -88,8 +125,7 @@ sub slurp {
     sub lookup {
         my ( $self, $name ) = @_;
         my $key    = Voxgig::Sekreto::Providers::envkey( $name, $self->{prefix} );
-        my $source = $self->{source} || \%ENV;
-        return $source->{$key};
+        return Voxgig::Sekreto::Providers::heldunder( $self->{source} || \%ENV, $key );
     }
 
     sub describe {
@@ -121,7 +157,8 @@ sub slurp {
 
     sub lookup {
         my ( $self, $name ) = @_;
-        return $self->load()->{ Voxgig::Sekreto::Providers::envkey( $name, $self->{prefix} ) };
+        return Voxgig::Sekreto::Providers::heldunder( $self->load(),
+            Voxgig::Sekreto::Providers::envkey( $name, $self->{prefix} ) );
     }
 
     sub describe {
@@ -172,10 +209,14 @@ sub slurp {
     sub lookup {
         my ( $self, $name ) = @_;
 
-        my $file = File::Spec->catfile( $self->{dir},
-            Voxgig::Sekreto::Providers::envkey( $name, $self->{prefix} ) );
+        # Each part is turned into bytes by itself, as one may hold bytes and
+        # the other characters.
+        my @parts = ( $self->{dir}, Voxgig::Sekreto::Providers::envkey( $name, $self->{prefix} ) );
+        my $path =
+          File::Spec->catfile( map { Voxgig::Sekreto::Providers::systembytes($_) } @parts );
 
-        my $text = Voxgig::Sekreto::Providers::slurp( 'file', $file );
+        my $text =
+          Voxgig::Sekreto::Providers::slurp( 'file', File::Spec->catfile(@parts), $path );
         return undef if !defined $text;
 
         $text =~ s/\r?\n\z//;
