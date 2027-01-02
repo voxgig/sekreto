@@ -2,6 +2,7 @@
 module Voxgig.Sekreto.Test.Transport
 
 open System
+open System.Diagnostics
 open System.IO
 open System.Net
 open System.Net.Sockets
@@ -33,7 +34,7 @@ let private withoutpool (ask: unit -> 'a) : 'a =
     let busy = [| for _ in 1..all -> Task.Run hold |]
 
     try
-        held.Wait()
+        equal true (held.Wait 20000)
         let asked = Task.Factory.StartNew(ask, TaskCreationOptions.LongRunning)
         equal true (asked.Wait 20000)
         asked.Result
@@ -89,23 +90,34 @@ let private answers () : unit =
                 get (server.Addr + "/a?token=x")))
 
     testcase "http: a store has so long for its whole answer" (fun () ->
-        let silent (_: Request) (_: Stream) = Thread.Sleep 2000
+        let over = new ManualResetEventSlim()
+        let send (stream: Stream) (text: string) = stream.Write(ReadOnlySpan(Encoding.ASCII.GetBytes text))
+        let silent (_: Request) (_: Stream) = over.Wait 5000 |> ignore
+
+        // One states no length, so nothing but the limit says that it is not whole.
+        let stalling (header: string) (_: Request) (stream: Stream) =
+            send stream ("HTTP/1.1 200 OK\r\n" + header + "\r\n{}")
+            over.Wait 5000 |> ignore
 
         let dripping (_: Request) (stream: Stream) =
-            let drip (text: string) =
-                stream.Write(ReadOnlySpan(Encoding.ASCII.GetBytes text))
-                Thread.Sleep 20
+            send stream "HTTP/1.1 200 OK\r\n\r\n"
 
-            drip "HTTP/1.1 200 OK\r\n\r\n"
+            for _ in 1..250 do
+                if not (over.Wait 20) then
+                    send stream " "
 
-            for _ in 1..100 do
-                drip " "
-
-        for answer in [ silent; dripping ] do
+        for answer in [ silent; stalling "content-length: 9\r\n"; stalling ""; dripping ] do
+            over.Reset()
             use server = new Server(answer)
+            let clock = Stopwatch.StartNew()
 
             refused ("sekreto: cannot reach " + server.Addr + "/a: no answer in 0.2 seconds") (fun () ->
-                Http.fetchwithin 0.2 "GET" (server.Addr + "/a?token=x") [] None None))
+                Http.fetchwithin 0.2 "GET" (server.Addr + "/a?token=x") [] None None)
+
+            over.Set()
+
+            if 1500L < clock.ElapsedMilliseconds then
+                failwith ("it took " + string clock.ElapsedMilliseconds + " ms"))
 
     testcase "http: a store is asked again where a program holds every thread of the pool" (fun () ->
         use listener = new TcpListener(IPAddress.Loopback, 0)

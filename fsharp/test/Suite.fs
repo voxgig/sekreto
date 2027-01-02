@@ -11,6 +11,7 @@ open System.IO
 open System.Net
 open System.Net.Sockets
 open System.Text
+open System.Threading
 open Voxgig.Plugin
 open Voxgig.Sekreto
 open Voxgig.Sekreto.Plugins
@@ -175,34 +176,39 @@ let response (status: int) (headers: string list) (body: string) : byte[] =
 
     Array.append (Encoding.ASCII.GetBytes(String.Join("\r\n", head) + "\r\n\r\n")) body
 
-/// A server on this machine that answers each request as it is told to.
+/// A server on this machine that answers each request as it is told to, each on a
+/// thread of its own: a client may open a connection and then never use it.
 type Server(answer: Request -> Stream -> unit) =
     let listener = new TcpListener(IPAddress.Loopback, 0)
     let seen = ConcurrentQueue<Request>()
 
     let serve (client: TcpClient) =
-        backgroundTask {
-            use client = client
-            use stream = client.GetStream()
+        use client = client
+        use stream = client.GetStream()
 
-            // A client that has read enough hangs up.
-            try
-                let request = request stream
+        // A client that has read enough hangs up.
+        try
+            let request = request stream
+
+            if "" <> request.Line then
                 seen.Enqueue request
                 answer request stream
-            with :? IOException ->
-                ()
-        }
+        with :? IOException ->
+            ()
+
+    // Stopping the listener ends the wait, or refuses the next.
+    let accept () =
+        try
+            while true do
+                let client = listener.AcceptTcpClient()
+                Thread((fun () -> serve client), IsBackground = true).Start()
+        with
+        | :? SocketException
+        | :? InvalidOperationException -> ()
 
     do
         listener.Start()
-
-        backgroundTask {
-            while true do
-                let! client = listener.AcceptTcpClientAsync()
-                serve client |> ignore
-        }
-        |> ignore
+        Thread(accept, IsBackground = true).Start()
 
     member _.Addr = "http://" + string listener.LocalEndpoint
     member _.Seen = List.ofSeq seen
