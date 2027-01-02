@@ -290,6 +290,29 @@ let () =
   same "no iterations" "0"
     (string_of_int (Provider.specof (Provider.optionsof (spec "minivault"))).iterations);
 
+  (* Options can hold a number that JSON has no text for. An infinite kv
+     is no version, and NaN is none given, as the address asked shows. *)
+  List.iter
+    (fun (held, wanted) ->
+      let options =
+        Provider.optionsof { (spec "hashicorp") with addr = "http://127.0.0.1:1"; token = "t" }
+      in
+      Value.set options "kv" (Value.Num held);
+      same
+        ("kv: " ^ string_of_float held)
+        wanted
+        (refusal (fun () ->
+             let asked _ url = Some (Sekreto.Sekreto_error ("asked " ^ url)) in
+             let secrets =
+               Sekreto.sekreto ~plugins:(Allplugins.all ()) ~refuse:asked [ Provider.specof options ]
+             in
+             ignore (Sekreto.get secrets "api.token"))))
+    [
+      (infinity, "sekreto: hashicorp: unsupported kv version: Infinity");
+      (neg_infinity, "sekreto: hashicorp: unsupported kv version: -Infinity");
+      (nan, "asked http://127.0.0.1:1/v1/secret/data/api");
+    ];
+
   (* A document's kv reaches the store's check as it was written, by
      `specof` and by `kvjson` alike. Read as an int on the way, "two" passed
      for none given and 1.5 for version 1. *)

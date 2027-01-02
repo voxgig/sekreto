@@ -566,6 +566,62 @@ static const char *asekretoerrorcomesbackout(void) {
   return same("sekreto: hashicorp: unsupported kv version: 3", refusal(opts), "the refusal");
 }
 
+static sek_err asked(void *ctx, sek_pool *pool, const char *method, const char *url) {
+  (void)ctx;
+  (void)method;
+  return sek_fmt(pool, "asked %s", url);
+}
+
+/* Options can hold a number that JSON has no text for. An infinite kv is
+ * no version, and NaN is none given, as the address asked shows. */
+static const char *aninfinitekvisnoversion(void) {
+  const struct {
+    double held;
+    const char *wanted;
+  } cases[] = {
+      {HUGE_VAL, "sekreto: hashicorp: unsupported kv version: Infinity"},
+      {-HUGE_VAL, "sekreto: hashicorp: unsupported kv version: -Infinity"},
+      {NAN, "asked http://127.0.0.1:1/v1/secret/data/api"},
+  };
+  size_t index;
+
+  for (index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+    sek_options *opts = options();
+    sek_spec chain[1];
+    Definition *plugins[1];
+    sek_sekreto *secrets = NULL;
+    Value *held;
+    char *found = NULL;
+    sek_err err;
+
+    chain[0] = sek_spec_new("hashicorp");
+    chain[0].addr = "http://127.0.0.1:1";
+    chain[0].token = "t";
+    held = sek_optionsof(&chain[0]);
+    vset(held, "kv", vnum(cases[index].held));
+    chain[0] = sek_specof(POOL, held);
+
+    plugins[0] = sek_plugin_hashicorp();
+    opts->providers = chain;
+    opts->count = 1;
+    opts->plugins = plugins;
+    opts->plugincount = 1;
+    opts->refuse.fn = asked;
+
+    err = sek_new(POOL, opts, &secrets);
+    if (NULL == err) {
+      err = sek_get(secrets, "api.token", &found);
+    }
+    WHY = same(cases[index].wanted, NULL == err ? "" : err,
+               sek_fmt(POOL, "kv: %f", cases[index].held));
+    if (NULL != WHY) {
+      return WHY;
+    }
+  }
+
+  return NULL;
+}
+
 /* A document's kv reaches the store's check as it was written, by the
  * reader of a plugin's options and by `kvjson` alike. Read as an int on
  * the way, "two" passed for none given and 1.5 for version 1. */
@@ -1703,6 +1759,7 @@ int main(int argc, char **argv) {
   runcase("storename", astorenamemustbeatag);
   runcase("sekretoerror", asekretoerrorcomesbackout);
   runcase("kvjson", adocumentskvisjudgedaswritten);
+  runcase("kvinfinite", aninfinitekvisnoversion);
   runcase("othererror", anyothererroristhehostsreport);
   runcase("notaplugin", adefinitionthatisnotaproviderplugin);
   runcase("customkind", acustomkindisonecall);

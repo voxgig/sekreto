@@ -386,12 +386,24 @@ pub fn specof(options: ?*const pv.Value) ProviderSpec {
     if (pv.isNum(kv) and @abs(pv.asNum(kv)) < 9007199254740992.0 and @trunc(pv.asNum(kv)) == pv.asNum(kv)) {
         spec.kv = @intFromFloat(pv.asNum(kv));
     } else if (!pv.isNull(kv)) {
-        spec.kvjson = pv.json(kv);
+        spec.kvjson = kvtext(kv);
     }
 
     spec.iterations = roundsof(pv.get(options, "iterations"));
 
     return spec;
+}
+
+/// A kv as it was written. JSON writes an infinity as null, which would
+/// read as none given. NaN is none given, as the canonical's `||` reads it.
+fn kvtext(kv: *const pv.Value) []const u8 {
+    if (!pv.isNum(kv) or std.math.isFinite(pv.asNum(kv))) {
+        return pv.json(kv);
+    }
+    if (std.math.isNan(pv.asNum(kv))) {
+        return "null";
+    }
+    return if (0 > pv.asNum(kv)) "-Infinity" else "Infinity";
 }
 
 /// The round count a document asks for: 0, which is none given, where the

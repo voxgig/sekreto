@@ -518,6 +518,28 @@ object PluginsTest:
             got,
           )
 
+    // Options can hold a number that JSON has no text for. An infinite kv is
+    // no version, and NaN is none given, as the address asked shows.
+    testcase("an infinite kv is no version"):
+      val cases = List(
+        Double.PositiveInfinity -> "sekreto: hashicorp: unsupported kv version: Infinity",
+        Double.NegativeInfinity -> "sekreto: hashicorp: unsupported kv version: -Infinity",
+        Double.NaN -> "asked http://127.0.0.1:1/v1/secret/data/api",
+      )
+      val base =
+        ProviderSpec(kind = "hashicorp", addr = Some("http://127.0.0.1:1"), token = Some("t"))
+
+      for (held, want) <- cases do
+        val read = specof(optionsof(base).setting("kv", voxgig.plugin.VNum(held)))
+        val secrets =
+          () => Sekreto(
+            providers = List(read),
+            plugins = List(hashicorp),
+            refuse = Some((_, url) => Some(SekretoError("asked " + url))),
+          )
+
+        eq(want, refusal(secrets().get("api.token")))
+
     // ...and any other error is not sekreto's to rewrite: it surfaces as the
     // host reports it, naming the instance and the cause.
     testcase("any other error raised in define is the host's report of it"):

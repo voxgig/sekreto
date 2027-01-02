@@ -24,7 +24,7 @@ module Main (main) where
 import AllPlugins (allplugins)
 import Bytes (utf8decode)
 import Catalog (catalogNames)
-import Control.Exception (Exception, IOException, SomeException, displayException, finally, fromException, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, displayException, finally, fromException, throwIO, toException, try)
 import Control.Monad (forM_, when)
 import qualified Data.ByteString as B
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
@@ -42,6 +42,7 @@ import Providers
     builtinkinds,
     builtins,
     emptyspec,
+    optionsof,
     pluginkinds,
     providerplugin,
     specof,
@@ -81,7 +82,7 @@ import System.FilePath ((</>))
 import System.IO (hClose, hFlush, hPutStrLn, openTempFile, stderr, stdout)
 import System.Process (proc, readCreateProcessWithExitCode)
 import Types (PluginError (..), raise)
-import Value (Value (..), asStr, parseJson, vget, vkeys)
+import Value (Value (..), asStr, parseJson, vget, vkeys, vset)
 
 -- ------------------------------------------------------------ assertions
 
@@ -363,6 +364,29 @@ adocumentskvisjudgedaswritten =
         ("4294967297", "4294967297"),
         ("[1]", "[1]"),
         ("{\"a\":1}", "{\"a\":1}")
+      ]
+
+-- Options can hold a number that JSON has no text for. An infinite kv is
+-- no version, and NaN is none given, as the address asked shows.
+aninfinitekvisnoversion :: IO ()
+aninfinitekvisnoversion =
+  forM_ cases $ \(held, wanted) -> do
+    let base = emptyspec {speckind = "hashicorp", specaddr = "http://127.0.0.1:1", spectoken = "t"}
+        read' = specof (vset (optionsof base) "kv" (VNum held))
+        asked _ url = pure (Just (toException (SekretoError ("asked " ++ url))))
+
+    got <- refusal $ do
+      secrets <-
+        sekreto emptyoptions {optplugins = [hashicorp], optproviders = [read'], optrefuse = Just asked}
+      _ <- get secrets "api.token"
+      pure secrets
+    same ("kv: " ++ show held) wanted got
+  where
+    infinity = 1 / 0 :: Double
+    cases =
+      [ (infinity, "sekreto: hashicorp: unsupported kv version: Infinity"),
+        (negate infinity, "sekreto: hashicorp: unsupported kv version: -Infinity"),
+        (0 / 0, "asked http://127.0.0.1:1/v1/secret/data/api")
       ]
 
 -- ...and any other error is not sekreto's to rewrite: it surfaces as the
@@ -866,6 +890,7 @@ main = do
   check "a store name must be a valid tag" astorenamemustbeavalidtag
   check "a SekretoError raised in define comes back out as itself" asekretoerrorcomesbackoutasitself
   check "a document's kv is judged as written" adocumentskvisjudgedaswritten
+  check "an infinite kv is no version" aninfinitekvisnoversion
   check "a document's round count is a count or none" adocumentsroundcountisacountornone
   check "any other error raised in define is the host's report of it" anyothererroristhehostsreport
   check "a custom kind is one providerplugin call" acustomkindisoneproviderplugincall

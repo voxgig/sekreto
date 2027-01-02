@@ -457,6 +457,38 @@ void adocumentskvisjudgedaswritten() {
   }
 }
 
+// Options can hold a number that JSON has no text for. An infinite kv is no
+// version, and NaN is none given, as the address asked shows.
+void aninfinitekvisnoversion() {
+  const double infinity = std::numeric_limits<double>::infinity();
+  const std::vector<std::pair<double, std::string>> cases = {
+      {infinity, "sekreto: hashicorp: unsupported kv version: Infinity"},
+      {-infinity, "sekreto: hashicorp: unsupported kv version: -Infinity"},
+      {std::nan(""), "asked http://127.0.0.1:1/v1/secret/data/api"},
+  };
+  const sekreto::Refuse asked = [](const std::string&, const std::string& url) {
+    return std::make_exception_ptr(SekretoError("asked " + url));
+  };
+
+  for (const auto& entry : cases) {
+    ProviderSpec base = of("hashicorp");
+    base.addr = "http://127.0.0.1:1";
+    base.token = "t";
+
+    plugin::V options = sekreto::optionsof(base);
+    plugin::set(options, "kv", plugin::vnum(entry.first));
+
+    const std::string what = "kv: " + std::to_string(entry.first);
+    same(refusal(what,
+                 [&] {
+                   Sekreto secrets = sekreto::makesekreto({sekreto::specof(options)},
+                                                          {sekreto::hashicorp()}, true, asked);
+                   secrets.get("api.token");
+                 }),
+         entry.second, what);
+  }
+}
+
 // ...and any other error is not sekreto's to rewrite: it surfaces as the
 // host reports it, naming the instance and the cause.
 void anyothererrorthrownindefineisthehostsreportofit() {
@@ -1181,6 +1213,7 @@ int main(int argc, char** argv) {
   testcase("storename", astorenamemustbeavalidtag);
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself);
   testcase("kvjson", adocumentskvisjudgedaswritten);
+  testcase("kvinfinite", aninfinitekvisnoversion);
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit);
   testcase("customkind", acustomkindisoneproviderplugincall);
   testcase("replacebuiltin", apluginmayreplaceabuiltinkind);

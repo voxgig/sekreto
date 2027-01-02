@@ -817,6 +817,48 @@ fn seamKvWritten() !?[]const u8 {
     return null;
 }
 
+fn asked(_: ?*anyopaque, alloc: std.mem.Allocator, _: []const u8, url: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    return try std.fmt.allocPrint(alloc, "asked {s}", .{url});
+}
+
+/// Options can hold a number that JSON has no text for. An infinite kv is
+/// no version, and NaN is none given, as the address asked shows.
+fn seamKvInfinite() !?[]const u8 {
+    const inf = std.math.inf(f64);
+    const cases = [_]struct { held: f64, want: []const u8 }{
+        .{ .held = inf, .want = "sekreto: hashicorp: unsupported kv version: Infinity" },
+        .{ .held = -inf, .want = "sekreto: hashicorp: unsupported kv version: -Infinity" },
+        .{ .held = std.math.nan(f64), .want = "asked http://127.0.0.1:1/v1/secret/data/api" },
+    };
+
+    for (cases) |entry| {
+        const options = sekreto.provider.optionsof(.{ .kind = "hashicorp", .addr = "http://127.0.0.1:1", .token = "t" });
+        pv.set(options, "kv", pv.vnum(entry.held));
+
+        const got: []const u8 = switch (try build(.{
+            .plugins = &plugins.ALL,
+            .providers = &.{sekreto.provider.specof(options)},
+            .refuse = .{ .ask = asked },
+        })) {
+            .err => |message| message,
+            .ok => |made| answered: {
+                // The answer is the library's, and goes with it.
+                defer made.deinit();
+                break :answered try ALLOC.dupe(u8, switch (try made.get("api.token")) {
+                    .err => |message| message,
+                    .ok => |value| value,
+                });
+            },
+        };
+
+        if (!std.mem.eql(u8, entry.want, got)) {
+            return try mismatch("kv", entry.want, got);
+        }
+    }
+
+    return null;
+}
+
 /// A provider that refuses its own configuration answers with a message
 /// from inside the plugin's `define`. The spec pins that message byte for
 /// byte, so it must come back out of the host as itself - not wrapped as
@@ -1088,6 +1130,7 @@ const SEAMS = [_]Seam{
     .{ .name = "plugins/oneplugin", .check = seamOnePlugin },
     .{ .name = "plugins/refusal", .check = seamRefusal },
     .{ .name = "plugins/kvjson", .check = seamKvWritten },
+    .{ .name = "plugins/kvinfinite", .check = seamKvInfinite },
     .{ .name = "plugins/rounds", .check = seamRoundCount },
     .{ .name = "plugins/expirytext", .check = seamExpiryText },
     .{ .name = "plugins/expirynumber", .check = seamExpiryNumber },

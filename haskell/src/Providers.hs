@@ -719,8 +719,13 @@ specof options =
       VNum got | got == fromIntegral (round got :: Int) -> Just (round got)
       _ -> Nothing
 
+    -- JSON writes an infinity as null, which would read as none given. NaN
+    -- is none given, as the canonical's @||@ reads it.
     kvwritten = case vget options "kv" of
       VNull -> text "kvjson"
+      VNum got
+        | isInfinite got -> if 0 > got then "-Infinity" else "Infinity"
+        | isNaN got -> "null"
       got -> maybe (renderJson got) (const (text "kvjson")) kvwhole
 
     flag key = let got = vget options key in isBool got && asBool got

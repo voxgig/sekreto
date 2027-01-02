@@ -406,6 +406,25 @@ def seamKvWritten : IO Fault := do
       faults := faults ++ [wants ("kv: " ++ written) wanted got]
   return firstfault faults
 
+-- Options can hold a number that JSON has no text for. An infinite kv is
+-- no version, and NaN is none given, as the address asked shows.
+def seamKvInfinite : IO Fault := do
+  let inf : Float := 1.0 / 0.0
+  let cases : List (Float × String) := [
+    (inf, "sekreto: hashicorp: unsupported kv version: Infinity"),
+    (-inf, "sekreto: hashicorp: unsupported kv version: -Infinity"),
+    (0.0 / 0.0, "asked http://127.0.0.1:1/v1/secret/data/api")]
+  let base : ProviderSpec := { kind := "hashicorp", addr := "http://127.0.0.1:1", token := "t" }
+  let asked : Sekreto.Refuse := fun _ url => pure (some (Sekreto.sekretoError ("asked " ++ url)))
+  let mut faults : List Fault := []
+  for (held, wanted) in cases do
+    let read := Sekreto.specof ((optionsof base).set "kv" (.num held))
+    let got ← refusal (do
+      let secrets ← sekreto { plugins := allplugins, providers := [read], refuse := some asked }
+      secrets.get "api.token")
+    faults := faults ++ [wants s!"kv: {held}" wanted got]
+  return firstfault faults
+
 -- A provider that refuses its own configuration raises a SekretoError
 -- from inside the plugin's `define`. The spec pins that message byte for
 -- byte, so it must come back out of the host as itself - not wrapped as
@@ -804,6 +823,7 @@ def SEAMS : List Seam := [
   { name := "plugins/storenames", check := seamStoreNames },
   { name := "plugins/refusal", check := seamRefusal },
   { name := "plugins/kvjson", check := seamKvWritten },
+  { name := "plugins/kvinfinite", check := seamKvInfinite },
   { name := "plugins/rounds", check := seamRoundCount },
   { name := "plugins/custom", check := seamCustom },
   { name := "plugins/replace", check := seamReplace },
