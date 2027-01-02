@@ -12,7 +12,7 @@
 //
 // A port of typescript/plugins/sigv4.ts, which is canonical.
 
-const { safeaddr } = require('../src/provider/addr')
+const { safeaddr, splitaddr } = require('../src/provider/addr')
 const { SekretoError } = require('../src/provider/support')
 
 // node:crypto is loaded ON FIRST USE, not at require time.
@@ -85,6 +85,18 @@ function canonicalquery(query) {
   })
 
   return pairs.map((pair) => pair[0] + '=' + pair[1]).join('&')
+}
+
+/** The address with its host as it is signed: in lower case, the port a
+ * plain number, and the scheme's own left out. */
+function plainaddr(addr) {
+  const { host, port } = splitaddr(addr)
+  const own = addr.startsWith('https://') ? 443 : 80
+
+  return addr.replace(
+    /^(https?:\/\/)[^/?#]*/,
+    (_all, scheme) => scheme + host + (own === port ? '' : ':' + port),
+  )
 }
 
 /** Sign one request. Returns the headers to attach: authorization,
@@ -169,4 +181,4 @@ function sigv4(input) {
   return out
 }
 
-module.exports = { sigv4 }
+module.exports = { plainaddr, sigv4 }

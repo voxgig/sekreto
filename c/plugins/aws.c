@@ -69,7 +69,10 @@ static sek_err awscall(awsdata *data, const char *service, const char *targetnam
     return err;
   }
 
-  url = sek_fmt(pool, "%s/", sek_trimslash(pool, addr));
+  err = sek_plainaddr(pool, sek_fmt(pool, "%s/", sek_trimslash(pool, addr)), &url);
+  if (NULL != err) {
+    return err;
+  }
 
   extras = sek_map_new(pool);
   sek_map_set(extras, "content-type", "application/x-amz-json-1.1");

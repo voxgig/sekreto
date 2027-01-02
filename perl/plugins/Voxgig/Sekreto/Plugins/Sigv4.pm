@@ -105,22 +105,35 @@ sub canonicalquery {
     return join( '&', map { $_->[0] . '=' . $_->[1] } @pairs );
 }
 
+# The address with its host as it is signed: in lower case, the port a
+# plain number, and the scheme's own left out.
+sub plainaddr {
+    my ($addr) = @_;
+
+    my ( $scheme, $authority, $rest ) =
+      $addr =~ m{\A([^/?#]*//)?(?:[^/?#]*\@)?([^/?#]*)(.*)\z}s;
+    $scheme = defined $scheme ? lc($scheme) : '';
+
+    ( my $path = $rest ) =~ s/\?.*//s;
+    my ( $host, $port ) = Voxgig::Sekreto::Addr::splitaddr( $scheme . $authority . $path );
+    my $own = 'https://' eq $scheme ? 443 : 80;
+
+    return $scheme . $host . ( $own == $port ? '' : ":$port" ) . $rest;
+}
+
 # Pull the host (with any port), path and query out of a URL, the way a
 # WHATWG URL object presents them: the scheme's default port is dropped
 # from the host, and an empty path reads as `/`.
 sub parseurl {
     my ($url) = @_;
+    my $addr = plainaddr( defined $url ? $url : '' );
 
-    my ( $scheme, $host, $path, $query ) =
-      ( defined $url ? $url : '' ) =~ m{^(https?)://([^/?#]+)([^?#]*)(?:\?([^#]*))?};
+    my ( $host, $path, $query ) = $addr =~ m{//([^/?#]+)([^?#]*)(?:\?([^#]*))?};
 
     if ( !defined $host ) {
-        ( my $plain = defined $url ? $url : '' ) =~ s/\?.*//s;
-        fail( 'sekreto: not a valid http(s) address: ' . Voxgig::Sekreto::Addr::safeaddr($plain) );
+        $addr =~ s/\?.*//s;
+        fail( 'sekreto: not a valid http(s) address: ' . $addr );
     }
-
-    $host =~ s/:443$// if 'https' eq $scheme;
-    $host =~ s/:80$//  if 'http' eq $scheme;
 
     return (
         $host,

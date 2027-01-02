@@ -19,7 +19,7 @@ import hmac as hmaclib
 import re
 import urllib.parse
 
-from ..addr import safeaddr
+from ..addr import splitaddr
 from ..sekreto import SekretoError
 
 
@@ -72,14 +72,29 @@ def _canonicalquery(query):
     return '&'.join(key + '=' + value for key, value in pairs)
 
 
+def plainaddr(addr):
+    """The address with its host as it is signed: in lower case, the port a
+    plain number, and the scheme's own left out."""
+    scheme, authority, rest = re.match(
+        '([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)', addr, re.DOTALL
+    ).groups('')
+    scheme = scheme.lower()
+
+    host, port = splitaddr(scheme + authority + rest.split('?')[0])
+    own = 443 if 'https://' == scheme else 80
+
+    return scheme + host + ('' if own == port else ':' + str(port)) + rest
+
+
 def sigv4(input):
     """Sign one request. Returns the headers to attach: authorization,
     x-amz-date, and x-amz-security-token when a session token was given."""
+    addr = plainaddr(input['url'])
     try:
-        url = urllib.parse.urlsplit(input['url'])
+        url = urllib.parse.urlsplit(addr)
     except ValueError:
         raise SekretoError(
-            'sekreto: not a valid http(s) address: ' + safeaddr(input['url'].split('?')[0])
+            'sekreto: not a valid http(s) address: ' + addr.split('?')[0]
         ) from None
 
     datetime = input['datetime']

@@ -138,52 +138,45 @@ public func canonicalquery(_ query: String) throws -> String {
 /// the AWS SDKs use - lowercased, userinfo stripped, the port present only
 /// when it is not the scheme's default.
 struct Urlparts {
-  var scheme: String
   var host: String
   var path: String
   var query: String
 }
 
+/// The address with its host as it is signed: in lower case, the port a
+/// plain number, and the scheme's own left out.
+func plainaddr(_ addr: String) throws -> String {
+  // Bytes, not Characters, as `splitaddr` reads them.
+  let bytes = Array(addr.utf8)
+  let mark = bytes.indices.first { bytes[$0...].starts(with: "://".utf8) }.map { $0 + 3 } ?? 0
+  let scheme = asciilower(String(decoding: bytes[..<mark], as: UTF8.self))
+
+  // Userinfo is not part of the host, and never part of a signature.
+  let stop = bytes[mark...].firstIndex { "/?#".utf8.contains($0) } ?? bytes.count
+  let start = bytes[mark..<stop].lastIndex(of: UInt8(ascii: "@")).map { $0 + 1 } ?? mark
+
+  let bare = bytes[start...].prefix { UInt8(ascii: "?") != $0 }
+  let (host, port) = try splitaddr(scheme + String(decoding: bare, as: UTF8.self))
+  let own = "https://" == scheme ? 443 : 80
+
+  return scheme + host + (own == port ? "" : ":\(port)")
+    + String(decoding: bytes[stop...], as: UTF8.self)
+}
+
+/// The parts of a `plainaddr`.
 func urlparts(_ url: String) -> Urlparts {
-  var scheme = ""
   var rest = url
 
   if let mark = url.range(of: "://") {
-    scheme = String(url[url.startIndex..<mark.lowerBound]).lowercased()
     rest = String(url[mark.upperBound...])
   }
 
-  var authority = rest
+  var host = rest
   var tail = ""
 
   if let stop = rest.firstIndex(where: { "/" == $0 || "?" == $0 || "#" == $0 }) {
-    authority = String(rest[rest.startIndex..<stop])
+    host = String(rest[rest.startIndex..<stop])
     tail = String(rest[stop...])
-  }
-
-  // Userinfo is not part of the host, and never part of a signature.
-  if let at = authority.lastIndex(of: "@") {
-    authority = String(authority[authority.index(after: at)...])
-  }
-
-  var hostname = authority
-  var port = ""
-
-  if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
-    hostname = String(authority[authority.startIndex...close])
-    let after = String(authority[authority.index(after: close)...])
-    if after.hasPrefix(":") { port = String(after.dropFirst()) }
-  } else if let colon = authority.lastIndex(of: ":") {
-    hostname = String(authority[authority.startIndex..<colon])
-    port = String(authority[authority.index(after: colon)...])
-  }
-
-  hostname = asciilower(hostname)
-
-  // A default port is implicit: `Host: example.com:443` is not what an AWS
-  // SDK signs, and a signature over the wrong host is refused.
-  if ("https" == scheme && "443" == port) || ("http" == scheme && "80" == port) {
-    port = ""
   }
 
   var path = "/"
@@ -204,12 +197,7 @@ func urlparts(_ url: String) -> Urlparts {
     if !pathpart.isEmpty { path = pathpart }
   }
 
-  return Urlparts(
-    scheme: scheme,
-    host: port.isEmpty ? hostname : hostname + ":" + port,
-    path: path,
-    query: query
-  )
+  return Urlparts(host: host, path: path, query: query)
 }
 
 /// Trim, and collapse every internal run of spaces and tabs to one space.
@@ -242,7 +230,7 @@ func foldspace(_ text: String) -> String {
 /// that order - the spec compares the result as a JSON object, and callers
 /// print it field by field.
 public func sigv4(_ input: Signing) throws -> Ordered<String> {
-  let parts = urlparts(input.url)
+  let parts = urlparts(try plainaddr(input.url))
 
   let date = String(input.datetime.prefix(8))
   let session = (input.session?.isEmpty ?? true) ? nil : input.session

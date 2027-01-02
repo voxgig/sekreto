@@ -641,6 +641,15 @@ for lang in $LANGS; do
     AWS_ACCESS_KEY_ID="$AWS_KEYID" \
     AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
 
+  #     The signature covers `Host`, so a port has to sign the host that it
+  #     sends, whatever the address looks like.
+  STORE= LABEL="$lang/awssecrets with a zero in front of the port" \
+    check "$lang" awssecrets ok \
+    AWS_ENDPOINT="http://127.0.0.1:0$AWS_PORT" \
+    AWS_REGION=us-east-1 \
+    AWS_ACCESS_KEY_ID="$AWS_KEYID" \
+    AWS_SECRET_ACCESS_KEY="$AWS_SECRETKEY"
+
   # 11. The wrong AWS secret key signs a wrong signature: refused, and
   #     the real token must not appear in the failure output.
   STORE= check "$lang" awssecrets deny \

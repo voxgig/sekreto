@@ -53,7 +53,7 @@ def awscall (region keyid secret session addr service target payload : String)
   let useaddr := first [addr, "https://" ++ service ++ "." ++ useregion ++ suffix]
   ofResult (checkaddr useaddr)
 
-  let url := trimslash useaddr ++ "/"
+  let url ← ofResult (plainaddr (trimslash useaddr ++ "/"))
 
   let extras : Pairs String := [
     ("content-type", "application/x-amz-json-1.1"),

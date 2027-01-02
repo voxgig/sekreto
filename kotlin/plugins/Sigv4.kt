@@ -17,6 +17,7 @@
 
 package com.voxgig.sekreto.plugins
 
+import com.voxgig.sekreto.Providers.splitaddr
 import com.voxgig.sekreto.SekretoError
 
 import java.io.ByteArrayOutputStream
@@ -149,6 +150,22 @@ internal fun canonicalquery(query: String): String {
         .joinToString("&") { "${it.first}=${it.second}" }
 }
 
+private val ADDRPARTS =
+    Regex("([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)", RegexOption.DOT_MATCHES_ALL)
+
+/**
+ * The address with its host as it is signed: in lower case, the port a
+ * plain number, and the scheme's own left out.
+ */
+internal fun plainaddr(addr: String): String {
+    val (mark, authority, rest) = ADDRPARTS.matchEntire(addr)!!.destructured
+    val scheme = mark.lowercase()
+    val (host, port) = splitaddr(scheme + authority + rest.substringBefore('?'))
+    val own = if ("https://" == scheme) 443 else 80
+
+    return scheme + host + (if (own == port) "" else ":$port") + rest
+}
+
 /**
  * Sign one request. Returns the headers to attach: authorization,
  * x-amz-date, and x-amz-security-token when a session token was given, in
@@ -156,14 +173,15 @@ internal fun canonicalquery(query: String): String {
  * print it field by field.
  */
 fun sigv4(input: Signing): Map<String, String> {
+    val addr = plainaddr(input.url)
+
     // Ahead of `URI.create`, whose error repeats the address.
-    val query = canonicalquery(input.url.substringBefore('#').substringAfter('?', ""))
+    val query = canonicalquery(addr.substringBefore('#').substringAfter('?', ""))
 
     val url = try {
-        URI.create(input.url)
+        URI.create(addr)
     } catch (err: IllegalArgumentException) {
-        val shown = input.url.substringBefore('?').replace(Regex("//[^/]*@"), "//[redacted]@")
-        throw SekretoError("sekreto: not a valid http(s) address: $shown")
+        throw SekretoError("sekreto: not a valid http(s) address: ${addr.substringBefore('?')}")
     }
 
     val date = input.datetime.substring(0, 8)
@@ -181,7 +199,7 @@ fun sigv4(input: Signing): Map<String, String> {
     for ((key, value) in input.headers) {
         headers[key.lowercase()] = value.trim().replace(Regex("\\s+"), " ")
     }
-    headers["host"] = url.host + if (-1 == url.port) "" else ":${url.port}"
+    headers["host"] = url.rawAuthority
     headers["x-amz-date"] = input.datetime
     if (null != session) {
         headers["x-amz-security-token"] = session

@@ -76,7 +76,7 @@ private[plugins] def awscall(
   val useaddr = first(addr, Some(s"https://$service.${auth.region}$suffix"))
   checkaddr(useaddr)
 
-  val url = trimslash(useaddr) + "/"
+  val url = plainaddr(trimslash(useaddr) + "/")
 
   val extras = ListMap(
     "content-type" -> "application/x-amz-json-1.1",

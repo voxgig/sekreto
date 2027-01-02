@@ -498,6 +498,17 @@ getfrom: set: [
     }
     err: '/^refused POST http://127[.]0[.]0[.]1:1/$/'
   }
+
+  # `refuse` is asked about the host that an AWS request signs and sends.
+  {
+    in: {
+      chain: [ { kind: 'awssecrets', addr: 'http://LOCALHOST:080', region: 'us-east-1', keyid: 'k', secret: 's' } ]
+      refuse: [ 'POST' ]
+      store: 'awssecrets'
+      name: 'api.token'
+    }
+    err: '/^refused POST http://localhost/$/'
+  }
   {
     in: {
       chain: [ { kind: 'gcpsecrets', addr: 'http://127.0.0.1:1', project: 'p', token: 't' } ]

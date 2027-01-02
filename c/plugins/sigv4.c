@@ -163,75 +163,54 @@ static char *canonicalquery(sek_pool *pool, const char *query) {
   return out.data;
 }
 
-/* The `host` header value, the way the WHATWG URL model computes it: the
- * hostname lowercased, userinfo stripped, and the port appended ONLY when
- * it is not the scheme's default. `Host: x:443` is not what a signature
- * over `host` covers.
- *
- * Hand-split, like every other address parse in this library: a platform
+/* The authority of an address, up to `*stop`. */
+static const char *authorityof(const char *addr, const char **stop) {
+  const char *mark = strstr(addr, "://");
+  const char *rest = NULL == mark ? addr : mark + 3;
+
+  *stop = rest + strcspn(rest, "/?#");
+  return rest;
+}
+
+/* Hand-split, like every other address parse in this library: a platform
  * URL type would have to agree with eleven other platforms' URL types for
  * the shared vectors to pass. */
-static void splithost(sek_pool *pool, const char *url, char **host, char **path, char **query) {
-  const char *rest;
+sek_err sek_plainaddr(sek_pool *pool, const char *addr, char **out) {
   const char *stop;
-  const char *authority;
-  size_t authlen;
-  const char *at;
-  const char *colon;
-  int tls = 0;
-  char *bare;
-  const char *port = NULL;
-  const char *tail;
+  const char *rest = authorityof(addr, &stop);
+  const char *start = stop;
+  char *scheme = sek_lowercase(pool, sek_strndup(pool, addr, (size_t)(rest - addr)));
+  char *host;
+  int port;
+  sek_err err;
 
-  if (sek_has_prefix(url, "https://")) {
-    rest = url + 8;
-    tls = 1;
-  } else if (sek_has_prefix(url, "http://")) {
-    rest = url + 7;
+  /* Userinfo is not part of the host, and never part of a signature. */
+  while (start > rest && '@' != start[-1]) {
+    start--;
+  }
+
+  err = sek_splitaddr(pool, sek_fmt(pool, "%s%s", scheme, sek_bareurl(pool, start)), &host, &port);
+  if (NULL != err) {
+    return err;
+  }
+
+  if (port == (0 == strcmp(scheme, "https://") ? 443 : 80)) {
+    *out = sek_fmt(pool, "%s%s%s", scheme, host, stop);
   } else {
-    rest = url;
+    *out = sek_fmt(pool, "%s%s:%d%s", scheme, host, port, stop);
   }
+  return NULL;
+}
 
-  stop = rest;
-  while ('\0' != *stop && '/' != *stop && '?' != *stop && '#' != *stop) {
-    stop++;
-  }
+/* The parts of a `sek_plainaddr`. */
+static void splithost(sek_pool *pool, const char *url, char **host, char **path, char **query) {
+  const char *tail;
+  const char *authority = authorityof(url, &tail);
 
-  authority = rest;
-  authlen = (size_t)(stop - rest);
-
-  /* Userinfo is stripped rather than parsed: checkaddr has already
-   * refused any address that carries it, so this only ever runs on one
-   * that does not. */
-  {
-    char *whole = sek_strndup(pool, authority, authlen);
-    at = strrchr(whole, '@');
-    if (NULL != at) {
-      whole = sek_strdup(pool, at + 1);
-    }
-
-    /* rfind, so an IPv6 literal's own colons are not read as a port. */
-    colon = strrchr(whole, ':');
-    if (NULL != colon && '\0' != whole[0] && ']' != whole[strlen(whole) - 1]) {
-      bare = sek_strndup(pool, whole, (size_t)(colon - whole));
-      port = colon + 1;
-    } else {
-      bare = whole;
-    }
-
-    bare = sek_lowercase(pool, bare);
-
-    if (NULL == port || '\0' == *port || (tls && 0 == strcmp(port, "443")) ||
-        (!tls && 0 == strcmp(port, "80"))) {
-      *host = bare;
-    } else {
-      *host = sek_fmt(pool, "%s:%s", bare, port);
-    }
-  }
+  *host = sek_strndup(pool, authority, (size_t)(tail - authority));
 
   /* The path is the RAW, already-percent-encoded text: re-escaping it
    * would change a signature over a path that legitimately carries one. */
-  tail = stop;
   {
     const char *hash = strchr(tail, '#');
     const char *mark = strchr(tail, '?');
@@ -288,6 +267,8 @@ static char *foldvalue(sek_pool *pool, const char *value) {
 
 sek_err sek_sigv4(sek_pool *pool, const sek_signing *input, sek_map **out) {
   sek_map *headers = sek_map_new(pool);
+  sek_err err;
+  char *addr = NULL;
   char *host = NULL;
   char *path = NULL;
   char *query = NULL;
@@ -304,7 +285,11 @@ sek_err sek_sigv4(sek_pool *pool, const sek_signing *input, sek_map **out) {
   sek_buf headbuf;
   sek_buf namebuf;
 
-  splithost(pool, input->url, &host, &path, &query);
+  err = sek_plainaddr(pool, sek_orempty(input->url), &addr);
+  if (NULL != err) {
+    return err;
+  }
+  splithost(pool, addr, &host, &path, &query);
 
   query = canonicalquery(pool, query);
   if (NULL == query) {

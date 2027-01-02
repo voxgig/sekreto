@@ -66,42 +66,35 @@ def canonicalquery (query : String) : Except String String := do
     left.1 < right.1 || (left.1 == right.1 && left.2 ≤ right.2))
   return String.intercalate "&" (ordered.map (fun pair => pair.1 ++ "=" ++ pair.2))
 
-/-- The three parts of a URL that signing needs: the `host` header, the
-raw already-encoded path, and the raw query.
-
-Hand-split, and never through a platform URL type. The `host` header is
-what the WHATWG `URL.host` would be - hostname lowercased, userinfo
-stripped, and the port appended ONLY when it is not the scheme's default,
-because `Host: example.com:443` is not what a signature covers. -/
-def splitsigurl (url : String) : String × String × String :=
-  let scheme :=
-    if url.startsWith "https://" then "https://"
-    else if url.startsWith "http://" then "http://"
-    else ""
-  let rest := (url.drop scheme.length).toString
+/-- A URL cut where its authority begins and where it ends. -/
+private def cuturl (url : String) : String × String × String :=
+  let mark := match indexOfText url "://" with
+    | some mark => mark + 3
+    | none => 0
+  let rest := (url.drop mark).toString
   let stop := (indexWhere rest (fun ch => '/' == ch || '?' == ch || '#' == ch)).getD rest.length
-  let authority := (rest.take stop).toString
-  let tail := (rest.drop stop).toString
+  ((url.take mark).toString, (rest.take stop).toString, (rest.drop stop).toString)
 
-  let hostport := match lastIndexOfChar authority '@' with
+/-- The address with its host as it is signed: in lower case, the port a
+plain number, and the scheme's own left out. Hand-split, and never through
+a platform URL type. -/
+def plainaddr (addr : String) : Except String String := do
+  let (mark, authority, tail) := cuturl addr
+  let scheme := asciilower mark
+
+  -- Userinfo is not part of the host, and never part of a signature.
+  let naked := match lastIndexOfChar authority '@' with
     | some mark => (authority.drop (mark + 1)).toString
     | none => authority
 
-  let (bare, port) :=
-    if hostport.startsWith "[" then
-      match indexOfChar hostport ']' with
-      | some close =>
-        let after := (hostport.drop (close + 1)).toString
-        ((hostport.take (close + 1)).toString,
-         if after.startsWith ":" then (after.drop 1).toString else "")
-      | none => (hostport, "")
-    else
-      match indexOfChar hostport ':' with
-      | some mark => ((hostport.take mark).toString, (hostport.drop (mark + 1)).toString)
-      | none => (hostport, "")
+  let (host, port) ← splitaddr (scheme ++ naked ++ bareurl tail)
+  let own := if "https://" == scheme then 443 else 80
+  return scheme ++ host ++ (if own == port then "" else ":" ++ toString port) ++ tail
 
-  let defaultport := if "https://" == scheme then "443" else "80"
-  let host := asciilower bare ++ (if port.isEmpty || port == defaultport then "" else ":" ++ port)
+/-- The three parts of a `plainaddr` that signing needs: the `host`
+header, the raw already-encoded path, and the raw query. -/
+def splitsigurl (url : String) : String × String × String :=
+  let (_, host, tail) := cuturl url
 
   let hashless := match indexOfChar tail '#' with
     | some mark => (tail.take mark).toString
@@ -129,7 +122,7 @@ private def foldvalue (value : String) : String :=
 in that order - the spec compares the result as a JSON object, and
 callers print it field by field. -/
 def sigv4 (input : Signing) : Except String (Pairs String) := do
-  let (host, path, rawquery) := splitsigurl input.url
+  let (host, path, rawquery) := splitsigurl (← plainaddr input.url)
   let query ← canonicalquery rawquery
   let date := (input.datetime.take 8).toString
 

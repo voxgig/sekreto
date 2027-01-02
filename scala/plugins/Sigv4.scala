@@ -33,7 +33,7 @@ import javax.crypto.spec.SecretKeySpec
 import scala.collection.immutable.ListMap
 import scala.collection.immutable.TreeMap
 
-import com.voxgig.sekreto.Providers.safeaddr
+import com.voxgig.sekreto.Providers.splitaddr
 import com.voxgig.sekreto.SekretoError
 
 /** One request to sign - the same declarative shape the shared spec uses.
@@ -135,22 +135,35 @@ private[plugins] def canonicalquery(query: String): String =
       .map((key, value) => s"$key=$value")
       .mkString("&")
 
+private val ADDRPARTS = "(?s)([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)".r
+
+/** The address with its host as it is signed: in lower case, the port a plain
+  * number, and the scheme's own left out.
+  */
+private[plugins] def plainaddr(addr: String): String = addr match
+  case ADDRPARTS(mark, authority, rest) =>
+    val scheme = Option(mark).getOrElse("").toLowerCase(Locale.ROOT)
+    val (host, port) = splitaddr(scheme + authority + rest.takeWhile('?' != _))
+    val own = if "https://" == scheme then 443 else 80
+
+    scheme + host + (if own == port then "" else s":$port") + rest
+
 /** Sign one request. Returns the headers to attach: authorization,
   * x-amz-date, and x-amz-security-token when a session token was given, in
   * that order - the spec compares the result as a JSON object, and callers
   * print it field by field.
   */
 def sigv4(input: Signing): ListMap[String, String] =
+  val addr = plainaddr(input.url)
+
   // Ahead of `URI.create`, whose error repeats the address.
-  val query = canonicalquery(input.url.takeWhile('#' != _).dropWhile('?' != _).drop(1))
+  val query = canonicalquery(addr.takeWhile('#' != _).dropWhile('?' != _).drop(1))
 
   val url =
-    try URI.create(input.url)
+    try URI.create(addr)
     catch
       case _: IllegalArgumentException =>
-        throw SekretoError(
-          s"sekreto: not a valid http(s) address: ${safeaddr(input.url.takeWhile('?' != _))}",
-        )
+        throw SekretoError(s"sekreto: not a valid http(s) address: ${addr.takeWhile('?' != _)}")
 
   val date = input.datetime.substring(0, 8)
   val session = input.session.filter(_.nonEmpty)
@@ -168,7 +181,7 @@ def sigv4(input: Signing): ListMap[String, String] =
   for (key, value) <- input.headers do
     headers = headers.updated(key.toLowerCase(Locale.ROOT), value.trim.replaceAll("\\s+", " "))
 
-  headers = headers.updated("host", url.getHost + (if -1 == url.getPort then "" else s":${url.getPort}"))
+  headers = headers.updated("host", url.getRawAuthority)
   headers = headers.updated("x-amz-date", input.datetime)
   session.foreach(value => headers = headers.updated("x-amz-security-token", value))
 

@@ -50,6 +50,10 @@ void sek_hmac_sha256(const unsigned char *key, size_t keylen, const unsigned cha
 char *sek_hex(sek_pool *pool, const unsigned char *bytes, size_t len);
 char *sek_sha256hex(sek_pool *pool, const char *text);
 
+/* The address with its host as it is signed: in lower case, the port a plain
+ * number, and the scheme's own left out. In `sigv4.c`. */
+sek_err sek_plainaddr(sek_pool *pool, const char *addr, char **out);
+
 /* ---- encoders ------------------------------------------------------ */
 
 /* Strict standard base64. Answers NULL for anything outside the alphabet,

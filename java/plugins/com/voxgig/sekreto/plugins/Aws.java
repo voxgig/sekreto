@@ -107,7 +107,7 @@ public final class Aws {
     String useaddr = first(addr, "https://" + service + "." + auth.region + suffix);
     checkaddr(useaddr);
 
-    String url = trimslash(useaddr) + "/";
+    String url = Sigv4.plainaddr(trimslash(useaddr) + "/");
 
     Map<String, Object> extras = new LinkedHashMap<>();
     extras.put("content-type", "application/x-amz-json-1.1");

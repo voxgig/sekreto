@@ -34,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -149,6 +150,25 @@ public final class Sigv4 {
     return String.join("&", out);
   }
 
+  private static final Pattern ADDRPARTS =
+      Pattern.compile("([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)", Pattern.DOTALL);
+
+  /**
+   * The address with its host as it is signed: in lower case, the port a
+   * plain number, and the scheme's own left out.
+   */
+  static String plainaddr(String addr) {
+    Matcher parts = ADDRPARTS.matcher(addr);
+    parts.matches();
+    String scheme = null == parts.group(1) ? "" : parts.group(1).toLowerCase(Locale.ROOT);
+    String rest = parts.group(3);
+
+    Addr.Place place = Addr.splitaddr(scheme + parts.group(2) + rest.split("\\?", 2)[0]);
+    int own = "https://".equals(scheme) ? 443 : 80;
+
+    return scheme + place.host + (own == place.port ? "" : ":" + place.port) + rest;
+  }
+
   /**
    * Sign one request. Returns the headers to attach: authorization,
    * x-amz-date, and x-amz-security-token when a session token was given.
@@ -159,7 +179,7 @@ public final class Sigv4 {
    */
   @SuppressWarnings("unchecked")
   public static Map<String, Object> sigv4(Map<String, Object> input) {
-    String addr = String.valueOf(input.get("url"));
+    String addr = plainaddr(String.valueOf(input.get("url")));
 
     // Ahead of `URI.create`, whose error repeats the address.
     String whole = addr.split("#", 2)[0];
@@ -169,8 +189,7 @@ public final class Sigv4 {
     try {
       url = URI.create(addr);
     } catch (IllegalArgumentException err) {
-      throw new SekretoError(
-          "sekreto: not a valid http(s) address: " + Addr.safeaddr(addr.split("\\?", 2)[0]));
+      throw new SekretoError("sekreto: not a valid http(s) address: " + addr.split("\\?", 2)[0]);
     }
 
     String datetime = String.valueOf(input.get("datetime"));
@@ -204,7 +223,7 @@ public final class Sigv4 {
             String.valueOf(entry.getValue()).trim().replaceAll("\\s+", " "));
       }
     }
-    headers.put("host", url.getHost() + (-1 == url.getPort() ? "" : ":" + url.getPort()));
+    headers.put("host", url.getRawAuthority());
     headers.put("x-amz-date", datetime);
     if (null != session) {
       headers.put("x-amz-security-token", session);

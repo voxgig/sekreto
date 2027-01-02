@@ -45,6 +45,10 @@ std::string sha256hex(const std::string& text);
 /// sorted by escaped key then escaped value.
 std::string canonicalquery(const std::string& query);
 
+/// The address with its host as it is signed: in lower case, the port a
+/// plain number, and the scheme's own left out.
+std::string plainaddr(const std::string& addr);
+
 /// Sign one request. Returns the headers to attach: authorization,
 /// x-amz-date, and x-amz-security-token when a session token was given, in
 /// that order - the spec compares the result as a JSON object.

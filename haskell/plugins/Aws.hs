@@ -34,7 +34,7 @@ import Providers
     providerplugin,
     trimslash,
   )
-import Sigv4 (Signing (..), emptysigning, sigv4)
+import Sigv4 (Signing (..), emptysigning, plainaddr, sigv4)
 
 
 -- | The @YYYYMMDDTHHMMSSZ@ timestamp SigV4 wants, for now.
@@ -72,7 +72,7 @@ awscall spec service target payload = do
 
   checkaddr useaddr
 
-  let url = trimslash useaddr ++ "/"
+  let url = plainaddr (trimslash useaddr ++ "/")
       extras =
         [ ("content-type", "application/x-amz-json-1.1"),
           ("x-amz-target", target)

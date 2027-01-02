@@ -83,7 +83,7 @@ _Awscall awsprep({
   final useaddr = first([addr, 'https://$service.$useregion$suffix']);
   checkaddr(useaddr);
 
-  final url = '${trimslash(useaddr)}/';
+  final url = plainaddr('${trimslash(useaddr)}/');
 
   final extras = <String, String>{
     'content-type': 'application/x-amz-json-1.1',

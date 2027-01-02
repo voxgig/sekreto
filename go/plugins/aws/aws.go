@@ -79,7 +79,11 @@ func awscall(
 		return 0, nil, err
 	}
 
-	requrl := strings.TrimSuffix(addr, "/") + "/"
+	requrl, err := plainaddr(strings.TrimSuffix(addr, "/") + "/")
+	if nil != err {
+		return 0, nil, err
+	}
+
 	headers := map[string]string{
 		"content-type": "application/x-amz-json-1.1",
 		"x-amz-target": target,

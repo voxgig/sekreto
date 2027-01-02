@@ -112,6 +112,10 @@ plus and not a space. A `%` without two hex digits behind it, or bytes that
 are not UTF-8 once decoded, raise
 `sekreto: sigv4: malformed escape in the query`.
 
+The host is signed in lower case, with the port as a plain number, and
+without the port that is the scheme's own: `https://Example.com:0443/` signs
+as `example.com`, and `https://Example.com:08443/` as `example.com:8443`.
+
 Input: `method`, `url`, `headers?`, `body?`, `service`, `region`,
 `keyid`, `secret`, `session?`, `datetime`. Output: the headers to attach
 — `authorization`, `x-amz-date`, and `x-amz-security-token` when a
@@ -703,7 +707,8 @@ convention (`AWS_REGION`/`AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`); missing either raises.
 Requests are SigV4-signed in-tree (see `sigv4`, earlier on this page). Default endpoints
 follow the region's partition: a `cn-*` region resolves under
-`.amazonaws.com.cn`.
+`.amazonaws.com.cn`. The host of an `addr` goes out as `sigv4` signs it, and
+`refuse` and an error name it so.
 
 `awssecrets`: `api.token` reads the secret named `api` (the `vaultref`
 path) and takes the `token` field of its JSON `SecretString` — the AWS

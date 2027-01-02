@@ -67,6 +67,16 @@
          (map (fn [[key value]] (str key "=" value)))
          (string/join "&"))))
 
+(defn plainaddr
+  "The address with its host as it is signed: in lower case, the port a plain
+  number, and the scheme's own left out."
+  [url]
+  (let [[_ mark authority tail] (re-matches #"(?s)([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)" url)
+        scheme (.toLowerCase ^String (or mark "") Locale/ROOT)
+        [host port] (addr/splitaddr (str scheme authority (first (string/split tail #"\?" 2))))
+        own (if (= "https://" scheme) 443 80)]
+    (str scheme host (when (not= own port) (str ":" port)) tail)))
+
 (defn sigv4
   "Sign one request. Answers the headers to attach: authorization,
   x-amz-date, and x-amz-security-token when a session token was given, in
@@ -78,13 +88,15 @@
   (`YYYYMMDDTHHMMSSZ`, and it is the caller's, so that signing is a pure
   function of its input), and optionally `:headers`, `:body`, `:session`."
   [{:keys [method url service region keyid secret datetime headers body session]}]
-  (let [;; Ahead of `URI/create`, whose error repeats the address.
+  (let [url (plainaddr url)
+
+        ;; Ahead of `URI/create`, whose error repeats the address.
         query (canonicalquery (or (second (string/split (first (string/split url #"#" 2)) #"\?" 2)) ""))
         uri (try (URI/create url)
                  (catch IllegalArgumentException _
                    (throw (core/sekretoerror
                            (str "sekreto: not a valid http(s) address: "
-                                (addr/safeaddr (first (string/split url #"\?" 2))))))))
+                                (first (string/split url #"\?" 2)))))))
         date (subs datetime 0 8)
         body (or body "")
         session (core/notempty session)
@@ -104,9 +116,7 @@
                                       (string/replace (string/trim value) #"\s+" " ")))
                              (sorted-map)
                              (or headers {}))
-                      true (assoc "host" (str (.getHost uri)
-                                              (when (not= -1 (.getPort uri))
-                                                (str ":" (.getPort uri)))))
+                      true (assoc "host" (.getRawAuthority uri))
                       true (assoc "x-amz-date" datetime)
                       session (assoc "x-amz-security-token" session))
 

@@ -10,7 +10,7 @@ from ..addr import checkaddr
 from ..sekreto import SekretoError, awsparam, readjson, vaultref, writejson
 from ..providers import Provider, _environ, providerplugin
 from .httpjson import fetchjson
-from .sigv4 import sigv4
+from .sigv4 import plainaddr, sigv4
 
 
 def awsnow():
@@ -50,7 +50,7 @@ def awscall(opts, service, target, payload):
     addr = opts.get('addr') or 'https://' + service + '.' + auth['region'] + suffix
     checkaddr(addr)
 
-    url = addr.rstrip('/') + '/'
+    url = plainaddr(addr.rstrip('/') + '/')
     body = writejson(payload)
     headers = {
         'content-type': 'application/x-amz-json-1.1',

@@ -40,6 +40,7 @@ module Providers
     first,
     loading,
     optionsof,
+    placeof,
     pluginkinds,
     providerexport,
     providerplugin,
@@ -378,14 +379,18 @@ checkaddr addr = do
 -- own where the address names none. Refuses all that 'checkaddr' does but
 -- plaintext, for the metadata servers that are asked over http.
 splitaddr :: String -> IO (String, Int)
-splitaddr addr = do
+splitaddr = either fail' pure . placeof
+
+-- | What 'splitaddr' reads, or the error it raises.
+placeof :: String -> Either String (String, Int)
+placeof addr = do
   scheme <-
     if "https://" `isPrefixOf` addr
       then pure "https://"
       else
         if "http://" `isPrefixOf` addr
           then pure "http://"
-          else fail' ("sekreto: not an http(s) address: " ++ safeaddr addr)
+          else Left ("sekreto: not an http(s) address: " ++ safeaddr addr)
 
   let rest = drop (length scheme) addr
       authority = takeWhile (\head -> not (elem head "/?#")) rest
@@ -398,7 +403,7 @@ splitaddr addr = do
   -- a request to evil.example.com that reads, to anything that splits the
   -- authority on ':', as loopback.
   when (elem '@' authority) $
-    fail' ("sekreto: refusing an address with embedded credentials: " ++ safeaddr addr)
+    Left ("sekreto: refusing an address with embedded credentials: " ++ safeaddr addr)
 
   -- A bracketed IPv6 literal keeps its brackets. Splitting the
   -- authority on the first colon yields '[', so `http://[::1]:8200`
@@ -417,7 +422,7 @@ splitaddr addr = do
   -- An opening bracket with no closing one is not an address at all, nor
   -- is a port that no client can dial.
   when (1 > number || 65535 < number) $
-    fail' ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
+    Left ("sekreto: not a valid http(s) address: " ++ safeaddr addr)
 
   pure (map toLower host, number)
 

@@ -50,18 +50,30 @@ module VoxgigSekreto
     pairs.sort.map { |key, value| key + '=' + value }.join('&')
   end
 
+  # The address with its host as it is signed: in lower case, the port a
+  # plain number, and the scheme's own left out.
+  def plainaddr(addr)
+    scheme, authority, rest = addr.match(%r{\A([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)\z}m).captures
+    scheme = scheme.to_s.downcase
+
+    host, port = splitaddr(scheme + authority + rest[/\A[^?]*/])
+    own = 'https://' == scheme ? 443 : 80
+
+    scheme + host + (own == port ? '' : ":#{port}") + rest
+  end
+
   # Sign one request. Returns the headers to attach: authorization,
   # x-amz-date, and x-amz-security-token when a session token was given.
   def sigv4(input)
     get = ->(key) { input[key.to_s].nil? ? input[key] : input[key.to_s] }
 
-    url = get.call(:url)
+    url = plainaddr(get.call(:url))
     # Ahead of `URI.parse`, whose error repeats a malformed escape.
     query = canonicalquery(url[/\A[^?#]*\?([^#]*)/, 1] || '')
     begin
       uri = URI.parse(url)
     rescue URI::Error
-      raise SekretoError, 'sekreto: not a valid http(s) address: ' + safeaddr(url.split('?')[0])
+      raise SekretoError, 'sekreto: not a valid http(s) address: ' + url.split('?')[0]
     end
     datetime = get.call(:datetime)
     date = datetime[0, 8]

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -100,13 +101,38 @@ func canonicalquery(query string) (string, error) {
 	return strings.Join(parts, "&"), nil
 }
 
+var addrparts = regexp.MustCompile(`(?s)^([^/?#]*//)?(?:[^/?#]*@)?([^/?#]*)(.*)$`)
+
+// plainaddr is the address with its host as it is signed: in lower case,
+// the port a plain number, and the scheme's own left out.
+func plainaddr(addr string) (string, error) {
+	parts := addrparts.FindStringSubmatch(addr)
+	scheme, rest := strings.ToLower(parts[1]), parts[3]
+	path, _, _ := strings.Cut(rest, "?")
+
+	host, port, err := sekreto.SplitAddr(scheme + parts[2] + path)
+	if nil != err {
+		return "", err
+	}
+
+	if ("https://" == scheme && 443 == port) || ("http://" == scheme && 80 == port) {
+		return scheme + host + rest, nil
+	}
+	return scheme + host + ":" + strconv.Itoa(port) + rest, nil
+}
+
 // SigV4 signs one request. It returns the headers to attach: authorization,
 // x-amz-date, and x-amz-security-token when a session token was given.
 func SigV4(input *Sigv4Input) (map[string]string, error) {
-	parsed, err := url.Parse(input.URL)
+	addr, err := plainaddr(input.URL)
 	if nil != err {
-		bare, _, _ := strings.Cut(input.URL, "?")
-		return nil, sekreto.Fail("sekreto: not a valid http(s) address: " + sekreto.SafeAddr(bare))
+		return nil, err
+	}
+
+	parsed, err := url.Parse(addr)
+	if nil != err {
+		bare, _, _ := strings.Cut(addr, "?")
+		return nil, sekreto.Fail("sekreto: not a valid http(s) address: " + bare)
 	}
 
 	query, err := canonicalquery(parsed.RawQuery)

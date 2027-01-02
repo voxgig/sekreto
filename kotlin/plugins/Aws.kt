@@ -88,7 +88,7 @@ internal fun awscall(
     val useaddr = first(addr, "https://$service.${auth.region}$suffix")
     checkaddr(useaddr)
 
-    val url = trimslash(useaddr) + "/"
+    val url = plainaddr(trimslash(useaddr) + "/")
 
     val extras = linkedMapOf(
         "content-type" to "application/x-amz-json-1.1",

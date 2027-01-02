@@ -4,7 +4,7 @@ import {
   ProviderSpec, Provider, Refuse, SekretoError, awsparam, providerplugin, vaultref, unbase64,
 } from '../src/provider/support'
 import { checkaddr } from '../src/provider/addr'
-import { sigv4 } from './sigv4'
+import { plainaddr, sigv4 } from './sigv4'
 import { fetchjson } from './httpjson'
 
 function awsnow(): string {
@@ -66,7 +66,7 @@ async function awscall(
   const addr = opts.addr || 'https://' + service + '.' + auth.region + suffix
   checkaddr(addr)
 
-  const url = addr.replace(/\/$/, '') + '/'
+  const url = plainaddr(addr.replace(/\/$/, '') + '/')
   const body = JSON.stringify(payload)
   const headers: Record<string, string> = {
     'content-type': 'application/x-amz-json-1.1',

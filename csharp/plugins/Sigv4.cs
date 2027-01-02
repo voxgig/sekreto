@@ -34,6 +34,21 @@ namespace Voxgig.Sekreto.Plugins
             new Regex("%(?![0-9A-Fa-f]{2})", RegexOptions.Compiled);
 
         /// <summary>
+        /// The address with its host as it is signed: in lower case, the port
+        /// a plain number, and the scheme's own left out.
+        /// </summary>
+        internal static string PlainAddr(string addr)
+        {
+            var (host, port) = Addr.Split(addr);
+            string scheme = addr.StartsWith("https://", StringComparison.Ordinal) ? "https://" : "http://";
+            int own = "https://" == scheme ? 443 : 80;
+            int stop = addr.IndexOfAny(new[] { '/', '?', '#' }, scheme.Length);
+
+            return scheme + host + (own == port ? "" : ":" + port)
+                + (-1 == stop ? "" : addr.Substring(stop));
+        }
+
+        /// <summary>
         /// Sign one request. Input keys: method, url, headers?, body?,
         /// service, region, keyid, secret, session?, and datetime
         /// (`YYYYMMDDTHHMMSSZ`; passed in, never sampled, so the function

@@ -206,7 +206,7 @@ make build
 - **SHA-256 and HMAC are hand-rolled.** The SDK has none and the
   dependency rule admits none, so `crypto.dart` writes out FIPS 180-4 and
   RFC 2104. Nothing asserts the digests directly: a SigV4 signature is a
-  chain of both primitives, so the five known-answer vectors in the
+  chain of both primitives, so the known-answer vectors in the
   shared spec — AWS's own published `get-vanilla` among them — fail on
   one wrong bit anywhere.
 - **The signed `host` is split by hand, not by `Uri`.** AWS signs the

@@ -51,7 +51,7 @@ module VoxgigSekreto
     addr = opts['addr'] || 'https://' + service + '.' + auth['region'] + suffix
     checkaddr(addr)
 
-    url = addr.sub(%r{/\z}, '') + '/'
+    url = plainaddr(addr.sub(%r{/\z}, '') + '/')
     body = JSON.generate(payload)
     headers = {
       'content-type' => 'application/x-amz-json-1.1',

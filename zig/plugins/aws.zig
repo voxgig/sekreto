@@ -92,7 +92,11 @@ const Aws = struct {
             .ok => {},
         }
 
-        const url = try std.fmt.allocPrint(alloc, "{s}/", .{httpjson.trimslash(addr)});
+        const withslash = try std.fmt.allocPrint(alloc, "{s}/", .{httpjson.trimslash(addr)});
+        const url = switch (try sigv4.plainaddr(alloc, withslash)) {
+            .err => |message| return .{ .err = message },
+            .ok => |plain| plain,
+        };
 
         const unsigned = [_]sigv4.Pair{
             .{ .name = "content-type", .value = "application/x-amz-json-1.1" },

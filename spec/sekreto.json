@@ -960,6 +960,25 @@
             }
           },
           {
+            "err": "/^refused POST http://localhost/$/",
+            "in": {
+              "chain": [
+                {
+                  "addr": "http://LOCALHOST:080",
+                  "keyid": "k",
+                  "kind": "awssecrets",
+                  "region": "us-east-1",
+                  "secret": "s"
+                }
+              ],
+              "name": "api.token",
+              "refuse": [
+                "POST"
+              ],
+              "store": "awssecrets"
+            }
+          },
+          {
             "err": "/^refused GET http://127[.]0[.]0[.]1:1/v1/projects/p/secrets/api_token/versions/latest:access$/",
             "in": {
               "chain": [
@@ -1954,6 +1973,93 @@
               "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
               "service": "service",
               "url": "https://example.amazonaws.com/?a=%C3"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:443/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:0443/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "http://example.amazonaws.com:80/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://EXAMPLE.amazonaws.com:08443/"
+            },
+            "out": {
+              "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=6c603abd17f7fbcfc7898db27fd6c82700a814be690b4fdeb418d9bf88d6df2c",
+              "x-amz-date": "20150830T123600Z"
+            }
+          },
+          {
+            "err": "/^sekreto: not a valid http[(]s[)] address: https://example[.]amazonaws[.]com:99999/$/",
+            "in": {
+              "datetime": "20150830T123600Z",
+              "keyid": "AKIDEXAMPLE",
+              "method": "GET",
+              "region": "us-east-1",
+              "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+              "service": "service",
+              "url": "https://example.amazonaws.com:99999/?a=b"
             }
           }
         ]

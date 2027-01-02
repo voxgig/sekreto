@@ -84,7 +84,7 @@ func awscall(
   let useaddr = first(addr, "https://\(service).\(auth.region)\(suffix)")
   try checkaddr(useaddr)
 
-  let url = trimslash(useaddr) + "/"
+  let url = try plainaddr(trimslash(useaddr) + "/")
 
   var extras = Ordered<String>()
   extras["content-type"] = "application/x-amz-json-1.1"

@@ -58,7 +58,7 @@
         suffix (if (string/starts-with? (:region auth) "cn-") ".amazonaws.com.cn" ".amazonaws.com")
         useaddr (http/firstof (:addr config) (str "https://" service "." (:region auth) suffix))
         _ (checkaddr useaddr)
-        url (str (http/trimslash useaddr) "/")
+        url (sigv4/plainaddr (str (http/trimslash useaddr) "/"))
         extras (json/omap [["content-type" "application/x-amz-json-1.1"] ["x-amz-target" target]])
         signed (sigv4/sigv4 {:method "POST"
                              :url url

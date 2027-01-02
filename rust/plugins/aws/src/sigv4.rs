@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::crypto;
-use voxgig_sekreto::addr::safeaddr;
+use voxgig_sekreto::addr::splitaddr;
 use voxgig_sekreto::{Answer, SekretoError};
 
 /// One request to sign. Absent optional fields are empty strings.
@@ -94,48 +94,41 @@ fn canonicalquery(query: &str) -> Option<String> {
     Some(parts.join("&"))
 }
 
-/// Split a url into the signed host (a default port stays implicit, the
-/// way a URL normalises it), the path and the raw query.
-fn parseurl(url: &str) -> Answer<(String, String, String)> {
-    let (rest, defaultport) = match url.strip_prefix("http://") {
-        Some(rest) => (rest, "80"),
-        None => match url.strip_prefix("https://") {
-            Some(rest) => (rest, "443"),
-            None => {
-                return Err(SekretoError::new(format!(
-                    "sekreto: not an http(s) address: {}",
-                    safeaddr(url.split('?').next().unwrap_or(""))
-                )))
-            }
-        },
-    };
+fn cutaddr(addr: &str) -> (&str, &str, &str) {
+    let mark = addr.find("://").map_or(0, |at| at + 3);
+    let stop = addr[mark..]
+        .find(['/', '?', '#'])
+        .map_or(addr.len(), |at| mark + at);
 
-    let cut = rest
-        .find(|head| '/' == head || '?' == head)
-        .unwrap_or(rest.len());
-    let authority = &rest[..cut];
-    let pathquery = &rest[cut..];
+    (&addr[..mark], &addr[mark..stop], &addr[stop..])
+}
 
-    let (path, query) = match pathquery.find('?') {
-        Some(at) => (&pathquery[..at], &pathquery[at + 1..]),
-        None => (pathquery, ""),
-    };
+/// The address with its host as it is signed: in lower case, the port a
+/// plain number, and the scheme's own left out.
+pub(crate) fn plainaddr(addr: &str) -> Answer<String> {
+    let (scheme, authority, rest) = cutaddr(addr);
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let path = rest.split('?').next().unwrap_or(rest);
 
-    let mut host = authority.to_ascii_lowercase();
-    let implicit = format!(":{}", defaultport);
-    if host.ends_with(&implicit) {
-        host.truncate(host.len() - implicit.len());
-    }
+    let (host, port) = splitaddr(&format!("{}{}{}", scheme, authority, path))?;
+    let own = if "https://" == scheme { 443 } else { 80 };
 
-    let path = if path.is_empty() { "/" } else { path };
-
-    Ok((host, path.to_string(), query.to_string()))
+    Ok(if own == port {
+        format!("{}{}{}", scheme, host, rest)
+    } else {
+        format!("{}{}:{}{}", scheme, host, port, rest)
+    })
 }
 
 /// Sign one request. Returns the headers to attach.
 pub fn sigv4(input: &Sigv4Input) -> Answer<Sigv4Output> {
-    let (host, path, query) = parseurl(&input.url)?;
-    let query = canonicalquery(&query).ok_or_else(|| {
+    let addr = plainaddr(&input.url)?;
+    let (_, host, rest) = cutaddr(&addr);
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let path = if path.is_empty() { "/" } else { path };
+    let query = canonicalquery(query).ok_or_else(|| {
         SekretoError::new("sekreto: sigv4: malformed escape in the query")
     })?;
 
@@ -148,7 +141,7 @@ pub fn sigv4(input: &Sigv4Input) -> Answer<Sigv4Output> {
             value.split_whitespace().collect::<Vec<&str>>().join(" "),
         );
     }
-    headers.insert("host".to_string(), host);
+    headers.insert("host".to_string(), host.to_string());
     headers.insert("x-amz-date".to_string(), input.datetime.clone());
     if !input.session.is_empty() {
         headers.insert("x-amz-security-token".to_string(), input.session.clone());
@@ -162,7 +155,7 @@ pub fn sigv4(input: &Sigv4Input) -> Answer<Sigv4Output> {
 
     let canonicalrequest = [
         input.method.to_uppercase(),
-        path,
+        path.to_string(),
         query,
         canonicalheaders,
         signedheaders.clone(),

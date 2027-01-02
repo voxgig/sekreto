@@ -101,7 +101,7 @@ namespace Voxgig.Sekreto.Plugins
                 : opts.Addr;
             Addr.Check(addr);
 
-            string url = addr.TrimEnd('/') + "/";
+            string url = Sigv4.PlainAddr(addr.TrimEnd('/') + "/");
             string body = Json.Stringify(payload);
 
             var headers = new Dictionary<string, string>

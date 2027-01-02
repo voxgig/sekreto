@@ -143,56 +143,26 @@ let canonicalquery (query : string) : string =
    malformed input, and the signature covers `host` and the raw path, so a
    parser that normalises either of them signs something the server will not
    recompute. *)
-type parts = { scheme : string; authority : string; path : string; query : string }
+type parts = { scheme : string; authority : string; tail : string }
 
 let urlparts (url : string) : parts =
-  match findsub url "://" with
-  | None -> { scheme = ""; authority = ""; path = url; query = "" }
-  | Some mark ->
-    let scheme = String.sub url 0 mark in
-    let rest = String.sub url (mark + 3) (String.length url - mark - 3) in
-    let stop = match splitfirst rest "/?#" with Some at -> at | None -> String.length rest in
-    let authority = String.sub rest 0 stop in
-    let tail = String.sub rest stop (String.length rest - stop) in
-    let path, query =
-      match String.index_opt tail '?' with
-      | None -> (tail, "")
-      | Some at -> (String.sub tail 0 at, String.sub tail (at + 1) (String.length tail - at - 1))
-    in
-    let path = match String.index_opt path '#' with None -> path | Some at -> String.sub path 0 at in
-    { scheme; authority; path = (if "" = path then "/" else path); query }
+  let after at = String.sub url at (String.length url - at) in
+  let mark = match findsub url "://" with Some at -> at + 3 | None -> 0 in
+  let rest = after mark in
+  let stop = match splitfirst rest "/?#" with Some at -> at | None -> String.length rest in
+  { scheme = String.sub url 0 mark; authority = String.sub rest 0 stop; tail = after (mark + stop) }
 
-(* The `host` header as the canonical form wants it: the hostname
-   lowercased, any userinfo stripped, and the port appended ONLY when it is
-   not the scheme's default - `:443` on https is not what a URL normalises
-   to and not what the service recomputes. *)
-let hostheader (scheme : string) (authority : string) : string =
-  let bare =
-    match String.rindex_opt authority '@' with
-    | None -> authority
-    | Some at -> String.sub authority (at + 1) (String.length authority - at - 1)
-  in
+let before (mark : char) (text : string) : string = List.hd (String.split_on_char mark text)
 
-  let host, port =
-    if String.length bare > 0 && '[' = bare.[0] then
-      match String.index_opt bare ']' with
-      | None -> (bare, "")
-      | Some close ->
-        let head = String.sub bare 0 (close + 1) in
-        let tail = String.sub bare (close + 1) (String.length bare - close - 1) in
-        (head, if String.length tail > 1 && ':' = tail.[0] then String.sub tail 1 (String.length tail - 1) else "")
-    else
-      match String.rindex_opt bare ':' with
-      | None -> (bare, "")
-      | Some at ->
-        ( String.sub bare 0 at,
-          String.sub bare (at + 1) (String.length bare - at - 1) )
-  in
-
-  let host = String.lowercase_ascii host in
-  let default = if "https" = scheme then "443" else "80" in
-
-  if "" = port || port = default then host else host ^ ":" ^ port
+(* The address with its host as it is signed: in lower case, the port a
+   plain number, and the scheme's own left out. *)
+let plainaddr (addr : string) : string =
+  let parts = urlparts addr in
+  let scheme = String.lowercase_ascii parts.scheme in
+  let naked = List.hd (List.rev (String.split_on_char '@' parts.authority)) in
+  let host, port = Provider.splitaddr (scheme ^ naked ^ before '?' parts.tail) in
+  let own = if "https://" = scheme then 443 else 80 in
+  scheme ^ host ^ (if own = port then "" else ":" ^ string_of_int port) ^ parts.tail
 
 (* Collapse every internal whitespace run - spaces AND tabs - to one space,
    after trimming. AWS folds header values before signing, so `a  b\tc`
@@ -217,7 +187,11 @@ let foldvalue (value : string) : string =
    that order - the spec compares the result as a whole JSON object, so the
    order is contract. *)
 let sigv4 (input : signing) : (string * string) list =
-  let parts = urlparts input.url in
+  let parts = urlparts (plainaddr input.url) in
+  let whole = before '#' parts.tail in
+  let path = before '?' whole in
+  let skip = min (String.length whole) (String.length path + 1) in
+  let query = String.sub whole skip (String.length whole - skip) in
   let date = String.sub input.datetime 0 (min 8 (String.length input.datetime)) in
 
   (* The caller's headers first, then host, x-amz-date and the session
@@ -226,7 +200,7 @@ let sigv4 (input : signing) : (string * string) list =
   List.iter
     (fun (key, value) -> headers := assocset !headers (String.lowercase_ascii key) (foldvalue value))
     input.headers;
-  headers := assocset !headers "host" (hostheader parts.scheme parts.authority);
+  headers := assocset !headers "host" parts.authority;
   headers := assocset !headers "x-amz-date" input.datetime;
   if "" <> input.session then headers := assocset !headers "x-amz-security-token" input.session;
 
@@ -241,8 +215,8 @@ let sigv4 (input : signing) : (string * string) list =
     String.concat "\n"
       [
         String.uppercase_ascii input.smethod;
-        parts.path;
-        canonicalquery parts.query;
+        (if "" = path then "/" else path);
+        canonicalquery query;
         canonicalheaders;
         signedheaders;
         Crypto.sha256hex input.body;

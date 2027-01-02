@@ -80,7 +80,7 @@ function awscall(array $opts, string $service, string $target, array $payload): 
         ?: 'https://' . $service . '.' . $auth['region'] . $suffix;
     checkaddr($addr);
 
-    $url = preg_replace('#/$#', '', $addr) . '/';
+    $url = plainaddr(preg_replace('#/$#', '', $addr) . '/');
     // writejson, so the body signed here is byte-identical to the canonical
     // port's JSON.stringify output: unescaped slashes AND unescaped unicode.
     // With only the slashes turned off, a non-ASCII secret path still signed

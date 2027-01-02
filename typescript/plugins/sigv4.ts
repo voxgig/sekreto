@@ -1,5 +1,5 @@
 
-import { safeaddr } from '../src/provider/addr'
+import { safeaddr, splitaddr } from '../src/provider/addr'
 import { SekretoError } from '../src/provider/support'
 
 function crypto(): typeof import('node:crypto') {
@@ -83,6 +83,18 @@ function canonicalquery(query: string): string {
   })
 
   return pairs.map((pair) => pair[0] + '=' + pair[1]).join('&')
+}
+
+/** The address with its host as it is signed: in lower case, the port a
+ * plain number, and the scheme's own left out. */
+export function plainaddr(addr: string): string {
+  const { host, port } = splitaddr(addr)
+  const own = addr.startsWith('https://') ? 443 : 80
+
+  return addr.replace(
+    /^(https?:\/\/)[^/?#]*/,
+    (_all, scheme) => scheme + host + (own === port ? '' : ':' + port),
+  )
 }
 
 /** Sign one request. Returns the headers to attach. */
