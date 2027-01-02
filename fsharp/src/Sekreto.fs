@@ -3,6 +3,9 @@ namespace Voxgig.Sekreto
 open System
 open System.Collections.Generic
 open Voxgig.Plugin
+// Again: compiled into one assembly with voxgig/plugin, this would else see that
+// library's internal helpers in place of its own.
+open Voxgig.Sekreto
 
 /// Hides secrets in a text.
 module Redact =

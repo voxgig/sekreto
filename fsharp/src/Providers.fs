@@ -7,6 +7,9 @@ open System.Text
 open System.Text.RegularExpressions
 open System.Threading
 open Voxgig.Plugin
+// Again: compiled into one assembly with voxgig/plugin, this would else see that
+// library's internal helpers in place of its own.
+open Voxgig.Sekreto
 
 /// The kinds of provider this library has, built in and as plugins.
 type Kinds =
