@@ -342,6 +342,15 @@ fn roundsof(asked: &Value) -> u32 {
     }
 }
 
+/// JSON writes an infinity as null, which would read as no kv.
+fn kvtext(kv: &Value) -> String {
+    match kv.as_num() {
+        Some(held) if f64::INFINITY == held => "Infinity".to_string(),
+        Some(held) if f64::NEG_INFINITY == held => "-Infinity".to_string(),
+        _ => kv.json(),
+    }
+}
+
 /// A `ProviderSpec` read back off a plugin instance's options map - the
 /// shape `optionsof` produced, and the shape a config document would.
 pub fn specof(options: &Value) -> ProviderSpec {
@@ -373,7 +382,7 @@ pub fn specof(options: &Value) -> ProviderSpec {
         kvjson: if whole.is_some() || options.get("kv").is_null() {
             gettext(options, "kvjson")
         } else {
-            options.get("kv").json()
+            kvtext(&options.get("kv"))
         },
         vaultnamespace: gettext(options, "vaultnamespace"),
         auth: if auth.is_null() {

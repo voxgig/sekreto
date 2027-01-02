@@ -290,6 +290,29 @@ let () =
   same "no iterations" "0"
     (string_of_int (Provider.specof (Provider.optionsof (spec "minivault"))).iterations);
 
+  (* Options can hold a number that JSON has no text for. An infinite kv
+     is no version, and NaN is none given, as the address asked shows. *)
+  List.iter
+    (fun (held, wanted) ->
+      let options =
+        Provider.optionsof { (spec "hashicorp") with addr = "http://127.0.0.1:1"; token = "t" }
+      in
+      Value.set options "kv" (Value.Num held);
+      same
+        ("kv: " ^ string_of_float held)
+        wanted
+        (refusal (fun () ->
+             let asked _ url = Some (Sekreto.Sekreto_error ("asked " ^ url)) in
+             let secrets =
+               Sekreto.sekreto ~plugins:(Allplugins.all ()) ~refuse:asked [ Provider.specof options ]
+             in
+             ignore (Sekreto.get secrets "api.token"))))
+    [
+      (infinity, "sekreto: hashicorp: unsupported kv version: Infinity");
+      (neg_infinity, "sekreto: hashicorp: unsupported kv version: -Infinity");
+      (nan, "asked http://127.0.0.1:1/v1/secret/data/api");
+    ];
+
   (* A document's kv reaches the store's check as it was written, by
      `specof` and by `kvjson` alike. Read as an int on the way, "two" passed
      for none given and 1.5 for version 1. *)
@@ -321,6 +344,159 @@ let () =
       (Value.List (ref [ Value.Num 1.0 ]), "[1]", "[1]");
       (Value.Map (ref [ ("a", Value.Num 1.0) ]), "{\"a\":1}", "{\"a\":1}");
     ]
+
+(* ---- an expiry ---------------------------------------------------------- *)
+
+(* Each row is a text and the seconds from now to its renew time in the
+   canonical port: never, a count, or 1e30 for a time past any process. *)
+let expiries =
+  [
+    ("plain", "3600", "3540");
+    ("spaces", " 3600 ", "3540");
+    ("tabnl", "\t3600\n", "3540");
+    ("lead-nbsp", "\xc2\xa03600", "3540");
+    ("trail-ideosp", "3600\xe3\x80\x80", "3540");
+    ("lead-feff", "\xef\xbb\xbf3600", "3540");
+    ("lead-ls", "\xe2\x80\xa83600", "3540");
+    ("lead-nel", "\xc2\x853600", "never");
+    ("trail-nel", "3600\xc2\x85", "never");
+    ("lead-zwsp", "\xe2\x80\x8b3600", "never");
+    ("hex", "0x10", "1");
+    ("hex-upper", "0X1F4", "440");
+    ("hex-spaces", " 0x1F4 ", "440");
+    ("octal", "0o1750", "940");
+    ("binary", "0b1111101000", "940");
+    ("hex-neg", "-0x10", "never");
+    ("hex-plus", "+0x10", "never");
+    ("hex-empty", "0x", "never");
+    ("hex-float", "0x1p10", "never");
+    ("octal-bad", "0o8", "never");
+    ("binary-bad", "0b2", "never");
+    ("exp", "1e3", "940");
+    ("exp-upper", "1E3", "940");
+    ("exp-plus", "1e+3", "940");
+    ("exp-neg", "1e-3", "1");
+    ("exp-empty", "1e", "never");
+    ("exp-only", "e3", "never");
+    ("point-lead", ".5e4", "4940");
+    ("point-trail", "5000.", "4940");
+    ("point-trail-exp", "5.e3", "4940");
+    ("point-only", ".", "never");
+    ("half", "0.5", "1");
+    ("plus", "+3600", "3540");
+    ("minus", "-3600", "never");
+    ("plus-only", "+", "never");
+    ("plus-space", "+ 3600", "never");
+    ("two-signs", "--3600", "never");
+    ("infinity", "Infinity", "never");
+    ("plus-infinity", "+Infinity", "never");
+    ("minus-infinity", "-Infinity", "never");
+    ("infinity-lower", "infinity", "never");
+    ("inf", "inf", "never");
+    ("nan-lower", "nan", "never");
+    ("nan", "NaN", "never");
+    ("underscore", "1_000", "never");
+    ("suffix-d", "1000d", "never");
+    ("suffix-f", "1000f", "never");
+    ("suffix-n", "1000n", "never");
+    ("suffix-l", "1000L", "never");
+    ("arabic-digits", "\xd9\xa1\xd9\xa0\xd9\xa0\xd9\xa0", "never");
+    ("fullwidth-digits", "\xef\xbc\x91\xef\xbc\x90\xef\xbc\x90\xef\xbc\x90", "never");
+    ("empty", "", "never");
+    ("blank", "   ", "never");
+    ("comma-group", "1,000", "never");
+    ("comma-point", "1000,5", "never");
+    ("trailing-text", "3600abc", "never");
+    ("inner-space", "36 00", "never");
+    ("huge-exp", "1e400", "never");
+    ("big", "1e30", "1e30");
+    ("big-digits", "1000000000000000000000000000000", "1e30");
+    ("lead-zeros", "00500", "440");
+    ("zero", "0", "never");
+    ("neg-zero", "-0", "never");
+    ("true-text", "true", "never");
+    ("null-text", "null", "never");
+  ]
+
+let leadof (value : Json.t) : string =
+  let at = Httpjson.renewtime (Some value) in
+  let ahead = (at -. Httpjson.nowms ()) /. 1000.0 in
+  if Httpjson.never = at then "never"
+  else if not (0.0 < ahead) then "past"
+  else if 1e9 <= ahead then "1e30"
+  else Printf.sprintf "%.0f" ahead
+
+(* An expiry is read as the canonical's Number() reads it. *)
+let () =
+  let run (ch : char) (count : int) : string = String.make count ch in
+  let texts =
+    expiries
+    @ [
+        ("a thousand digits", run '9' 1000, "never");
+        ("a thousand digits below zero", "-" ^ run '9' 1000, "never");
+        ("a thousand hex digits", "0x" ^ run 'f' 1000, "never");
+        ("256 hex digits", "0x" ^ run 'f' 256, "never");
+        ("255 hex digits", "0x" ^ run 'f' 255, "never");
+        ("a thousand zeros in hex", "0x" ^ run '0' 1000 ^ "1f4", "440");
+        ("an exponent of a thousand digits", "1e" ^ run '9' 1000, "never");
+        ("an exponent of a thousand digits below zero", "1e-" ^ run '9' 1000, "never");
+        ("a thousand zeros after the point", "0." ^ run '0' 1000 ^ "36e1004", "3540");
+        ("a thousand zeros before it", "36" ^ run '0' 1000 ^ "e-998", "3540");
+        ("the largest double", "1.7976931348623157e308", "never");
+        ("past the largest double", "1.7976931348623159e308", "never");
+        ("the least double", "4.9e-324", "1");
+        ("below the least double", "2e-324", "never");
+        ("the largest int", "4611686018427387903", "1e30");
+        ("past the largest int", "4611686018427387904", "1e30");
+        ("a byte that is not UTF-8", "3600\xff", "never");
+        ("a cut character", "3600\xe3\x80", "never");
+        ("a NUL", "3600\000", "never");
+      ]
+  in
+  let numbers =
+    [
+      (3600.0, "3540"); (1.5, "1"); (60.25, "1"); (1e30, "1e30"); (0.0, "never");
+      (-0.0, "never"); (-5.0, "never"); (nan, "never"); (infinity, "never");
+      (neg_infinity, "never"); (max_float, "never"); (4.9e-324, "1");
+    ]
+  in
+  let apart (label : string) (value : Json.t) (want : string) : string option =
+    let got = leadof value in
+    if want = got then None else Some (Printf.sprintf "%s: %s, not %s;" label want got)
+  in
+  samelist "an expiry is read as Number() reads it" []
+    (List.filter_map (fun (label, text, want) -> apart label (Json.Str text) want) texts
+    @ List.filter_map
+        (fun (held, want) -> apart (Printf.sprintf "%g" held) (Json.Num held) want)
+        numbers);
+
+  (* The language has no whole number of any size, so the port rounds a
+     literal in another radix itself: once, half to even. *)
+  let rounded (text, want) =
+    let got = Httpjson.textnumber text in
+    if want = got then None else Some (Printf.sprintf "%s: %h, not %h;" text want got)
+  in
+  samelist "a literal in another radix is rounded once" []
+    (List.filter_map rounded
+       [
+         ("0x1fffffffffffff", 9007199254740991.0);
+         ("0x20000000000001", 9007199254740992.0);
+         ("0x20000000000003", 9007199254740996.0);
+         ("0x3fffffffffffff", 18014398509481984.0);
+         ("0x8000000000000400", 9223372036854775808.0);
+         ("0x8000000000000401", 9223372036854777856.0);
+         ("0x800000000000040000000000", 39614081257132168796771975168.0);
+         ("0x800000000000040000000001", 39614081257132177592864997376.0);
+         ("0o400000000000000001", 9007199254740992.0);
+         ("0o400000000000000003", 9007199254740996.0);
+         ("0xfffffffffffff8" ^ run '0' 242, max_float);
+         ("0xfffffffffffffc" ^ run '0' 242, infinity);
+         ("0b" ^ run '1' 1024, infinity);
+       ]);
+  samelist "text that is no such literal is no number" []
+    (List.filter
+       (fun text -> not (Float.is_nan (Httpjson.textnumber text)))
+       [ "0x"; "0x-1"; "-0x10"; "+0x10"; "0x1g"; "0x_1"; "0b102"; "0o8"; "0x\xef\xbc\x91" ])
 
 (* ...and any other error is not sekreto's to rewrite: it surfaces as the
    host reports it, naming the instance and the cause.

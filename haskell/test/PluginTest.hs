@@ -24,16 +24,17 @@ module Main (main) where
 import AllPlugins (allplugins)
 import Bytes (utf8decode)
 import Catalog (catalogNames)
-import Control.Exception (Exception, IOException, SomeException, displayException, finally, fromException, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, displayException, finally, fromException, throwIO, toException, try)
 import Control.Monad (forM_, when)
 import qualified Data.ByteString as B
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Either (isLeft)
 import Data.List (isInfixOf, isPrefixOf, nub, sort)
-import Data.Maybe (isJust)
+import Data.Maybe (catMaybes, isJust)
 import Defs (Definition (..))
 import Hashicorp (hashicorp)
 import qualified Host as Plugin
+import Httpjson (never, nowms, renewtime, textnumber)
 import Json (Json (..), parse)
 import Provider (Provider (..), SekretoError (..))
 import Providers
@@ -41,6 +42,7 @@ import Providers
     builtinkinds,
     builtins,
     emptyspec,
+    optionsof,
     pluginkinds,
     providerplugin,
     specof,
@@ -80,7 +82,7 @@ import System.FilePath ((</>))
 import System.IO (hClose, hFlush, hPutStrLn, openTempFile, stderr, stdout)
 import System.Process (proc, readCreateProcessWithExitCode)
 import Types (PluginError (..), raise)
-import Value (Value (..), asStr, parseJson, vget, vkeys)
+import Value (Value (..), asStr, parseJson, vget, vkeys, vset)
 
 -- ------------------------------------------------------------ assertions
 
@@ -364,6 +366,29 @@ adocumentskvisjudgedaswritten =
         ("{\"a\":1}", "{\"a\":1}")
       ]
 
+-- Options can hold a number that JSON has no text for. An infinite kv is
+-- no version, and NaN is none given, as the address asked shows.
+aninfinitekvisnoversion :: IO ()
+aninfinitekvisnoversion =
+  forM_ cases $ \(held, wanted) -> do
+    let base = emptyspec {speckind = "hashicorp", specaddr = "http://127.0.0.1:1", spectoken = "t"}
+        read' = specof (vset (optionsof base) "kv" (VNum held))
+        asked _ url = pure (Just (toException (SekretoError ("asked " ++ url))))
+
+    got <- refusal $ do
+      secrets <-
+        sekreto emptyoptions {optplugins = [hashicorp], optproviders = [read'], optrefuse = Just asked}
+      _ <- get secrets "api.token"
+      pure secrets
+    same ("kv: " ++ show held) wanted got
+  where
+    infinity = 1 / 0 :: Double
+    cases =
+      [ (infinity, "sekreto: hashicorp: unsupported kv version: Infinity"),
+        (negate infinity, "sekreto: hashicorp: unsupported kv version: -Infinity"),
+        (0 / 0, "asked http://127.0.0.1:1/v1/secret/data/api")
+      ]
+
 -- ...and any other error is not sekreto's to rewrite: it surfaces as the
 -- host reports it, naming the instance and the cause.
 anyothererroristhehostsreport :: IO ()
@@ -589,6 +614,159 @@ anumberthatisnotjsonsisrefused = do
       ("1e2", 100.0), ("1E+2", 100.0), ("1.5e-3", 0.0015), ("0e0", 0.0)
     ]
 
+-- ---------------------------------------------------------- an expiry
+
+-- | Each row is a text and the seconds from now to its renew time in the
+-- canonical port: never, a count, or 1e30 for a time past any process.
+expiries :: [(String, String, String)]
+expiries =
+  [ ("plain", "3600", "3540")
+  , ("spaces", " 3600 ", "3540")
+  , ("tabnl", "\t3600\n", "3540")
+  , ("lead-nbsp", "\xa0\&3600", "3540")
+  , ("trail-ideosp", "3600\x3000\&", "3540")
+  , ("lead-feff", "\xfeff\&3600", "3540")
+  , ("lead-ls", "\x2028\&3600", "3540")
+  , ("lead-nel", "\x85\&3600", "never")
+  , ("trail-nel", "3600\x85\&", "never")
+  , ("lead-zwsp", "\x200b\&3600", "never")
+  , ("hex", "0x10", "1")
+  , ("hex-upper", "0X1F4", "440")
+  , ("hex-spaces", " 0x1F4 ", "440")
+  , ("octal", "0o1750", "940")
+  , ("binary", "0b1111101000", "940")
+  , ("hex-neg", "-0x10", "never")
+  , ("hex-plus", "+0x10", "never")
+  , ("hex-empty", "0x", "never")
+  , ("hex-float", "0x1p10", "never")
+  , ("octal-bad", "0o8", "never")
+  , ("binary-bad", "0b2", "never")
+  , ("exp", "1e3", "940")
+  , ("exp-upper", "1E3", "940")
+  , ("exp-plus", "1e+3", "940")
+  , ("exp-neg", "1e-3", "1")
+  , ("exp-empty", "1e", "never")
+  , ("exp-only", "e3", "never")
+  , ("point-lead", ".5e4", "4940")
+  , ("point-trail", "5000.", "4940")
+  , ("point-trail-exp", "5.e3", "4940")
+  , ("point-only", ".", "never")
+  , ("half", "0.5", "1")
+  , ("plus", "+3600", "3540")
+  , ("minus", "-3600", "never")
+  , ("plus-only", "+", "never")
+  , ("plus-space", "+ 3600", "never")
+  , ("two-signs", "--3600", "never")
+  , ("infinity", "Infinity", "never")
+  , ("plus-infinity", "+Infinity", "never")
+  , ("minus-infinity", "-Infinity", "never")
+  , ("infinity-lower", "infinity", "never")
+  , ("inf", "inf", "never")
+  , ("nan-lower", "nan", "never")
+  , ("nan", "NaN", "never")
+  , ("underscore", "1_000", "never")
+  , ("suffix-d", "1000d", "never")
+  , ("suffix-f", "1000f", "never")
+  , ("suffix-n", "1000n", "never")
+  , ("suffix-l", "1000L", "never")
+  , ("arabic-digits", "\x661\&\x660\&\x660\&\x660\&", "never")
+  , ("fullwidth-digits", "\xff11\&\xff10\&\xff10\&\xff10\&", "never")
+  , ("empty", "", "never")
+  , ("blank", "   ", "never")
+  , ("comma-group", "1,000", "never")
+  , ("comma-point", "1000,5", "never")
+  , ("trailing-text", "3600abc", "never")
+  , ("inner-space", "36 00", "never")
+  , ("huge-exp", "1e400", "never")
+  , ("big", "1e30", "1e30")
+  , ("big-digits", "1000000000000000000000000000000", "1e30")
+  , ("lead-zeros", "00500", "440")
+  , ("zero", "0", "never")
+  , ("neg-zero", "-0", "never")
+  , ("true-text", "true", "never")
+  , ("null-text", "null", "never")
+  ]
+
+leadof :: Json -> IO String
+leadof value = do
+  due <- renewtime (Just value)
+  at <- nowms
+  pure (named due (due - at))
+  where
+    named due ahead
+      | never == due = "never"
+      | 0 >= ahead = "past"
+      | 1000000000000 <= ahead = "1e30"
+      | otherwise = show ((ahead + 500) `div` 1000)
+
+-- | An expiry is read as the canonical's Number() reads it.
+anexpiryisreadasnumberreadsit :: IO ()
+anexpiryisreadasnumberreadsit = do
+  texts <- mapM (\(label, text, want) -> apart label (JStr text) want) (expiries ++ edges)
+  counts <- mapM (\(held, want) -> apart (show held) (JNum held) want) numbers
+  same "the rows apart from the canonical" [] (catMaybes (texts ++ counts))
+  where
+    apart label value want = do
+      got <- leadof value
+      pure (if want == got then Nothing else Just (label ++ ": " ++ want ++ ", not " ++ got))
+
+    run = replicate 1000
+    edges =
+      [ ("a thousand digits", run '9', "never"),
+        ("a thousand digits below zero", '-' : run '9', "never"),
+        ("a thousand hex digits", "0x" ++ run 'f', "never"),
+        ("256 hex digits", "0x" ++ replicate 256 'f', "never"),
+        ("255 hex digits", "0x" ++ replicate 255 'f', "never"),
+        ("a thousand zeros in hex", "0x" ++ run '0' ++ "1f4", "440"),
+        ("an exponent of a thousand digits", "1e" ++ run '9', "never"),
+        ("an exponent of a thousand digits below zero", "1e-" ++ run '9', "never"),
+        ("no number with an exponent of a thousand digits", "0e" ++ run '9', "never"),
+        ("a thousand zeros after the point", "0." ++ run '0' ++ "36e1004", "3540"),
+        ("a thousand zeros before it", "36" ++ run '0' ++ "e-998", "3540"),
+        ("the largest double", "1.7976931348623157e308", "never"),
+        ("past the largest double", "1.7976931348623159e308", "never"),
+        ("the least double", "4.9e-324", "1"),
+        ("below the least double", "2e-324", "never"),
+        ("the largest Int", "9223372036854775807", "1e30"),
+        ("past the largest Int", "9223372036854775808", "1e30"),
+        ("a byte that is not UTF-8", "3600\xFFFD", "never"),
+        ("a NUL", "3600\0", "never")
+      ]
+    infinite = 1 / 0
+    numbers =
+      [ (3600, "3540"), (1.5, "1"), (60.25, "1"), (1e30, "1e30"), (0, "never"), (-0.0, "never"),
+        (-5, "never"), (0 / 0, "never"), (infinite, "never"), (-infinite, "never"),
+        (1.7976931348623157e308, "never"), (4.9e-324, "1")
+      ]
+
+-- | A literal in another radix is rounded once, half to even, and a
+-- decimal far past a double is what it is there: 0 or infinite by its
+-- sign.
+anumberisroundedonce :: IO ()
+anumberisroundedonce = do
+  mapM_
+    (\(text, want) -> same text (Just want) (textnumber text))
+    [ ("0x1fffffffffffff", 9007199254740991),
+      ("0x20000000000001", 9007199254740992),
+      ("0x20000000000003", 9007199254740996),
+      ("0x3fffffffffffff", 18014398509481984),
+      ("0x8000000000000400", 9223372036854775808),
+      ("0x8000000000000401", 9223372036854777856),
+      ("0x800000000000040000000000", 39614081257132168796771975168),
+      ("0x800000000000040000000001", 39614081257132177592864997376),
+      ("0o400000000000000001", 9007199254740992),
+      ("0o400000000000000003", 9007199254740996),
+      ("0xfffffffffffff8" ++ replicate 242 '0', 1.7976931348623157e308),
+      ("0xfffffffffffffc" ++ replicate 242 '0', 1 / 0),
+      ("0b" ++ replicate 1024 '1', 1 / 0),
+      ("1e-" ++ replicate 1000 '9', 0),
+      ("0e" ++ replicate 1000 '9', 0),
+      ("1e" ++ replicate 1000 '9', 1 / 0)
+    ]
+  mapM_
+    (\text -> same text Nothing (textnumber text))
+    ["0x", "0x-1", "-0x10", "+0x10", "0x1g", "0b102", "0o8", "0x\xFF11", ".", "+", "e5", "1e", "1e+"]
+
 -- --------------------------------------------------- the built artifact
 
 -- | One claim of test/checkcore.py, which reads `nm` rather than the
@@ -712,6 +890,7 @@ main = do
   check "a store name must be a valid tag" astorenamemustbeavalidtag
   check "a SekretoError raised in define comes back out as itself" asekretoerrorcomesbackoutasitself
   check "a document's kv is judged as written" adocumentskvisjudgedaswritten
+  check "an infinite kv is no version" aninfinitekvisnoversion
   check "a document's round count is a count or none" adocumentsroundcountisacountornone
   check "any other error raised in define is the host's report of it" anyothererroristhehostsreport
   check "a custom kind is one providerplugin call" acustomkindisoneproviderplugincall
@@ -722,6 +901,8 @@ main = do
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
   check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
+  check "an expiry is read as Number() reads it" anexpiryisreadasnumberreadsit
+  check "a number is rounded once" anumberisroundedonce
   check "a store that cannot be reached fails" astorethatcannotbereachedfails
   check "the core imports no plugin" (artifact "core")
   check "one plugin imports only itself" (artifact "one")

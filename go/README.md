@@ -126,6 +126,7 @@ written by the canonical port.
 | `sekreto/addr.go` | `CheckAddr`, the plaintext-address guard — pure, and on the spec |
 | `plugins/<kind>/` | one package per plugin; `plugins/aws` carries `sigv4.go` |
 | `plugins/httpjson/` | the bounded, redirect-refusing HTTP round-trip every wire plugin shares |
+| `internal/jstext/` | JavaScript's white space and `Number()`, for the reader of an expiry and for the tool's `VAULT_KV` |
 | `plugins/minivault/` | the mini vault: `format.go` is the file and the keys, `minivault.go` the API and the definition |
 | `plugins/plugins.go` | the full set |
 | `sekreto/plugin_test.go`, `plugins/plugins_test.go` | the plugin seam, from both sides |

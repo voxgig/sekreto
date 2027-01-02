@@ -149,6 +149,7 @@ vault in `test/fixture/`, including the one this port wrote.
 | `test/voxgig/sekreto/test/main.clj` | the conformance suite |
 | `test/voxgig/sekreto/test/plugins.clj` | the plugin seam, from both sides |
 | `test/voxgig/sekreto/test/minivault.clj` | the mini vault, and the committed files every port reads |
+| `test/voxgig/sekreto/test/env.clj` | the environment, read the same in every locale |
 | `cli/sekreto/cli.clj` | the app that needs a secret |
 
 ## Use
@@ -276,6 +277,11 @@ java -cp build/sekreto-cli.jar sekreto.Cli \
   silently becomes `?`. `-main` binds both to writers on the raw file
   descriptors and flushes them before `System/exit`, which a buffered line
   would otherwise not survive.
+- **The environment is read as UTF-8 whatever the locale.** The JVM
+  decodes a variable by the locale, and with none it loses every
+  character past ASCII. Where the locale is not UTF-8, the port takes
+  the variable's bytes from `/proc/self/environ` instead. On a system
+  without that file, a variable stays as the JVM decoded it.
 
 ## API
 

@@ -191,11 +191,15 @@ Ports carrying this kind read each other's files, which
   is in the language the application set, and an error handler can take
   it, so the port reads under a handler of its own and asks
   `posix_access` for the error number. Without the `posix` extension, as
-  on Windows, PHP's English words decide. PHP words a loop of symbolic
-  links as an absent file, so there the port follows a path's links
-  itself, and a path with more than forty of them raises. It follows
-  them where paths and link targets are written with `/`. On Windows a
-  loop still reads as an absent file.
+  on Windows, and for a path written as a `file://` address, the words
+  of PHP's message decide. The port compares them with the system's own
+  words for an absent file, in English and in the language the system
+  speaks at that moment, which two reads that fail for that reason give.
+  PHP words a loop of symbolic links as an absent file, so without the
+  extension the port follows a path's links itself, and a path with more
+  than forty of them raises. It follows them where paths and link
+  targets are written with `/`. On Windows a loop still reads as an
+  absent file.
 
 ## Testing
 

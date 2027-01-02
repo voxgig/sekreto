@@ -574,6 +574,57 @@ public final class MinivaultTest {
     }
   }
 
+  /** The rounds the file holds for a key, read off its bytes. */
+  static String roundsin(String file, String id) throws IOException {
+    return part(recordof(file, id), 2);
+  }
+
+  static void atypedcountofzeroisnonegiven() throws IOException {
+    String made = vaultpath();
+    Minivault.createvault(new Minivault.Options().file(made).passphrase(MASTER).iterations(0));
+    same("210000", roundsin(made, "master"), "create");
+
+    String opened = vaultpath();
+    Minivault.openvault(
+            new Minivault.Options().file(opened).passphrase(MASTER).iterations(0).create(true))
+        .list();
+    same("210000", roundsin(opened, "master"), "a store that creates");
+
+    Minivault.Vault vault = fresh();
+    vault.grant(
+        new Minivault.Grant()
+            .key("ci")
+            .passphrase("ci-phrase")
+            .names(List.of("api.token"))
+            .iterations(0));
+    same("1000", roundsin(vault.file(), "ci"), "grant");
+    same("1000", roundsin(vault.file(), "master"), "the handle's own");
+
+    for (int below : new int[] {-1, Integer.MIN_VALUE}) {
+      String want = "sekreto: minivault: unusable round count: " + below;
+      String path = vaultpath();
+      Minivault.Options options =
+          new Minivault.Options().file(path).passphrase(MASTER).iterations(below).create(true);
+
+      same(want, threw(() -> Minivault.createvault(options)), "create: " + below);
+      same(want, threw(() -> Minivault.openvault(options).list()), "a store: " + below);
+      same(false, Files.exists(Path.of(path)), "no file of " + below);
+      same(
+          want,
+          threw(
+              () ->
+                  vault.grant(
+                      new Minivault.Grant().key("low").passphrase("low-phrase").iterations(below))),
+          "grant: " + below);
+    }
+
+    List<String> ids = new ArrayList<>();
+    for (String record : keyrecords(vault.file())) {
+      ids.add(part(record, 0));
+    }
+    same(List.of("master", "ci"), ids, "no key below zero");
+  }
+
   static void createmakesthefileonlywhenasked() {
     String path = vaultpath();
 
@@ -1176,6 +1227,7 @@ public final class MinivaultTest {
     testcase("emptykey", MinivaultTest::anemptykeymeansthemasterkey);
     testcase("createflag", MinivaultTest::createmakesthefileonlywhenasked);
     testcase("roundcount", MinivaultTest::aroundcountisawholenumberornonegiven);
+    testcase("typedzero", MinivaultTest::atypedcountofzeroisnonegiven);
     testcase("longkeyid", MinivaultTest::akeyidlongerthantheformatallowsisrefused);
     testcase("infoimmutable", MinivaultTest::theinfoacallergetscannotchangewhatthekeymaydo);
     testcase("revokedcached", MinivaultTest::arevokedkeystopsreadingfromacachedhandle);

@@ -150,10 +150,20 @@ double nowms();
 /// A renewal time that never comes.
 extern const double NEVER;
 
+/// Past the white space Number() trims, matched as the bytes of its UTF-8
+/// form. U+FEFF is in the set, and U+0085 is not.
+///
+/// INTERNAL: the port's own tool reads VAULT_KV with it.
+const char* pastspace(const char* text);
+
+/// Text as the canonical's Number() reads it: NaN where it is no number
+/// there.
+double textnumber(const std::string& text);
+
 /// When a logged-in token must be renewed, from its expiry in seconds (a
-/// JSON number, or a string as Azure IMDS sends it): now + max(seconds -
-/// 60, 1). A missing or zero expiry means never renew, which is also what
-/// a configured token gets.
+/// JSON number, or a string as Azure IMDS sends it, read as the canonical's
+/// Number() reads it): now + max(seconds - 60, 1). A missing or zero expiry
+/// means never renew, which is also what a configured token gets.
 double renewtime(const Json& expires);
 
 }  // namespace sekreto

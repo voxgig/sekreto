@@ -114,6 +114,7 @@ constructor. Nothing under `src/` names anything under `plugins/`.
 | `test/sekreto_test.exs` | the conformance suite |
 | `test/plugins_test.exs` | the plugin seam, which the conformance suite cannot see |
 | `test/minivault_test.exs` | the mini vault, and the committed files every port reads |
+| `test/env_test.exs` | the environment, read the same in every locale |
 | `tool/escript.exs` | packs the compiled modules into the escript |
 | `tool/checkcore.exs` | compiles `src/` alone, and reads the beams back |
 | `cli/cli.ex` | the app that needs a secret |
@@ -309,6 +310,11 @@ build/sekreto-cli http://127.0.0.1:8099/whoami --source hashicorp
   `\x{2603}`, and one in 128..255 as a single raw byte, so a secret with an
   accented character came out as invalid UTF-8 inside invalid JSON. `main`
   calls `setopts/2` on both devices first.
+- **The environment is read as UTF-8 whatever the locale.** With no UTF-8
+  locale the VM reads a variable a byte to a character, and
+  `System.get_env/1` then answers UTF-8 text as if it were Latin-1. There
+  the port takes the bytes as they are. A value that is not UTF-8 is read
+  as Latin-1 in every locale, as the VM reads it.
 
 ## API
 

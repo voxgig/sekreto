@@ -1,9 +1,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use voxgig_sekreto::voxgig_plugin::value::parse;
-use voxgig_sekreto::{specof, Options, ProviderSpec, Sekreto, BUILTIN_KINDS, PLUGIN_KINDS};
+use voxgig_sekreto::voxgig_plugin::value::{parse, Value};
+use voxgig_sekreto::{specof, Options, ProviderSpec, Sekreto, SekretoError, BUILTIN_KINDS, PLUGIN_KINDS};
 use voxgig_sekreto_plugins::{all, hashicorp};
 
 const KINDS: [&str; 11] = [
@@ -266,6 +267,36 @@ fn a_documents_kv_is_judged_as_written() {
 
             assert_eq!(wanted, got, "kv: {}", written);
         }
+    }
+}
+
+// Options can hold a number that JSON has no text for. An infinite kv is
+// no version, and NaN is none given, as the address asked shows.
+#[test]
+fn an_infinite_kv_is_no_version() {
+    let cases = [
+        (f64::INFINITY, "sekreto: hashicorp: unsupported kv version: Infinity"),
+        (f64::NEG_INFINITY, "sekreto: hashicorp: unsupported kv version: -Infinity"),
+        (f64::NAN, "asked http://127.0.0.1:1/v1/secret/data/api"),
+    ];
+
+    for (held, want) in cases {
+        let document = "{\"kind\":\"hashicorp\",\"addr\":\"http://127.0.0.1:1\",\"token\":\"t\"}";
+        let mut options = parse(document).expect(document);
+        options.set("kv", Value::Num(held));
+
+        let got = Sekreto::new(Options {
+            plugins: vec![hashicorp::plugin()],
+            providers: vec![specof(&options)],
+            refuse: Some(Rc::new(|_, url| Err(SekretoError::new(format!("asked {}", url))))),
+            ..Default::default()
+        })
+        .and_then(|mut secrets| Ok(secrets.get("api.token")?))
+        .err()
+        .map(|err| err.message())
+        .unwrap_or_default();
+
+        assert_eq!(want, got, "kv: {}", held);
     }
 }
 

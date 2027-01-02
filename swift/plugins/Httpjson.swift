@@ -217,19 +217,128 @@ func fetchjson(
   return Answer(status: result.status, body: parsed)
 }
 
+/// JavaScript's white space, which Number() trims. U+FEFF is in it, and
+/// U+0085 is not.
+///
+/// INTERNAL: public only so that the port's own tool reads VAULT_KV with it.
+public func jsspace(_ scalar: Unicode.Scalar) -> Bool {
+  switch scalar.value {
+  case 0x09...0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+    0xFEFF:
+    return true
+  default:
+    return false
+  }
+}
+
+private func issign(_ ch: UInt8) -> Bool {
+  return UInt8(ascii: "+") == ch || UInt8(ascii: "-") == ch
+}
+
+private func digitrun(_ text: [UInt8], _ from: Int) -> Int {
+  var at = from
+  while at < text.count && (0x30...0x39).contains(text[at]) { at += 1 }
+  return at
+}
+
+private func isdecimal(_ literal: [UInt8]) -> Bool {
+  var at = digitrun(literal, 0)
+  var digits = at
+
+  if at < literal.count && UInt8(ascii: ".") == literal[at] {
+    let end = digitrun(literal, at + 1)
+    digits += end - (at + 1)
+    at = end
+  }
+
+  if 0 == digits { return false }
+
+  if at < literal.count && UInt8(ascii: "e") == literal[at] | 0x20 {
+    var from = at + 1
+    if from < literal.count && issign(literal[from]) { from += 1 }
+
+    at = digitrun(literal, from)
+    if at == from { return false }
+  }
+
+  return at == literal.count
+}
+
+// Rounded once: the leading bits a UInt64 holds, with one more that says
+// whether any bit after them was set, times a power of two.
+private func radixed(_ digits: [UInt8], _ bits: Int) -> Double {
+  var kept: UInt64 = 0
+  var dropped = 0
+  var sticky = false
+
+  for ch in digits {
+    guard let digit = Character(Unicode.Scalar(ch)).hexDigitValue, digit < 1 << bits else {
+      return .nan
+    }
+
+    for bit in stride(from: bits - 1, through: 0, by: -1) {
+      let set = 1 == (digit >> bit) & 1
+      if 0 == kept >> 63 {
+        kept = kept << 1 | (set ? 1 : 0)
+      } else {
+        dropped += 1
+        sticky = sticky || set
+      }
+    }
+  }
+
+  return Double(sign: .plus, exponent: dropped, significand: Double(kept | (sticky ? 1 : 0)))
+}
+
+/// Text as the canonical's Number() reads it: NaN where it is no number
+/// there. `Double(text)` alone reads more: "inf", "nan" and "0x1p10".
+func textnumber(_ text: String) -> Double {
+  let scalars = Array(text.unicodeScalars)
+  var from = 0
+  var upto = scalars.count
+  while from < upto && jsspace(scalars[from]) { from += 1 }
+  while from < upto && jsspace(scalars[upto - 1]) { upto -= 1 }
+
+  var literal: [UInt8] = []
+  for scalar in scalars[from..<upto] {
+    guard scalar.isASCII else { return .nan }
+    literal.append(UInt8(scalar.value))
+  }
+
+  if literal.isEmpty { return 0 }
+
+  if 2 < literal.count && UInt8(ascii: "0") == literal[0] {
+    switch literal[1] | 0x20 {
+    case UInt8(ascii: "x"): return radixed(Array(literal[2...]), 4)
+    case UInt8(ascii: "o"): return radixed(Array(literal[2...]), 3)
+    case UInt8(ascii: "b"): return radixed(Array(literal[2...]), 1)
+    default: break
+    }
+  }
+
+  let sign: Double = UInt8(ascii: "-") == literal[0] ? -1 : 1
+  if issign(literal[0]) { literal.removeFirst() }
+
+  if Array("Infinity".utf8) == literal { return sign * .infinity }
+  if !isdecimal(literal) { return .nan }
+
+  return sign * (Double(String(decoding: literal, as: UTF8.self)) ?? .nan)
+}
+
 /// When a logged-in token must be renewed, from its expiry in seconds (a
-/// JSON number, or a string as Azure IMDS sends it): now + max(seconds -
-/// 60, 1). A missing or zero expiry means never renew.
+/// JSON number, or a string as Azure IMDS sends it, read as the canonical's
+/// Number() reads it): now + max(seconds - 60, 1). A missing or zero expiry
+/// means never renew.
 func renewtime(_ expires: Json?) -> Double {
   var seconds: Double = 0
 
   if let value = expires?.asnum {
     seconds = value
-  } else if let text = expires?.asstr, let value = Double(text) {
-    seconds = value
+  } else if let text = expires?.asstr {
+    seconds = textnumber(text)
   }
 
-  if seconds.isNaN || 0 >= seconds { return Double.greatestFiniteMagnitude }
+  if !(0 < seconds) { return Double.greatestFiniteMagnitude }
 
   return nowms() + max(seconds - 60, 1) * 1000
 }

@@ -4,28 +4,10 @@ use std::process;
 use std::rc::Rc;
 
 use voxgig_sekreto::{AuthSpec, Options, ProviderSpec, Refuse, Sekreto, SekretoError};
-use voxgig_sekreto_httpjson::{http, json};
+use voxgig_sekreto_httpjson::{http, json, jsspace};
 use voxgig_sekreto_plugins::all;
 
 const LANG: &str = "rust";
-
-/// JavaScript's white space, which is not Unicode's.
-fn jsspace(ch: char) -> bool {
-    matches!(
-        ch,
-        '\t'..='\r'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
-    )
-}
 
 /// VAULT_KV as the canonical's parseInt(text, 10) reads it: the version,
 /// or as JSON the number that a u32 cannot hold.

@@ -583,9 +583,15 @@ let private files () : unit =
             lacks "-pass" shown)
 
 let private counts () : unit =
-    testcase "vault: 210000 rounds where none are stated" (fun () ->
-        let vault = MiniVault.createvault { making (newpath "") with Iterations = None }
-        equal [ 210000u ] (records vault.File |> List.map _.Rounds)
+    testcase "vault: 210000 rounds where none are stated, and 0 states none" (fun () ->
+        for asked in [ None; Some 0 ] do
+            let made = MiniVault.createvault { making (newpath "") with Iterations = asked }
+            let options = { making (newpath "") with Iterations = asked; Create = true }
+            let opened = MiniVault.openvault options
+            equal [] (opened.List())
+
+            for vault in [ made; opened ] do
+                equal [ 210000u ] (records vault.File |> List.map _.Rounds)
 
         // A grant takes those of its vault's handle.
         let vault = fresh ()
@@ -611,7 +617,19 @@ let private counts () : unit =
                     [ spec "minivault" [ "file", file; "passphrase", MASTER; "iterations", count; "create", true ] ]
 
             fails ("unusable round count: " + shown) (fun () -> secrets.TryGet "api.token")
-            equal false (File.Exists file))
+            equal false (File.Exists file)
+
+        let vault = fresh ()
+
+        for count in [ -1; Int32.MinValue ] do
+            let options = { making (newpath "") with Iterations = Some count; Create = true }
+            let refused = $"unusable round count: {count}"
+            fails refused (fun () -> MiniVault.createvault options)
+            fails refused (fun () -> (MiniVault.openvault options).List())
+            fails refused (fun () -> vault.Grant { granting "ci" [] false with Iterations = Some count })
+            equal false (File.Exists options.File)
+
+        equal [ "master" ] (vault.Keys() |> List.map _.Key))
 
     testcase "vault: where no key is made, no count of rounds is looked at" (fun () ->
         let vault = filled ()

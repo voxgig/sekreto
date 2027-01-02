@@ -1965,6 +1965,54 @@ static const char *rekeykeepstheiterationcount(void) {
   return truth(1500 == recordof(file, "master")->iters, "kept at 1500");
 }
 
+static unsigned long itersof(const char *file, const char *id) {
+  keyrecord *record = recordof(file, id);
+
+  return NULL == record ? 0 : record->iters;
+}
+
+/* The count is read back off the file's bytes. */
+static const char *acountofzeroisnonegiven(void) {
+  const char *why;
+  const char *made = vaultpath();
+  const char *opened = vaultpath();
+  sek_vaultoptions *options = vaultopts(made, NULL, MASTER);
+  sek_vaultgrant *grant = grantof("ci", "ci-passphrase", "api.token", 0);
+  sek_minivault *vault = NULL;
+  sek_list *names = NULL;
+
+  options->iterations = 0;
+  if (NULL != (why = sek_vault_create(POOL, options, &vault))) {
+    return why;
+  }
+  if (NULL != (why = truth(210000 == itersof(made, "master"), "create"))) {
+    return why;
+  }
+
+  options = vaultopts(opened, NULL, MASTER);
+  options->iterations = 0;
+  options->create = 1;
+  if (NULL != (why = sek_vault_open(POOL, options, &vault))) {
+    return why;
+  }
+  if (NULL != (why = sek_vault_list(vault, &names))) {
+    return why;
+  }
+  if (NULL != (why = truth(210000 == itersof(opened, "master"), "a store that creates"))) {
+    return why;
+  }
+
+  vault = fresh(&why);
+  if (NULL != why) {
+    return why;
+  }
+  grant->iterations = 0;
+  if (NULL != (why = sek_vault_grant(vault, grant))) {
+    return why;
+  }
+  return truth(ROUNDS == itersof(sek_vault_file(vault), "ci"), "grant");
+}
+
 static const char *rekeyrefusesbadarguments(void) {
   const char *why;
   sek_minivault *vault = fresh(&why);
@@ -2599,6 +2647,7 @@ int main(int argc, char **argv) {
   runcase("rekeyothers", rekeyleaveseveryotherkey);
   runcase("rekeysalt", rekeydrawsafreshsalt);
   runcase("rekeyrounds", rekeykeepstheiterationcount);
+  runcase("zerocount", acountofzeroisnonegiven);
   runcase("rekeyrefuses", rekeyrefusesbadarguments);
   runcase("rekeywrong", rekeythroughawrongpassphrase);
   runcase("rekeyhandle", ahandlekeepsworkingafteritsownrekey);

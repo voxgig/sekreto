@@ -94,13 +94,23 @@ private fun whole(value: Any?): Int? {
     return if (held.toInt().toDouble() == held) held.toInt() else null
 }
 
-/** A kv the Int cannot hold, as its document wrote it, in JSON, for hashicorp to judge. */
-private fun written(value: Any): String =
-    try {
+/**
+ * A kv the Int cannot hold, as its document wrote it, in JSON, for hashicorp
+ * to judge. JSON writes an infinity as null, which would read as none given.
+ * NaN is none given, as the canonical's `||` reads it.
+ */
+private fun written(value: Any): String {
+    val held = (value as? Number)?.toDouble()
+
+    if (null != held && held.isNaN()) return "null"
+    if (null != held && held.isInfinite()) return if (0 > held) "-Infinity" else "Infinity"
+
+    return try {
         voxgig.plugin.Json.write(value)
     } catch (err: RuntimeException) {
         voxgig.plugin.Json.write("$value")
     }
+}
 
 /** A ProviderSpec as plugin instance options. */
 fun optionsof(spec: ProviderSpec): Map<String, Any?> {

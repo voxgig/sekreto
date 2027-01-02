@@ -175,6 +175,14 @@ private def roundsof(asked: Option[Any]): Option[Int] = asked match
     Some(held.toInt)
   case _ => Some(-1)
 
+/** A kv as it was written. JSON writes an infinity as null, which would read
+  * as none given. NaN is none given, as the canonical's `||` reads it.
+  */
+private def kvtext(kv: Value): String = kv.asDouble match
+  case Some(held) if held.isNaN      => "null"
+  case Some(held) if held.isInfinite => if 0 > held then "-Infinity" else "Infinity"
+  case _                             => kv.json
+
 /** Plugin instance options as a ProviderSpec. */
 def specof(options: Value): ProviderSpec =
   val values = options.get("values").collect:
@@ -211,7 +219,7 @@ def specof(options: Value): ProviderSpec =
     kvjson = options
       .get("kv")
       .filter(held => !held.isNull && kv.isEmpty)
-      .map(_.json)
+      .map(kvtext)
       .orElse(optstr(options, "kvjson")),
     vaultnamespace = optstr(options, "vaultnamespace"),
     auth = auth,

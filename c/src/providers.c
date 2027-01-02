@@ -27,6 +27,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -579,6 +580,15 @@ static int roundsof(const Value *iterations) {
   return 1.0 <= held && 2147483647.0 >= held && held == (double)(int)held ? (int)held : -1;
 }
 
+/* A kv as it was written. JSON writes an infinity as null, which would
+ * read as none given. */
+static const char *kvtext(const Value *kv) {
+  if (visnum(kv) && isinf(vasnum(kv))) {
+    return 0.0 < vasnum(kv) ? "Infinity" : "-Infinity";
+  }
+  return vjson(kv);
+}
+
 /* ...and back, as the kind's `define` reads it.
  *
  * Every string is copied into the pool. The options map lives in
@@ -620,7 +630,7 @@ sek_spec sek_specof(sek_pool *pool, Value *options) {
     spec.kv = (int)vasnum(kv);
     spec.haskv = 1;
   } else if (NULL != kv) {
-    spec.kvjson = sek_strdup(pool, vjson(kv));
+    spec.kvjson = sek_strdup(pool, kvtext(kv));
   }
 
   spec.iterations = roundsof(iterations);

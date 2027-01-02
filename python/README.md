@@ -161,6 +161,7 @@ make vaulttest CASE=two_handles      # one case
 | `tests/test_sekreto.py` | the conformance suite |
 | `tests/test_plugins.py` | the plugin seam, from both sides |
 | `tests/test_minivault.py` | the mini vault, and the committed files every port reads |
+| `tests/test_env.py` | the environment, read the same in every locale |
 | `cli/sekreto_cli.py` | the app that needs a secret |
 
 ## Notes
@@ -171,6 +172,11 @@ make vaulttest CASE=two_handles      # one case
   wrong, and both made python's request bodies and CLI line differ byte
   for byte from the other ports, which emit a secret's accented or
   non-Latin characters as the UTF-8 they already are.
+- **The environment is read as UTF-8 whatever the locale.** Python decodes
+  `os.environ` by the locale, and keeps a byte it cannot read as a lone
+  surrogate. The port reads the bytes of `os.environb` instead, and a byte
+  that is not UTF-8 becomes U+FFFD. Where Python has no `os.environb`, as
+  on Windows, a variable stays as Python read it.
 
 ## Testing
 

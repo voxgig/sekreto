@@ -88,6 +88,7 @@ test: build check-core
 	$(ELIXIR) -pa build -pa $(PLUGINBUILD) -pa $(OMNI)/elixir/build test/sekreto_test.exs
 	$(ELIXIR) -pa build -pa $(PLUGINBUILD) test/plugins_test.exs
 	$(ELIXIR) -pa build -pa $(PLUGINBUILD) test/minivault_test.exs
+	$(ELIXIR) -pa build -pa $(PLUGINBUILD) test/env_test.exs
 
 clean:
 	rm -rf build

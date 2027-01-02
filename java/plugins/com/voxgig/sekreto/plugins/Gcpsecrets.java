@@ -76,13 +76,13 @@ public final class Gcpsecrets implements Provider {
     if (null != metadataaddr && !metadataaddr.isEmpty()) {
       return metadataaddr;
     }
-    String host = System.getenv("GCE_METADATA_HOST");
+    String host = Support.envtext("GCE_METADATA_HOST");
     return null == host || host.isEmpty()
         ? "http://metadata.google.internal" : "http://" + host;
   }
 
   private String login() {
-    String configured = first(token, System.getenv("GOOGLE_OAUTH_ACCESS_TOKEN"));
+    String configured = first(token, Support.envtext("GOOGLE_OAUTH_ACCESS_TOKEN"));
     if (!configured.isEmpty()) {
       return configured;
     }

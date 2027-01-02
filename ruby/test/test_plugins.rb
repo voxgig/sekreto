@@ -345,4 +345,121 @@ class TestPlugins < Minitest::Test
       assert_equal wanted, got, "an expiry of #{text.inspect}, in seconds, where 0 is never"
     end
   end
+
+  # An expiry is read as the canonical's Number() reads it. Each row is a
+  # text and the seconds from now to its renew time there: `never`, a
+  # count, or `1e30` for a time past any process.
+  EXPIRIES = [
+    ['plain', "3600", '3540'],
+    ['spaces', " 3600 ", '3540'],
+    ['tabnl', "\t3600\n", '3540'],
+    ['lead-nbsp', "\u00A03600", '3540'],
+    ['trail-ideosp', "3600\u3000", '3540'],
+    ['lead-feff', "\uFEFF3600", '3540'],
+    ['lead-ls', "\u20283600", '3540'],
+    ['lead-nel', "\u00853600", 'never'],
+    ['trail-nel', "3600\u0085", 'never'],
+    ['lead-zwsp', "\u200B3600", 'never'],
+    ['hex', "0x10", '1'],
+    ['hex-upper', "0X1F4", '440'],
+    ['hex-spaces', " 0x1F4 ", '440'],
+    ['octal', "0o1750", '940'],
+    ['binary', "0b1111101000", '940'],
+    ['hex-neg', "-0x10", 'never'],
+    ['hex-plus', "+0x10", 'never'],
+    ['hex-empty', "0x", 'never'],
+    ['hex-float', "0x1p10", 'never'],
+    ['octal-bad', "0o8", 'never'],
+    ['binary-bad', "0b2", 'never'],
+    ['exp', "1e3", '940'],
+    ['exp-upper', "1E3", '940'],
+    ['exp-plus', "1e+3", '940'],
+    ['exp-neg', "1e-3", '1'],
+    ['exp-empty', "1e", 'never'],
+    ['exp-only', "e3", 'never'],
+    ['point-lead', ".5e4", '4940'],
+    ['point-trail', "5000.", '4940'],
+    ['point-trail-exp', "5.e3", '4940'],
+    ['point-only', ".", 'never'],
+    ['half', "0.5", '1'],
+    ['plus', "+3600", '3540'],
+    ['minus', "-3600", 'never'],
+    ['plus-only', "+", 'never'],
+    ['plus-space', "+ 3600", 'never'],
+    ['two-signs', "--3600", 'never'],
+    ['infinity', "Infinity", 'never'],
+    ['plus-infinity', "+Infinity", 'never'],
+    ['minus-infinity', "-Infinity", 'never'],
+    ['infinity-lower', "infinity", 'never'],
+    ['inf', "inf", 'never'],
+    ['nan-lower', "nan", 'never'],
+    ['nan', "NaN", 'never'],
+    ['underscore', "1_000", 'never'],
+    ['suffix-d', "1000d", 'never'],
+    ['suffix-f', "1000f", 'never'],
+    ['suffix-n', "1000n", 'never'],
+    ['suffix-l', "1000L", 'never'],
+    ['arabic-digits', "\u0661\u0660\u0660\u0660", 'never'],
+    ['fullwidth-digits', "\uFF11\uFF10\uFF10\uFF10", 'never'],
+    ['empty', "", 'never'],
+    ['blank', "   ", 'never'],
+    ['comma-group', "1,000", 'never'],
+    ['comma-point', "1000,5", 'never'],
+    ['trailing-text', "3600abc", 'never'],
+    ['inner-space', "36 00", 'never'],
+    ['huge-exp', "1e400", 'never'],
+    ['big', "1e30", '1e30'],
+    ['big-digits', "1000000000000000000000000000000", '1e30'],
+    ['lead-zeros', "00500", '440'],
+    ['zero', "0", 'never'],
+    ['neg-zero', "-0", 'never'],
+    ['true-text', "true", 'never'],
+    ['null-text', "null", 'never'],
+  ].freeze
+
+  def test_an_expiry_is_read_as_number_reads_it
+    require_relative '../lib/voxgig_sekreto/plugins/azuresecrets'
+
+    store = VoxgigSekreto::AzuresecretsProvider.new
+    lead = lambda do |value|
+      at = store.expiry(value)
+      ahead = at - Time.now.to_f
+      next 'never' if at.infinite? && 0 < at
+      next 'past' unless 0 < ahead
+
+      1e9 <= ahead ? '1e30' : ahead.round.to_s
+    end
+
+    numbers = [
+      ['num-3600', 3600, '3540'], ['num-1.5', 1.5, '1'], ['num-1e30', 1e30, '1e30'],
+      ['num-0', 0, 'never'], ['num-neg', -5, 'never'], ['num-inf', Float::INFINITY, 'never']
+    ]
+    apart = (EXPIRIES + numbers).reject { |_label, value, wanted| wanted == lead.call(value) }
+    apart = apart.map { |label, value, wanted| "#{label}: #{wanted}, not #{lead.call(value)}" }
+    assert_equal [], apart
+
+    ['9' * 1000, '0x' + ('f' * 1000), '1e' + ('9' * 1000), '-' + ('9' * 1000)].each do |text|
+      refute_equal 'past', lead.call(text), 'a text of a thousand characters'
+    end
+    zeros = '0' * 1000
+    assert_equal '3540', lead.call("0.#{zeros}36e1004"), 'a thousand zeros after the point'
+    assert_equal '3540', lead.call("36#{zeros}e-998"), 'a thousand zeros before it'
+    assert_equal 'never', lead.call('1e-' + ('9' * 1000))
+    assert_equal 'never', lead.call('1.7976931348623159e308'), 'past the largest float'
+    assert_equal 'never', lead.call('0x' + ('f' * 256))
+    assert_equal '1', lead.call('4.9e-324'), 'the least float'
+    assert_equal '1', lead.call('2.5e-324'), 'what rounds up to the least float'
+    assert_equal 'never', lead.call('2.4e-324'), 'what rounds down to zero'
+    assert_equal 'never', lead.call('2e-324'), 'below the least float'
+    assert_equal 'never', lead.call('1e-400'), 'far below it'
+
+    # In milliseconds these are past a float in the canonical, which is
+    # never there.
+    ['1.7976931348623157e308', '0x' + ('f' * 255)].each do |text|
+      assert_includes %w[1e30 never], lead.call(text)
+    end
+    assert_equal 'never', lead.call(10**400)
+    assert_equal 'never', lead.call(-(10**400))
+    assert_equal 'never', lead.call("3600\xFF".b)
+  end
 end

@@ -32,12 +32,12 @@ module VoxgigSekreto
     def metadataaddr
       return @opts['metadataaddr'] if VoxgigSekreto.given(@opts['metadataaddr'])
 
-      host = ENV.fetch('GCE_METADATA_HOST', nil)
+      host = Environ.fetch('GCE_METADATA_HOST', nil)
       VoxgigSekreto.given(host) ? 'http://' + host : 'http://metadata.google.internal'
     end
 
     def login
-      configured = @opts['token'] || ENV.fetch('GOOGLE_OAUTH_ACCESS_TOKEN', nil)
+      configured = @opts['token'] || Environ.fetch('GOOGLE_OAUTH_ACCESS_TOKEN', nil)
       return configured if VoxgigSekreto.given(configured)
 
       url = metadataaddr.sub(%r{/\z}, '') +

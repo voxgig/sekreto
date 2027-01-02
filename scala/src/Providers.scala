@@ -26,6 +26,7 @@
 package com.voxgig.sekreto
 
 import java.io.IOException
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -37,8 +38,59 @@ import scala.annotation.tailrec
 
 object Providers:
 
-  /** An environment variable, or None. */
-  private[sekreto] def getenv(name: String): Option[String] = Option(System.getenv(name))
+  /** An environment variable as UTF-8 text, or None when it is not set.
+    * Internal: the kinds and this port's own tool read the environment
+    * through it, and it is no part of the API.
+    *
+    * The JVM decodes the environment by the locale, and with none it loses
+    * every character past ASCII. Where it did not decode by UTF-8, the
+    * bytes come from the record the system keeps of the environment the
+    * process began with, which Linux has. That record stands for the JVM's
+    * own reading only where the two agree, and any doubt leaves the JVM's
+    * answer as it is.
+    */
+  def getenv(name: String): Option[String] =
+    val held = Option(System.getenv(name))
+
+    try
+      val jnu = System.getProperty("sun.jnu.encoding")
+      val want = name.getBytes(StandardCharsets.UTF_8)
+
+      if null == jnu || jnu.equalsIgnoreCase("UTF-8") || jnu.equalsIgnoreCase("UTF8") then held
+      else if name != String(want, StandardCharsets.UTF_8) then held
+      else
+        envvalue(Files.readAllBytes(Paths.get("/proc/self/environ")), want) match
+          case None => held
+          case Some(value) =>
+            val read = Charset.forName(jnu)
+            val asname = String(want, read)
+            val asvalue = String(value, read)
+            val agrees = System.getenv().entrySet().stream()
+              .anyMatch(entry => asname == entry.getKey && asvalue == entry.getValue)
+
+            if agrees then Some(String(value, StandardCharsets.UTF_8)) else held
+    catch
+      case _: IOException      => held
+      case _: RuntimeException => held
+
+  /** The bytes of the first variable of this name, or None. */
+  private def envvalue(began: Array[Byte], want: Array[Byte]): Option[Array[Byte]] =
+    @tailrec
+    def from(at: Int): Option[Array[Byte]] =
+      if at >= began.length then None
+      else
+        var end = at
+        while end < began.length && 0 != began(end) do end += 1
+
+        var eq = at
+        while eq < end && '=' != began(eq).toChar do eq += 1
+
+        if eq < end && eq - at == want.length
+          && java.util.Arrays.equals(java.util.Arrays.copyOfRange(began, at, eq), want)
+        then Some(java.util.Arrays.copyOfRange(began, eq + 1, end))
+        else from(end + 1)
+
+    from(0)
 
   /** Does this read failure mean "no secrets here", rather than "I could not
     * answer"?

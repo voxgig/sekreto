@@ -1035,6 +1035,40 @@ func TestAnUnusableRoundCountMakesNoVault(t *testing.T) {
 	}
 }
 
+// The count is read back off the file's bytes.
+func TestACountOfZeroIsNoneGiven(t *testing.T) {
+	made := vaultpath(t)
+	if _, err := minivault.Create(&minivault.Options{
+		File: made, Passphrase: master, Iterations: 0}); nil != err {
+		t.Fatal(err)
+	}
+	if iters := recordof(t, made, "master").iters; 210000 != iters {
+		t.Fatalf("create: %d", iters)
+	}
+
+	opened := vaultpath(t)
+	creates, err := minivault.Open(&minivault.Options{
+		File: opened, Passphrase: master, Iterations: 0, Create: true})
+	if nil != err {
+		t.Fatal(err)
+	}
+	if _, err := creates.List(); nil != err {
+		t.Fatal(err)
+	}
+	if iters := recordof(t, opened, "master").iters; 210000 != iters {
+		t.Fatalf("a store that creates: %d", iters)
+	}
+
+	vault := fresh(t)
+	if err := vault.Grant(&minivault.GrantSpec{
+		Key: "ci", Passphrase: "ci-pass", Names: []string{"api.token"}, Iterations: 0}); nil != err {
+		t.Fatal(err)
+	}
+	if iters := recordof(t, vault.File(), "ci").iters; rounds != iters {
+		t.Fatalf("grant: %d", iters)
+	}
+}
+
 // setiters overwrites the round count of the first key record on disk.
 func setiters(t *testing.T, file string, iters uint32) {
 	t.Helper()

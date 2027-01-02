@@ -40,6 +40,7 @@ local allplugins = require('sekreto.plugins').allplugins
 -- carry a socket.
 local httpjson = require('sekreto.plugins.httpjson')
 local json = require('sekreto.plugins.json')
+local support = require('sekreto.plugins.support')
 
 local LANG = 'lua'
 
@@ -62,29 +63,10 @@ local function envopt(name)
   return value
 end
 
--- JavaScript's white space, which is not Unicode's, as the bytes of its
--- UTF-8 form.
-local JSSPACE = {
-  '^[ \t\n\v\f\r]+', '^\xC2\xA0', '^\xE1\x9A\x80', '^\xE2\x80[\x80-\x8A\xA8\xA9\xAF]',
-  '^\xE2\x81\x9F', '^\xE3\x80\x80', '^\xEF\xBB\xBF',
-}
-
--- What follows the white space `text` starts with.
-local function pastspace(text)
-  for _, shape in ipairs(JSSPACE) do
-    local _, last = text:find(shape)
-    if nil ~= last then
-      return pastspace(text:sub(last + 1))
-    end
-  end
-
-  return text
-end
-
 -- VAULT_KV as the canonical's parseInt(text, 10) reads it: nil when it
--- holds no number.
+-- holds no number. The white space before it is JavaScript's.
 local function kvof(text)
-  local sign, digits = pastspace(text):match('^([+-]?)([0-9]+)')
+  local sign, digits = text:sub(support.spaceend(text)):match('^([+-]?)([0-9]+)')
   if nil == digits then
     return nil
   end

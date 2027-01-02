@@ -554,6 +554,14 @@ let roundsof asked =
       int_of_float held
   | _ -> -1
 
+(* A kv as it was written. JSON writes an infinity as null, which would read
+   as none given. NaN is none given, as the canonical's `||` reads it. *)
+let kvtext (kv : V.t) : string =
+  match kv with
+  | V.Num held when Float.is_nan held -> "null"
+  | V.Num held when not (Float.is_finite held) -> if 0.0 < held then "Infinity" else "-Infinity"
+  | held -> V.json held
+
 let specof (options : V.t) : spec =
   let kvheld = V.get options "kv" in
   let kvwhole =
@@ -603,7 +611,7 @@ let specof (options : V.t) : spec =
        kept as written, for hashicorp to judge: int_of_float makes 1 of
        1.5. *)
     kv = (match kvwhole with Some whole -> whole | None -> 2);
-    kvjson = (if V.is_null kvheld || None <> kvwhole then text "kvjson" else V.json kvheld);
+    kvjson = (if V.is_null kvheld || None <> kvwhole then text "kvjson" else kvtext kvheld);
     vaultnamespace = text "vaultnamespace";
     auth;
     command = text "command";

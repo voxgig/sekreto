@@ -121,6 +121,7 @@ let private requests () : unit =
 let private tokens () : unit =
     testcase "token: it is used until a minute before its end, and for a second at least" (fun () ->
         let now = double (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+        let zeros = String('0', 2000)
 
         let leased: (obj * double) list =
             [ 3600, 3540.0
@@ -131,13 +132,88 @@ let private tokens () : unit =
               0, infinity
               -5, infinity
               null, infinity
-              "soon", infinity ]
+              "soon", infinity
+              1e30, 1e30
+              true, 1.0
+              Json.list [ "3600" ], 3540.0
+              Json.list [], infinity
+              // The canonical's own table of texts.
+              " 3600 ", 3540.0
+              "\t3600\n", 3540.0
+              "\u00a03600", 3540.0
+              "3600\u3000", 3540.0
+              "\ufeff3600", 3540.0
+              "\u20283600", 3540.0
+              "\u00853600", infinity
+              "3600\u0085", infinity
+              "\u200b3600", infinity
+              "0x10", 1.0
+              "0X1F4", 440.0
+              " 0x1f4 ", 440.0
+              "0o1750", 940.0
+              "0b1111101000", 940.0
+              "-0x10", infinity
+              "+0x10", infinity
+              "0x", infinity
+              "0x1p10", infinity
+              "0o8", infinity
+              "0b2", infinity
+              "1e3", 940.0
+              "1E3", 940.0
+              "1e+3", 940.0
+              "1e-3", 1.0
+              "1e", infinity
+              "e3", infinity
+              ".5e4", 4940.0
+              "5000.", 4940.0
+              "5.e3", 4940.0
+              ".", infinity
+              "0.5", 1.0
+              "+3600", 3540.0
+              "-3600", infinity
+              "+", infinity
+              "+ 3600", infinity
+              "--3600", infinity
+              "Infinity", infinity
+              "+Infinity", infinity
+              "-Infinity", infinity
+              "infinity", infinity
+              "inf", infinity
+              "nan", infinity
+              "NaN", infinity
+              "1_000", infinity
+              "1000d", infinity
+              "1000f", infinity
+              "1000n", infinity
+              "1000L", infinity
+              "\u0661\u0660\u0660\u0660", infinity
+              "\uff11\uff10\uff10\uff10", infinity
+              "", infinity
+              "   ", infinity
+              "1,000", infinity
+              "1000,5", infinity
+              "3600abc", infinity
+              "36 00", infinity
+              "1e400", infinity
+              "1e30", 1e30
+              "1000000000000000000000000000000", 1e30
+              "00500", 440.0
+              "0", infinity
+              "-0", infinity
+              "true", infinity
+              "null", infinity
+              // An exponent far out, and a text that a pattern could read for ever.
+              $"0.{zeros}36e2004", 3540.0
+              $"0x{zeros}e10", 3540.0
+              $"0x1{zeros}", infinity
+              $"{String('1', 200000)}x", infinity ]
 
         for lease, seconds in leased do
             inculture "de-DE" (fun () ->
                 let token = Token.Leased "t" lease
                 let left = (token.Until - now) / 1000.0
-                equal true (left = seconds || (seconds <= left && left < seconds + 5.0))))
+                let slack = 1e-12 * seconds
+                equal (lease, true) (lease, (left = seconds || (seconds - slack <= left && left < seconds + 5.0 + slack)))))
 
     testcase "token: one that ran out is asked for again" (fun () ->
         let mutable logins = 0

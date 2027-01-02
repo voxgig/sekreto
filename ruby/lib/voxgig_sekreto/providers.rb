@@ -28,11 +28,45 @@
 require_relative 'sekreto'
 
 module VoxgigSekreto
+  # The environment as UTF-8 text, whatever the locale. Internal: the kinds
+  # and this port's own tool read the environment through it, and it is no
+  # part of the API.
+  #
+  # Ruby keeps a variable's bytes and tags them with the locale's encoding,
+  # so with no locale a value past ASCII is not text to it. This tags the
+  # bytes as UTF-8, and replaces one that is not, as the canonical does.
+  # Another object that a program puts in ENV's place answers for itself.
+  module Environ # :nodoc:
+    WINDOWS = RUBY_PLATFORM.match?(/mswin|mingw/)
+
+    def self.[](name)
+      value = ENV[name]
+      return value unless ENV.instance_of?(Object) && value.is_a?(String)
+
+      bytes(value).dup.force_encoding(Encoding::UTF_8).scrub
+    end
+
+    # Ruby turns a value into `Encoding.default_internal` where a program
+    # has set that, and this turns it back. Windows holds it as UTF-8.
+    def self.bytes(value)
+      return value unless Encoding.default_internal == value.encoding
+
+      value.encode(WINDOWS ? Encoding::UTF_8 : Encoding.find('locale'))
+    rescue EncodingError
+      value
+    end
+
+    def self.fetch(name, default = nil)
+      value = self[name]
+      value.nil? ? default : value
+    end
+  end
+
   # Environment variables: `api.token` from `API_TOKEN`.
   class EnvProvider
     def initialize(prefix = nil, source = nil)
       @prefix = prefix
-      @source = source || ENV
+      @source = source || Environ
     end
 
     def lookup(name)

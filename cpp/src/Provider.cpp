@@ -1,5 +1,6 @@
 #include "Provider.hpp"
 
+#include <cmath>
 #include <map>
 
 #include "ref.hpp"
@@ -156,6 +157,15 @@ plugin::V optionsof(const ProviderSpec& spec) {
 
 namespace {
 
+// A kv as it was written. JSON writes an infinity as null, which would read
+// as none given.
+std::string kvtext(const plugin::V& kv) {
+  if (plugin::isnum(kv) && std::isinf(plugin::asnum(kv))) {
+    return 0 < plugin::asnum(kv) ? "Infinity" : "-Infinity";
+  }
+  return plugin::json(kv);
+}
+
 // The round count a document asks for: none where it gives none, as the
 // canonical's `||` reads none, and -1, which the vault refuses, for
 // whatever is not a whole number a stretch runs.
@@ -236,7 +246,7 @@ ProviderSpec specof(const plugin::V& options) {
   if (whole) {
     spec.kv = static_cast<int>(plugin::asnum(kv));
   } else if (plugin::has(options, "kv") && !plugin::isnull(kv)) {
-    spec.kvjson = plugin::json(kv);
+    spec.kvjson = kvtext(kv);
   }
 
   plugin::V values = plugin::get(options, "values");

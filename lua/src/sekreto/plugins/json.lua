@@ -11,6 +11,8 @@
 --
 -- A port of typescript's JSON handling, which is canonical.
 
+local support = require('sekreto.plugins.support')
+
 local M = {}
 
 -- The JSON null. A Lua nil cannot live in a table and cannot be returned
@@ -116,7 +118,8 @@ function M.numstr(val)
     return string.format('%d', math.tointeger(val) or val)
   end
 
-  return (string.format('%.17g', val))
+  -- The point is the locale's, which a host may have set.
+  return (string.format('%.17g', val):gsub('[^0-9eE+-]+', '.'))
 end
 
 --- Printable text, or nil. A JSON null yields nil, so a null field is a
@@ -410,7 +413,15 @@ local function parsenumber(text, pos)
   end
 
   local span = text:sub(pos, at - 1)
-  local value = isnumber(span) and tonumber(span) or nil
+  local value = nil
+  if isnumber(span) then
+    local whole, part, power = span:match('^(%-?[0-9]+)%.([0-9]+)(.*)$')
+    if nil == whole then
+      value = tonumber(span)
+    else
+      value = support.decimal(whole, part, power)
+    end
+  end
 
   -- 1e999 parses to infinity, which JSON has no literal for and which
   -- would later blow up a token-expiry computation.

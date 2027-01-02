@@ -26,6 +26,7 @@
 package com.voxgig.sekreto
 
 import java.io.IOException
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -177,6 +178,78 @@ object Providers {
         )
     }
 
+    /**
+     * An environment variable as UTF-8 text, or null when it is not set.
+     * Internal: the kinds and this port's own tool read the environment
+     * through it, and it is no part of the API.
+     *
+     * The JVM decodes the environment by the locale, and with none it
+     * loses every character past ASCII. Where it did not decode by UTF-8,
+     * the bytes come from the record the system keeps of the environment
+     * the process began with, which Linux has. That record stands for the
+     * JVM's own reading only where the two agree, and any doubt leaves the
+     * JVM's answer as it is.
+     */
+    fun envtext(name: String): String? {
+        val held: String? = System.getenv(name)
+
+        try {
+            val jnu: String? = System.getProperty("sun.jnu.encoding")
+            if (null == jnu || jnu.equals("UTF-8", true) || jnu.equals("UTF8", true)) {
+                return held
+            }
+
+            val want = name.toByteArray(StandardCharsets.UTF_8)
+            if (name != String(want, StandardCharsets.UTF_8)) {
+                return held
+            }
+
+            val began = Files.readAllBytes(Paths.get("/proc/self/environ"))
+            val value = envvalue(began, want) ?: return held
+
+            val read = Charset.forName(jnu)
+            val asname = String(want, read)
+            val asvalue = String(value, read)
+            for (entry in System.getenv().entries) {
+                if (asname == entry.key && asvalue == entry.value) {
+                    return String(value, StandardCharsets.UTF_8)
+                }
+            }
+
+            return held
+        } catch (err: IOException) {
+            return held
+        } catch (err: RuntimeException) {
+            return held
+        }
+    }
+
+    /** The bytes of the first variable of this name, or null for none. */
+    private fun envvalue(began: ByteArray, want: ByteArray): ByteArray? {
+        var at = 0
+        while (at < began.size) {
+            var end = at
+            while (end < began.size && 0 != began[end].toInt()) {
+                end++
+            }
+
+            var eq = at
+            while (eq < end && '=' != began[eq].toInt().toChar()) {
+                eq++
+            }
+
+            if (eq < end && eq - at == want.size &&
+                began.copyOfRange(at, eq).contentEquals(want)
+            ) {
+                return began.copyOfRange(eq + 1, end)
+            }
+
+            at = end + 1
+        }
+
+        return null
+    }
+
     /** Environment variables: `api.token` from `API_TOKEN`. */
     class Env(
         private val prefix: String? = null,
@@ -185,7 +258,7 @@ object Providers {
 
         override fun lookup(name: String): String? {
             val key = envkey(name, prefix)
-            return if (null == source) System.getenv(key) else source[key]
+            return if (null == source) envtext(key) else source[key]
         }
 
         override fun describe(): String =

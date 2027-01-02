@@ -103,7 +103,7 @@ public final class Builtins {
     @Override
     public String lookup(String name) {
       String key = Sekreto.envkey(name, prefix);
-      Object value = null == source ? System.getenv(key) : source.get(key);
+      Object value = null == source ? Support.envtext(key) : source.get(key);
       return null == value ? null : String.valueOf(value);
     }
 

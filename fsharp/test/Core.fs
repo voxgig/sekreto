@@ -289,6 +289,8 @@ let private chains () : unit =
             [ "a", 2.5, "2.5"
               "b", 2.5m, "2.5"
               "c", 2.5f, "2.5"
+              "i", 0.1f, "0.10000000149011612"
+              "j", 0.1m, "0.1"
               "d", 1e21, "1e+21"
               "e", infinity, "Infinity"
               "f", -infinity, "-Infinity"

@@ -917,7 +917,7 @@ subtest 'a round count is a whole number or none given, and any other makes no v
         [ 1e21,             '1e+21' ],
     );
 
-    plan tests => scalar(@none) + scalar(@counts) + 3 * scalar(@refused) + 2;
+    plan tests => scalar(@none) + 2 + scalar(@counts) + 3 * scalar(@refused) + 2;
 
     my $asked = sub {
         my ( $path, $iterations, %more ) = @_;
@@ -929,6 +929,15 @@ subtest 'a round count is a whole number or none given, and any other makes no v
         createvault( $asked->( $path, $none[$index] ) );
         is( keyrecords($path)->[0]{iters}, 210_000, 'none given, case ' . $index );
     }
+
+    my $opened = vaultpath();
+    openvault( $asked->( $opened, 0, create => 1 ) )->list;
+    is( keyrecords($opened)->[0]{iters}, 210_000, 'a store that creates with 0' );
+
+    my $granted = fresh();
+    $granted->grant(
+        { key => 'zero', passphrase => 'zero-pass', names => ['api.token'], iterations => 0 } );
+    is( recordof( $granted->file, 'zero' )->{iters}, $ROUNDS, 'grant with 0' );
 
     for my $case (@counts) {
         my $path = vaultpath();

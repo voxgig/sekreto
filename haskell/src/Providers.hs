@@ -33,6 +33,7 @@ module Providers
     chomp,
     emptyauth,
     emptyspec,
+    envtext,
     errorcode,
     fail',
     holdprovider,
@@ -51,7 +52,7 @@ module Providers
   )
 where
 
-import Bytes (utf8decode)
+import Bytes (utf8decode, utf8encode)
 import Control.Exception (IOException, evaluate, throwIO, try)
 import Control.Monad (when)
 import qualified Data.ByteString as B
@@ -60,11 +61,13 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
 import Foreign.C.Error (Errno (..), eNOTDIR)
+import qualified GHC.Foreign as Foreign
+import GHC.IO.Encoding (getFileSystemEncoding)
 import GHC.IO.Exception (ioe_errno)
 import Host (instExport)
 import Names (envkey, parsedotenv)
 import Provider (Provider (..), Refuse, SekretoError (..), forced)
-import System.Environment (lookupEnv)
+import System.Environment (getEnvironment, lookupEnv)
 import System.FilePath ((</>))
 import System.IO.Error (isDoesNotExistError)
 import System.IO.Unsafe (unsafePerformIO)
@@ -427,13 +430,35 @@ throughafile err = let Errno code = eNOTDIR in Just code == ioe_errno err
 
 -- ---------------------------------------------------------- built in
 
+-- | An environment variable as UTF-8 text, or Nothing when it is not set.
+-- Internal: the kinds and this port's own tool read the environment
+-- through it, and it is no part of the API.
+--
+-- The runtime reads a name and a value by the locale, and keeps a byte it
+-- cannot read as an escape. So a name is looked for as the runtime would
+-- have read its bytes, and a value goes back to the bytes it came from
+-- and is read as UTF-8. A name that the program itself put there is found
+-- as the runtime reads it. The whole environment is searched, since
+-- 'lookupEnv' writes a name by an encoding that drops those escapes. A
+-- name no variable can have is left to 'lookupEnv', as before.
+envtext :: String -> IO (Maybe String)
+envtext name
+  | null name || any (`elem` "=\0") name = lookupEnv name
+  | otherwise = do
+      fs <- getFileSystemEncoding
+      key <- B.useAsCStringLen (utf8encode name) (Foreign.peekCStringLen fs)
+      held <- getEnvironment
+      case lookup key held of
+        Just text -> Just . utf8decode <$> Foreign.withCStringLen fs text B.packCStringLen
+        Nothing -> pure (lookup name held)
+
 -- | Environment variables: @api.token@ from @API_TOKEN@.
 envprovider :: String -> Provider
 envprovider prefix =
   Provider
     { lookupsecret = \name -> do
         key <- forced (envkey name prefix)
-        lookupEnv key,
+        envtext key,
       describe = "env" ++ (if null prefix then "" else ":" ++ prefix)
     }
 
@@ -694,8 +719,13 @@ specof options =
       VNum got | got == fromIntegral (round got :: Int) -> Just (round got)
       _ -> Nothing
 
+    -- JSON writes an infinity as null, which would read as none given. NaN
+    -- is none given, as the canonical's @||@ reads it.
     kvwritten = case vget options "kv" of
       VNull -> text "kvjson"
+      VNum got
+        | isInfinite got -> if 0 > got then "-Infinity" else "Infinity"
+        | isNaN got -> "null"
       got -> maybe (renderJson got) (const (text "kvjson")) kvwhole
 
     flag key = let got = vget options key in isBool got && asBool got

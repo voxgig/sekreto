@@ -735,6 +735,22 @@ anunusableroundcountmakesnovault = do
       "grant"
       (vaultgrant v (grantof "ci" "ci-passphrase" ["api.token"] False) {grantiterations = -1})
 
+-- The count is read back off the file's bytes.
+acountofzeroisnonegiven :: IO ()
+acountofzeroisnonegiven = do
+  made <- vaultpath
+  _ <- createvault (vaultopts made "" master) {optiterations = 0}
+  same "create" 210000 . recorditers =<< recordof made "master"
+
+  opened <- vaultpath
+  creates <- openvault (vaultopts opened "" master) {optiterations = 0, optcreate = True}
+  _ <- vaultlist creates
+  same "a store that creates" 210000 . recorditers =<< recordof opened "master"
+
+  v <- fresh
+  vaultgrant v (grantof "ci" "ci-passphrase" ["api.token"] False) {grantiterations = 0}
+  same "grant" rounds . recorditers =<< recordof (vaultfile v) "ci"
+
 createmakesthefileonlywhenasked :: IO ()
 createmakesthefileonlywhenasked = do
   where' <- vaultpath
@@ -1059,6 +1075,7 @@ main = do
   check "emptykey" anemptykeymeansthemasterkey
   check "createflag" createmakesthefileonlywhenasked
   check "roundcount" anunusableroundcountmakesnovault
+  check "zerocount" acountofzeroisnonegiven
   check "longkeyid" akeyidlongerthantheformatallows
   check "infocopy" theinfoacallergetscannotchangewhatthekeymaydo
   check "revokedcached" arevokedkeystopsreading

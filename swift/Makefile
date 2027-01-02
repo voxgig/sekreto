@@ -193,6 +193,9 @@ test: build check-core lean six
 	  -o build/sekreto-test test/SekretoTest.swift
 	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekretoPlugins -lSekreto -lVoxgigPlugin -lm \
 	  -o build/sekreto-plugintest test/PluginTest.swift
+	$(SWIFTC) $(SWIFTLD) -I build -L build -lSekreto -lVoxgigPlugin -lm \
+	  -o build/sekreto-expirytest test/ExpiryTest.swift plugins/Httpjson.swift
+	./build/sekreto-expirytest
 	./build/sekreto-test
 	SEKRETO_SWIFTC=$(SWIFTC) ./build/sekreto-plugintest
 
