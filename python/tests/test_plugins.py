@@ -390,6 +390,11 @@ class TestPlugins(unittest.TestCase):
         self.assertEqual('never', lead('1.7976931348623159e308'), 'past the largest float')
         self.assertEqual('never', lead('0x' + 'f' * 256))
 
+        # A reader that goes back over the digits takes most of a minute.
+        began = time.process_time()
+        self.assertEqual('never', lead('9' * 60000 + 'x'))
+        self.assertLess(time.process_time() - began, 10, 'seconds for a long text')
+
         # In milliseconds these are past a float in the canonical, which is
         # never there.
         for text in ('1.7976931348623157e308', '0x' + 'f' * 255):
