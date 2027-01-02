@@ -69,20 +69,12 @@ object Cli:
   private def envor(name: String, fallback: String): String =
     env(name).filter(_.nonEmpty).getOrElse(fallback)
 
-  // A variable that goes back to the system, as a path, a program or a
-  // child's argument, is read as the JVM reads it: the JVM writes it back
-  // the same way, so the bytes it can keep arrive as they were.
-  private def handed(name: String): Option[String] = Option(System.getenv(name))
-
-  private def handedor(name: String, fallback: String): String =
-    handed(name).filter(_.nonEmpty).getOrElse(fallback)
-
   private def chainfor(source: String): List[ProviderSpec] =
     val envspec = ProviderSpec(kind = "env", prefix = env("SEKRETO_PREFIX"))
     val dotenvspec =
-      ProviderSpec(kind = "dotenv", file = Some(handedor("SEKRETO_DOTENV", ".env")))
+      ProviderSpec(kind = "dotenv", file = Some(envor("SEKRETO_DOTENV", ".env")))
     val filespec =
-      ProviderSpec(kind = "file", dir = Some(handedor("SEKRETO_FILEDIR", "/run/secrets")))
+      ProviderSpec(kind = "file", dir = Some(envor("SEKRETO_FILEDIR", "/run/secrets")))
 
     val hashicorpspec = ProviderSpec(
       kind = "hashicorp",
@@ -97,7 +89,7 @@ object Cli:
           AuthSpec(
             method = method,
             role = env("VAULT_ROLE"),
-            jwtfile = handed("VAULT_JWT_FILE"),
+            jwtfile = env("VAULT_JWT_FILE"),
             roleid = env("VAULT_ROLE_ID"),
             secretid = env("VAULT_SECRET_ID"),
           ),
@@ -105,9 +97,9 @@ object Cli:
 
     val boruspec = ProviderSpec(
       kind = "boru",
-      command = Some(handedor("BORU_COMMAND", "boru")),
-      namespace = handed("BORU_NAMESPACE"),
-      home = handed("BORU_HOME"),
+      command = Some(envor("BORU_COMMAND", "boru")),
+      namespace = env("BORU_NAMESPACE"),
+      home = env("BORU_HOME"),
     )
 
     // The same vault over its wire protocol (`boru vault serve`) instead of
@@ -173,18 +165,18 @@ object Cli:
     // secret, and writing one is a separate act with its own API.
     val minivaultspec = ProviderSpec(
       kind = "minivault",
-      file = Some(handed("SEKRETO_VAULT_FILE").getOrElse("")),
+      file = Some(env("SEKRETO_VAULT_FILE").getOrElse("")),
       vaultkey = env("SEKRETO_VAULT_KEY"),
       passphrase = Some(env("SEKRETO_VAULT_PASSPHRASE").getOrElse("")),
     )
 
     val secretspecspec = ProviderSpec(
       kind = "secretspec",
-      command = Some(handedor("SECRETSPEC_COMMAND", "secretspec")),
-      file = handed("SECRETSPEC_FILE"),
-      profile = handed("SECRETSPEC_PROFILE"),
-      backend = handed("SECRETSPEC_PROVIDER"),
-      reason = handed("SECRETSPEC_REASON"),
+      command = Some(envor("SECRETSPEC_COMMAND", "secretspec")),
+      file = env("SECRETSPEC_FILE"),
+      profile = env("SECRETSPEC_PROFILE"),
+      backend = env("SECRETSPEC_PROVIDER"),
+      reason = env("SECRETSPEC_REASON"),
     )
 
     val infisicalspec = ProviderSpec(

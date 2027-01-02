@@ -29,6 +29,7 @@ import Providers
     checkaddr,
     fail',
     first,
+    pathof,
     providerplugin,
     trim,
     trimslash,
@@ -105,7 +106,7 @@ hashicorpprovider spec = do
                           [ authjwtfile use,
                             "/var/run/secrets/kubernetes.io/serviceaccount/token"
                           ]
-                  outcome <- try (B.readFile file)
+                  outcome <- try (pathof file >>= B.readFile)
                   case outcome :: Either IOException B.ByteString of
                     Left _ -> fail' ("sekreto: hashicorp: cannot read jwt file " ++ file)
                     Right raw -> pure (trim (utf8decode raw))

@@ -3,7 +3,7 @@
 import subprocess
 
 from ..sekreto import SekretoError, envkey
-from ..providers import Provider, providerplugin, textof
+from ..providers import Provider, pathof, providerplugin, systembytes, textof
 
 
 class SecretspecProvider(Provider):
@@ -45,15 +45,15 @@ class SecretspecProvider(Provider):
     def lookup(self, name):
         key = envkey(name, self.prefix)
 
-        args = [self.command]
+        args = [pathof(self.command)]
         if self.file:
-            args += ['--file', self.file]
-        args += ['get', key]
+            args += ['--file', pathof(self.file)]
+        args += ['get', systembytes(key)]
         if self.backend:
-            args += ['--provider', self.backend]
+            args += ['--provider', systembytes(self.backend)]
         if self.profile:
-            args += ['--profile', self.profile]
-        args += ['--reason', self.reason or 'sekreto']
+            args += ['--profile', systembytes(self.profile)]
+        args += ['--reason', systembytes(self.reason or 'sekreto')]
 
         try:
             run = subprocess.run(

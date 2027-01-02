@@ -8,6 +8,8 @@
 
 package com.voxgig.sekreto.plugins;
 
+import static com.voxgig.sekreto.plugins.Proc.childpath;
+import static com.voxgig.sekreto.plugins.Proc.childtext;
 import static com.voxgig.sekreto.plugins.Proc.runcmd;
 
 import com.voxgig.sekreto.Provider;
@@ -73,23 +75,23 @@ public final class Secretspec implements Provider {
     String key = Sekreto.envkey(name, prefix);
 
     List<String> args = new ArrayList<>();
-    args.add(command);
+    args.add(childpath(command, command));
     if (null != file && !file.isEmpty()) {
       args.add("--file");
-      args.add(file);
+      args.add(childpath(file, command));
     }
     args.add("get");
-    args.add(key);
+    args.add(childtext(key, command));
     if (null != backend && !backend.isEmpty()) {
       args.add("--provider");
-      args.add(backend);
+      args.add(childtext(backend, command));
     }
     if (null != profile && !profile.isEmpty()) {
       args.add("--profile");
-      args.add(profile);
+      args.add(childtext(profile, command));
     }
     args.add("--reason");
-    args.add(null == reason || reason.isEmpty() ? "sekreto" : reason);
+    args.add(childtext(null == reason || reason.isEmpty() ? "sekreto" : reason, command));
 
     Ran ran = runcmd(new ProcessBuilder(args), command);
     String out = ran.out;

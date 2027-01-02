@@ -1,17 +1,20 @@
 # RUN: python3 -m unittest discover -s tests -p test_env.py
 #
-# The environment is read as UTF-8 whatever the locale.
+# The environment is read as UTF-8 whatever the locale, and a path and a
+# child's text are handed over as UTF-8.
 #
 # An interpreter decodes its environment when it starts, so each setting
-# is a child interpreter, started with variables given as bytes. The child
-# asks an `env` store for each row and prints what came back as code
-# points, and the ones this file expects are written out in it.
+# is a child interpreter, started with variables given as bytes in a folder
+# that test/paths.sh made. The child asks a store for each row and prints
+# what came back as code points, and the ones this file expects are written
+# out in it.
 
 import errno
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from pluginhome import pluginhome
@@ -64,6 +67,25 @@ PATCHED = [
     ('taken out', 'miss'),
 ]
 
+# The folder's name, and what each store there answers in every setting.
+# The folder in `both` is there by its UTF-8 and by its Latin-1 name, and the
+# one in `latin1` by the latter alone, as Python writes it there.
+NAME = '\u00e9\u2603'
+PATHS = [
+    ('dotenv', 'from-dotenv'),
+    ('relative', 'from-dotenv'),
+    ('file', 'from-file'),
+    ('prefix', 'from-prefix'),
+    ('absent', 'weaker'),
+    ('both', 'from-utf8'),
+    ('latin1', 'weaker'),
+    ('jwt', 'read'),
+    ('vault', 'fixture-token'),
+    ('made', 'from-made'),
+    ('boru', NAME + ':api.token|' + NAME + '|' + NAME),
+    ('secretspec', NAME + '|API_TOKEN|' + NAME),
+]
+
 # Names no variable has. The reader answers them as `os.environ` does.
 ODD = ['', 'EQ_TOKEN=a', 'API_TOKEN=', 'API_TOKEN\x00', 'API_TOKEN\ud800', '=', 'API_TOKE']
 
@@ -84,7 +106,9 @@ OTHERS = ['en_US.ISO-8859-1', 'de_DE.ISO-8859-1', 'en_US.iso88591', 'fr_FR.ISO-8
 CHILD = r'''
 import json, os, sys
 from unittest import mock
-from voxgig_sekreto import Sekreto
+from voxgig_sekreto import Sekreto, SekretoError
+from voxgig_sekreto.plugins import ALL
+from voxgig_sekreto.plugins.minivault import createvault
 from voxgig_sekreto.providers import _environ
 
 def points(text):
@@ -109,6 +133,25 @@ def patched(mapping, name, prefix=''):
 def put(mapping, name, **kept):
     with mock.patch.dict(os.environ, mapping, **kept):
         return ask('', name)
+
+# A weaker store is behind the one under test, so that a file taken for an
+# absent one shows.
+def store(kind, **spec):
+    weaker = {'kind': 'memory', 'name': 'weaker', 'values': {'API_TOKEN': 'weaker'}}
+    return Sekreto({'providers': [dict(spec, kind=kind), weaker], 'plugins': ALL}).get('api.token')
+
+def login(jwtfile):
+    try:
+        return store('hashicorp', addr='http://127.0.0.1:1',
+                     auth={'method': 'kubernetes', 'role': 'r', 'jwtfile': jwtfile})
+    except SekretoError as err:
+        # The file was read, and nothing listens there.
+        return 'read' if str(err).startswith('sekreto: cannot reach ') else str(err)
+
+def made(file):
+    createvault({'file': file, 'passphrase': 'made', 'iterations': 1000}).set(
+        'api.token', 'from-made')
+    return store('minivault', file=file, passphrase='made')
 
 out = ['encoding\t' + sys.getfilesystemencoding()]
 for label, prefix, name, _ in json.loads(sys.argv[1]):
@@ -137,6 +180,30 @@ for label, given in [
     ('taken out', put({'OTHER': 'by patch'}, 'api.token', clear=True)),
 ]:
     out.append(label + '\t' + points(given))
+
+NAME = '\u00e9\u2603'
+folder = sys.argv[3]
+there = folder + '/' + NAME
+for label, run in [
+    ('dotenv', lambda: store('dotenv', file=there + '/.env')),
+    ('relative', lambda: store('dotenv', file=NAME + '/.env')),
+    ('file', lambda: store('file', dir=there)),
+    ('prefix', lambda: store('file', dir=folder + '/plain', prefix=NAME + '_')),
+    ('absent', lambda: store('file', dir=there + '/none')),
+    ('both', lambda: store('dotenv', file=folder + '/\u00e9/.env')),
+    ('latin1', lambda: store('dotenv', file=folder + '/\u00e8/.env')),
+    ('jwt', lambda: login(there + '/jwt')),
+    ('vault', lambda: store('minivault', file=there + '/vault.skmv',
+                            passphrase='fixture-master')),
+    ('made', lambda: made(there + '/' + NAME + '.skmv')),
+    ('boru', lambda: store('boru', command=there + '/boru', namespace=NAME, home=there)),
+    ('secretspec', lambda: store('secretspec', command=there + '/secretspec', file=there,
+                                 profile=NAME)),
+]:
+    try:
+        out.append(label + '\t' + points(run()))
+    except Exception as err:
+        out.append(label + '\traised ' + type(err).__name__)
 sys.stdout.buffer.write(('\n'.join(out) + '\n').encode('ascii'))
 '''
 
@@ -153,21 +220,26 @@ def run(setting, bigsize):
     env.update(setting)
     env.update(ENTRIES)
     env[b'BIG_TOKEN'] = b'x' * bigsize + b'\xc3\xa9'
+    shared = ['sh', os.path.join(HERE, '..', '..', 'test', 'paths.sh')]
 
-    try:
-        child = subprocess.run(
-            [sys.executable, '-c', CHILD, json.dumps(ROWS), json.dumps(ODD)],
-            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
-    except OSError as err:
-        if errno.E2BIG == err.errno:
-            return None
-        raise
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(shared + ['make', folder], check=True)
+        try:
+            child = subprocess.run(
+                [sys.executable, '-c', CHILD, json.dumps(ROWS), json.dumps(ODD), folder],
+                env=env, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        except OSError as err:
+            if errno.E2BIG == err.errno:
+                return None
+            raise
+        there = subprocess.run(shared + ['look', folder], check=True, capture_output=True)
 
     if 0 != child.returncode:
         raise AssertionError('the child ended with %d: %s' % (
             child.returncode, child.stderr.decode('utf-8', 'replace')))
 
-    return dict(line.split('\t', 1) for line in child.stdout.decode('ascii').splitlines())
+    return dict(line.split('\t', 1)
+                for line in (child.stdout + there.stdout).decode('ascii').splitlines())
 
 
 class TestEnv(unittest.TestCase):
@@ -178,6 +250,13 @@ class TestEnv(unittest.TestCase):
         self.assertEqual(lines.get('big'), 'n=%d x=%d last=E9' % (bigsize + 1, bigsize), 'big')
         self.assertEqual(lines.get('odd'), '0', 'odd')
         self.assertEqual([(label, lines.get(label)) for label, _ in PATCHED], PATCHED)
+
+        other = lines.get('encoding') not in ('utf-8', 'utf8', 'ascii')
+        for label, want in PATHS:
+            if 'latin1' == label and other and 'latin1 there' in lines:
+                want = 'from-latin1'
+            self.assertEqual(lines.get(label), ' '.join('%X' % ord(c) for c in want), label)
+        self.assertEqual(lines.get('named'), 'yes', 'the name of the vault made')
 
     def test_every_setting_reads_the_same(self):
         for name, setting in SETTINGS:

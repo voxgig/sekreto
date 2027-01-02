@@ -23,7 +23,9 @@ import Providers
     chomp,
     fail',
     first,
+    pathof,
     providerplugin,
+    systemtext,
     trimslash,
   )
 import Subproc (Ran (..), runcmd)
@@ -57,11 +59,12 @@ boruprovider spec =
           else do
             let alias = if null namespace then name else namespace ++ ":" ++ name
 
+            home <- pathof (spechome spec)
             ran <-
               runcmd
                 command
-                ["vault", "get", "--reveal", alias]
-                [("BORU_HOME", spechome spec) | not (null (spechome spec))]
+                ["vault", "get", "--reveal", systemtext alias]
+                [("BORU_HOME", home) | not (null home)]
 
             if 0 == ranstatus ran
               then -- boru prints the value and one newline, and nothing else.

@@ -51,9 +51,12 @@ class Boru(
     else
       val alias = namespace.filter(_.nonEmpty).map(space => s"$space:$name").getOrElse(name)
 
-      val builder = ProcessBuilder(command, "vault", "get", "--reveal", alias)
+      val builder = ProcessBuilder(
+        childpath(command, command), "vault", "get", "--reveal", childtext(alias, command),
+      )
 
-      home.filter(_.nonEmpty).foreach(value => builder.environment().put("BORU_HOME", value))
+      home.filter(_.nonEmpty).foreach: value =>
+        builder.environment().put("BORU_HOME", childpath(value, command))
 
       val ran = runcmd(builder, command)
 

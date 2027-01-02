@@ -114,7 +114,7 @@ constructor. Nothing under `src/` names anything under `plugins/`.
 | `test/sekreto_test.exs` | the conformance suite |
 | `test/plugins_test.exs` | the plugin seam, which the conformance suite cannot see |
 | `test/minivault_test.exs` | the mini vault, and the committed files every port reads |
-| `test/env_test.exs` | the environment, read the same in every locale |
+| `test/env_test.exs` | the environment, paths, and a child's text, the same in every locale |
 | `tool/escript.exs` | packs the compiled modules into the escript |
 | `tool/checkcore.exs` | compiles `src/` alone, and reads the beams back |
 | `cli/cli.ex` | the app that needs a secret |
@@ -316,6 +316,12 @@ build/sekreto-cli http://127.0.0.1:8099/whoami --source hashicorp
   the port takes the bytes as they are. A value that is not UTF-8 keeps its
   bytes on Linux, where `/proc/self/environ` shows them. Elsewhere it is
   read as Latin-1 in every locale, as the VM reads it.
+- **A path is UTF-8 whatever the locale.** The VM gives the system the bytes
+  of a path and of an argument as they are. The name of a program and a
+  variable it writes by the locale, so with no UTF-8 locale the port gives it
+  their bytes, a byte to a character. An application that reads a path with
+  `System.get_env/1` gets the Latin-1 reading of it there, which is the name
+  of another file.
 
 ## API
 

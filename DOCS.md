@@ -523,6 +523,12 @@ prints may hold bytes that are not. They read as U+FFFD, as JavaScript reads
 them, and a port whose text is bytes keeps them. What a store sends over HTTP
 is JSON, which has to be UTF-8, so a port may refuse an answer that is not.
 
+The system is given UTF-8 as well: the path of a file, and the program, the
+arguments, and the variables of a child. Where no file has the UTF-8 name, the
+name as the language itself would write it is tried. With no locale, or with
+`LC_ALL=C`, a JVM cannot give a child any text past ASCII, so `boru` and
+`secretspec` refuse there to run one.
+
 ### `env` — built in
 
 Environment variables, via `envkey`.

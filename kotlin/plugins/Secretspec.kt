@@ -49,23 +49,23 @@ class Secretspec(
     override fun lookup(name: String): String? {
         val key = envkey(name, prefix)
 
-        val args = mutableListOf(command)
+        val args = mutableListOf(childpath(command, command))
         if (!file.isNullOrEmpty()) {
             args.add("--file")
-            args.add(file)
+            args.add(childpath(file, command))
         }
         args.add("get")
-        args.add(key)
+        args.add(childtext(key, command))
         if (!backend.isNullOrEmpty()) {
             args.add("--provider")
-            args.add(backend)
+            args.add(childtext(backend, command))
         }
         if (!profile.isNullOrEmpty()) {
             args.add("--profile")
-            args.add(profile)
+            args.add(childtext(profile, command))
         }
         args.add("--reason")
-        args.add(first(reason, "sekreto"))
+        args.add(childtext(first(reason, "sekreto"), command))
 
         val (out, why, status) = runcmd(ProcessBuilder(args), command)
 

@@ -1,9 +1,11 @@
-// The environment is read as UTF-8 whatever the locale.
+// The environment is read as UTF-8 whatever the locale, and a path and a
+// child's text are handed over as UTF-8.
 //
 // A JVM's environment is fixed when it starts, so each setting is a child
-// JVM, started through `sh` with variables given as bytes. The child asks
-// an `env` store for each row and prints what came back as code points,
-// and the ones this file expects are written out in it.
+// JVM, started through `sh` with variables given as bytes, in a folder that
+// test/paths.sh made. The child asks a store for each row and prints what
+// came back as code points, and the ones this file expects are written out
+// in it.
 //
 // Run with: make test
 
@@ -11,8 +13,13 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
+import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.ProviderSpec
 import com.voxgig.sekreto.Providers
+import com.voxgig.sekreto.SekretoError
+import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.VaultOptions
+import com.voxgig.sekreto.plugins.createvault
 import com.voxgig.sekreto.sekreto
 
 object EnvTest:
@@ -84,9 +91,92 @@ object EnvTest:
     sekreto(List(ProviderSpec(kind = "env", prefix = Some(prefix).filter(_.nonEmpty))))
       .tryget(name)
 
+  // The folder's name, and what each store there answers in every setting.
+  // The folder in `both` is there by its UTF-8 and by its Latin-1 name, and
+  // the one in `latin1` by the latter alone, as a JVM writes it there.
+  private val NAME = "\u00e9\u2603"
+  private val PATHS = List(
+    "dotenv" -> "from-dotenv",
+    "relative" -> "from-dotenv",
+    "file" -> "from-file",
+    "prefix" -> "from-prefix",
+    "absent" -> "weaker",
+    "both" -> "from-utf8",
+    "latin1" -> "weaker",
+    "jwt" -> "read",
+    "vault" -> "fixture-token",
+    "made" -> "from-made",
+    "boru" -> s"$NAME:api.token|$NAME|$NAME",
+    "secretspec" -> s"$NAME|API_TOKEN|$NAME",
+  )
+
+  // With a JVM that reads by ASCII there is no way to give a child more.
+  private def refused(tool: String): String =
+    s"sekreto: cannot run <dir>/$NAME/$tool: the JVM hands over no text past ASCII" +
+      " in this locale (use a UTF-8 one)"
+
+  // A weaker store is behind the one under test, so that a file taken for an
+  // absent one shows.
+  private def answer(spec: ProviderSpec): String =
+    val weaker = ProviderSpec(
+      kind = "memory", name = Some("weaker"), values = Some(Map("API_TOKEN" -> "weaker")),
+    )
+    sekreto(List(spec, weaker), Plugins.ALL).get("api.token")
+
+  private def path(row: String, dir: String): String =
+    val there = s"$dir/$NAME"
+    row match
+      case "dotenv" => answer(ProviderSpec(kind = "dotenv", file = Some(s"$there/.env")))
+      case "relative" => answer(ProviderSpec(kind = "dotenv", file = Some(s"$NAME/.env")))
+      case "file" => answer(ProviderSpec(kind = "file", dir = Some(there)))
+      case "prefix" =>
+        answer(
+          ProviderSpec(kind = "file", dir = Some(s"$dir/plain"), prefix = Some(s"${NAME}_")),
+        )
+      case "absent" => answer(ProviderSpec(kind = "file", dir = Some(s"$there/none")))
+      case "both" => answer(ProviderSpec(kind = "dotenv", file = Some(s"$dir/\u00e9/.env")))
+      case "latin1" => answer(ProviderSpec(kind = "dotenv", file = Some(s"$dir/\u00e8/.env")))
+      case "jwt" =>
+        val auth = AuthSpec(
+          method = "kubernetes", role = Some("r"), jwtfile = Some(s"$there/jwt"),
+        )
+        try
+          answer(
+            ProviderSpec(kind = "hashicorp", addr = Some("http://127.0.0.1:1"), auth = Some(auth)),
+          )
+        catch
+          // The file was read, and nothing listens there.
+          case err: SekretoError =>
+            if err.getMessage.startsWith("sekreto: cannot reach ") then "read" else err.getMessage
+      case "vault" =>
+        answer(
+          ProviderSpec(
+            kind = "minivault", file = Some(s"$there/vault.skmv"),
+            passphrase = Some("fixture-master"),
+          ),
+        )
+      case "made" =>
+        val file = s"$there/$NAME.skmv"
+        createvault(VaultOptions(file, "made", iterations = 1000)).set("api.token", "from-made")
+        answer(ProviderSpec(kind = "minivault", file = Some(file), passphrase = Some("made")))
+      case "boru" =>
+        answer(
+          ProviderSpec(
+            kind = "boru", command = Some(s"$there/boru"), namespace = Some(NAME),
+            home = Some(there),
+          ),
+        )
+      case "secretspec" =>
+        answer(
+          ProviderSpec(
+            kind = "secretspec", command = Some(s"$there/secretspec"), file = Some(there),
+            profile = Some(NAME),
+          ),
+        )
+
   // What a child prints: the encoding the JVM took, a line a row, the big
   // value by its counts, and how many odd names the reader answers apart.
-  private def child(): Unit =
+  private def child(dir: String): Unit =
     val out = StringBuilder()
     out.append("encoding\t").append(System.getProperty("sun.jnu.encoding")).append('\n')
 
@@ -107,6 +197,12 @@ object EnvTest:
     val apart = ODD.count(odd => Providers.getenv(odd) != Option(System.getenv(odd)))
     out.append(s"odd\t$apart\n")
 
+    for (row, _) <- PATHS do
+      val got =
+        try path(row, dir)
+        catch case err: RuntimeException => String.valueOf(err.getMessage).replace(dir, "<dir>")
+      out.append(row).append('\t').append(codepoints(Some(got))).append('\n')
+
     System.out.write(out.toString.getBytes(StandardCharsets.US_ASCII))
     System.out.flush()
 
@@ -116,20 +212,24 @@ object EnvTest:
   // The script is ASCII: `printf` makes each variable's bytes, so nothing
   // here passes through the parent's own encoding.
   private def script(setting: String): String =
-    val out = StringBuilder("exec env -i \"PATH=$PATH\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}")
+    val out = StringBuilder("dir=$(mktemp -d) && sh \"$4\" make \"$dir\" && cd \"$dir\" && ")
+    out.append("env -i \"PATH=$PATH\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}")
     if setting.nonEmpty then out.append(' ').append(setting)
     for (name, value) <- ENTRIES do
       out.append(" \"$(printf '" + octal(name) + "=" + octal(value) + "')\"")
     out.append(" \"BIG_TOKEN=$(head -c \"$3\" /dev/zero | tr '\\0' x)$(printf '\\303\\251')\"")
-    out.append(" \"$1\" -cp \"$2\" EnvTest child")
+    out.append(" \"$1\" -cp \"$2\" EnvTest child \"$dir\"; ended=$?")
+    out.append("; sh \"$4\" look \"$dir\"; rm -rf \"$dir\"; exit $ended")
     out.toString
 
   /** A child's lines by label, or None where the system would not start it. */
   private def run(setting: String, size: Int): Option[Map[String, String]] =
     val java = System.getProperty("java.home") + "/bin/java"
+    val classes = System.getProperty("java.class.path").split(File.pathSeparator)
+      .map(one => File(one).getAbsolutePath).mkString(File.pathSeparator)
     val child = ProcessBuilder(
-      "sh", "-c", script(setting), "sh", java, System.getProperty("java.class.path"),
-      size.toString,
+      "sh", "-c", script(setting), "sh", java, classes, size.toString,
+      File("../test/paths.sh").getAbsolutePath,
     ).redirectErrorStream(true).start()
     child.getOutputStream.close()
 
@@ -175,7 +275,18 @@ object EnvTest:
     same("big", said.get("big"), s"n=${bigsize + 1} x=$bigsize last=E9")
     same("odd", said.get("odd"), "0")
 
-    said.getOrElse("encoding", "null")
+    val encoding = said.getOrElse("encoding", "null")
+    for (row, want) <- PATHS do
+      val expected =
+        if ascii(encoding) && ("boru" == row || "secretspec" == row) then refused(row)
+        else if !ascii(encoding) && !utf8(encoding) && "latin1" == row
+          && said.contains("latin1 there")
+        then "from-latin1"
+        else want
+      same(row, said.get(row), codepoints(Some(expected)))
+    same("the name of the vault made", said.get("named"), "yes")
+
+    encoding
 
   private def utf8(encoding: String): Boolean =
     encoding.equalsIgnoreCase("UTF-8") || encoding.equalsIgnoreCase("UTF8")
@@ -200,7 +311,7 @@ object EnvTest:
         println("       " + Option(err.getMessage).getOrElse(err.toString))
 
   def main(args: Array[String]): Unit =
-    if args.nonEmpty && "child" == args(0) then child()
+    if args.nonEmpty && "child" == args(0) then child(args(1))
     else if !File("/bin/sh").exists() then
       println("skip - the environment by locale: no sh here to start a child with")
     else

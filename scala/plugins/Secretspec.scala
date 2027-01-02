@@ -45,12 +45,14 @@ class Secretspec(
   override def lookup(name: String): Option[String] =
     val key = envkey(name, prefix)
 
-    val args = scala.collection.mutable.ListBuffer(command)
-    file.filter(_.nonEmpty).foreach(value => args ++= List("--file", value))
-    args ++= List("get", key)
-    backend.filter(_.nonEmpty).foreach(value => args ++= List("--provider", value))
-    profile.filter(_.nonEmpty).foreach(value => args ++= List("--profile", value))
-    args ++= List("--reason", first(reason, Some("sekreto")))
+    val args = scala.collection.mutable.ListBuffer(childpath(command, command))
+    file.filter(_.nonEmpty).foreach(value => args ++= List("--file", childpath(value, command)))
+    args ++= List("get", childtext(key, command))
+    backend.filter(_.nonEmpty)
+      .foreach(value => args ++= List("--provider", childtext(value, command)))
+    profile.filter(_.nonEmpty)
+      .foreach(value => args ++= List("--profile", childtext(value, command)))
+    args ++= List("--reason", childtext(first(reason, Some("sekreto")), command))
 
     val ran = runcmd(ProcessBuilder(args.asJava), command)
 

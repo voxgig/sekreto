@@ -40,6 +40,7 @@ module Providers
     first,
     loading,
     optionsof,
+    pathof,
     placeof,
     pluginkinds,
     providerexport,
@@ -48,6 +49,7 @@ module Providers
     safeaddr,
     specof,
     splitaddr,
+    systemtext,
     takeprovider,
     trim,
     trimslash,
@@ -58,7 +60,7 @@ import Bytes (utf8decode, utf8encode)
 import Control.Exception (IOException, evaluate, throwIO, try)
 import Control.Monad (when)
 import qualified Data.ByteString as B
-import Data.Char (digitToInt, isDigit, isSpace, toLower)
+import Data.Char (chr, digitToInt, isDigit, isSpace, toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (elemIndex, isPrefixOf, isSuffixOf)
 import Defs (Definition (..), Inst (..))
@@ -69,9 +71,10 @@ import GHC.IO.Exception (ioe_errno)
 import Host (instExport)
 import Names (envkey, parsedotenv)
 import Provider (Provider (..), Refuse, SekretoError (..), forced)
+import System.Directory (getModificationTime)
 import System.Environment (getEnvironment, lookupEnv)
 import System.FilePath ((</>))
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (ioeSetFileName, isDoesNotExistError)
 import System.IO.Unsafe (unsafePerformIO)
 import Types (details2, raise)
 import Value (Value (..), asBool, asNum, asStr, isBool, isMap, isNum, renderJson, vget, vkeys, vset)
@@ -436,20 +439,58 @@ placeof addr = do
 -- there" for a permission error too, and that would turn a locked mount -
 -- the canonical "unreadable store" - into a miss.
 readsecret :: String -> IO (Either String (Maybe String))
-readsecret path = do
-  outcome <- try (B.readFile path)
+readsecret file = do
+  outcome <- try (pathof file >>= B.readFile)
 
   case outcome of
     Right raw -> pure (Right (Just (utf8decode raw)))
     Left err
-      | isDoesNotExistError err || throughafile err -> pure (Right Nothing)
-      | otherwise -> pure (Left (show (err :: IOException)))
+      | absent err -> pure (Right Nothing)
+      | otherwise -> pure (Left (show (ioeSetFileName err file)))
 
 -- | ENOTDIR: a path through a plain file, which is "no secrets here" as
 -- much as a path that is not there. The error's type cannot say so: a
 -- directory read as a file has the same one.
-throughafile :: IOException -> Bool
-throughafile err = let Errno code = eNOTDIR in Just code == ioe_errno err
+absent :: IOException -> Bool
+absent err = isDoesNotExistError err || Just code == ioe_errno err
+  where
+    Errno code = eNOTDIR
+
+-- | The path of the file that @text@ names, as the runtime is to be given
+-- it. Internal, as 'envtext' is.
+--
+-- A name is UTF-8 whatever the locale. The runtime writes one by the
+-- locale, and so misses the file or refuses the name. It is given the name
+-- as it is where that is UTF-8 too, and where the file of that name is
+-- there and the UTF-8 one is not.
+pathof :: String -> IO String
+pathof text = do
+  fs <- getFileSystemEncoding
+  let written name = Foreign.withCStringLen fs name B.packCStringLen
+  raw <- written (systemtext text)
+  own <- try (written text)
+
+  case own :: Either IOException B.ByteString of
+    Left _ -> pure (systemtext text)
+    Right same | raw == same -> pure text
+    Right _ -> do
+      taken <- (&&) <$> missing (systemtext text) <*> (not <$> missing text)
+      pure (if taken then text else systemtext text)
+  where
+    missing name = either absent (const False) <$> try (getModificationTime name)
+
+-- | Text for the system in UTF-8, as an argument or a variable of a child.
+-- Internal, as 'envtext' is.
+--
+-- The runtime writes text by the locale, but for the escape in which it
+-- keeps a byte it cannot read. So every byte past ASCII goes as that
+-- escape, and an escape that is there already stays.
+systemtext :: String -> String
+systemtext = concatMap shape
+  where
+    shape head
+      | '\x80' > head || ('\xd800' <= head && '\xdfff' >= head) = [head]
+      | otherwise = map (chr . (0xdc00 +) . fromIntegral) (B.unpack (utf8encode [head]))
 
 -- ---------------------------------------------------------- built in
 

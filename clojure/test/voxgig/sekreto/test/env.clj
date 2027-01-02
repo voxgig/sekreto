@@ -1,16 +1,20 @@
-;; The environment is read as UTF-8 whatever the locale.
+;; The environment is read as UTF-8 whatever the locale, and a path and a
+;; child's text are handed over as UTF-8.
 ;;
 ;; A JVM's environment is fixed when it starts, so each setting is a child
-;; JVM, started through `sh` with variables given as bytes. The child asks
-;; an `env` store for each row and prints what came back as code points,
-;; and the ones this file expects are written out in it.
+;; JVM, started through `sh` with variables given as bytes, in a folder that
+;; test/paths.sh made. The child asks a store for each row and prints what
+;; came back as code points, and the ones this file expects are written out
+;; in it.
 ;;
 ;; Run with: make test
 
 (ns voxgig.sekreto.test.env
   (:require [clojure.string :as string]
             [voxgig.sekreto :as sekreto]
-            [voxgig.sekreto.core :as core])
+            [voxgig.sekreto.core :as core]
+            [voxgig.sekreto.plugins :as plugins]
+            [voxgig.sekreto.plugins.minivault :as minivault])
   (:import [java.io File]
            [java.nio.charset StandardCharsets]
            [java.util.concurrent TimeUnit]))
@@ -72,10 +76,71 @@
   (let [spec (if (= "" prefix) {:kind "env"} {:kind "env" :prefix prefix})]
     (sekreto/tryget (sekreto/sekreto [spec]) name)))
 
+;; The folder's name, and what each store there answers in every setting.
+;; The folder in `both` is there by its UTF-8 and by its Latin-1 name, and
+;; the one in `latin1` by the latter alone, as a JVM writes it there.
+(def NAME "\u00e9\u2603")
+(def PATHS
+  [["dotenv" "from-dotenv"]
+   ["relative" "from-dotenv"]
+   ["file" "from-file"]
+   ["prefix" "from-prefix"]
+   ["absent" "weaker"]
+   ["both" "from-utf8"]
+   ["latin1" "weaker"]
+   ["jwt" "read"]
+   ["vault" "fixture-token"]
+   ["made" "from-made"]
+   ["boru" (str NAME ":api.token|" NAME "|" NAME)]
+   ["secretspec" (str NAME "|API_TOKEN|" NAME)]])
+
+(defn refused
+  "With a JVM that reads by ASCII there is no way to give a child more."
+  [tool]
+  (str "sekreto: cannot run <dir>/" NAME "/" tool ": the JVM hands over no text past ASCII"
+       " in this locale (use a UTF-8 one)"))
+
+(defn answer
+  "A weaker store is behind the one under test, so that a file taken for an
+  absent one shows."
+  [spec]
+  (sekreto/get (sekreto/sekreto [spec {:kind "memory" :name "weaker"
+                                       :values {"API_TOKEN" "weaker"}}]
+                                {:plugins plugins/ALL})
+               "api.token"))
+
+(defn path [row dir]
+  (let [there (str dir "/" NAME)]
+    (case row
+      "dotenv" (answer {:kind "dotenv" :file (str there "/.env")})
+      "relative" (answer {:kind "dotenv" :file (str NAME "/.env")})
+      "file" (answer {:kind "file" :dir there})
+      "prefix" (answer {:kind "file" :dir (str dir "/plain") :prefix (str NAME "_")})
+      "absent" (answer {:kind "file" :dir (str there "/none")})
+      "both" (answer {:kind "dotenv" :file (str dir "/\u00e9/.env")})
+      "latin1" (answer {:kind "dotenv" :file (str dir "/\u00e8/.env")})
+      "jwt" (try
+              (answer {:kind "hashicorp" :addr "http://127.0.0.1:1"
+                       :auth {:method "kubernetes" :role "r" :jwtfile (str there "/jwt")}})
+              (catch clojure.lang.ExceptionInfo err
+                ;; The file was read, and nothing listens there.
+                (if (string/starts-with? (ex-message err) "sekreto: cannot reach ")
+                  "read"
+                  (throw err))))
+      "vault" (answer {:kind "minivault" :file (str there "/vault.skmv")
+                       :passphrase "fixture-master"})
+      "made" (let [file (str there "/" NAME ".skmv")
+                   vault (minivault/createvault {:file file :passphrase "made" :iterations 1000})]
+               (minivault/vaultset vault "api.token" "from-made")
+               (answer {:kind "minivault" :file file :passphrase "made"}))
+      "boru" (answer {:kind "boru" :command (str there "/boru") :namespace NAME :home there})
+      "secretspec" (answer {:kind "secretspec" :command (str there "/secretspec")
+                            :file there :profile NAME}))))
+
 (defn child
   "What a child prints: the encoding the JVM took, a line a row, the big
   value by its counts, and how many odd names the reader answers apart."
-  []
+  [dir]
   (let [out (StringBuilder.)]
     (.append out (str "encoding\t" (System/getProperty "sun.jnu.encoding") "\n"))
 
@@ -100,6 +165,13 @@
                       (count (remove #(= (core/getenv %) (System/getenv ^String %)) ODD))
                       "\n"))
 
+    (doseq [[row] PATHS]
+      (let [got (try
+                  (path row dir)
+                  (catch RuntimeException err
+                    (string/replace (str (ex-message err)) dir "<dir>")))]
+        (.append out (str row "\t" (codepoints got) "\n"))))
+
     (.write System/out (.getBytes (str out) StandardCharsets/US_ASCII))
     (.flush System/out)))
 
@@ -112,21 +184,27 @@
   "The script is ASCII: `printf` makes each variable's bytes, so nothing
   here passes through the parent's own encoding."
   [setting]
-  (str "exec env -i \"PATH=$PATH\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}"
+  (str "dir=$(mktemp -d) && sh \"$4\" make \"$dir\" && cd \"$dir\" && "
+       "env -i \"PATH=$PATH\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}"
        (if (= "" setting) "" (str " " setting))
        (apply str (map (fn [[name value]]
                          (str " \"$(printf '" (octal name) "=" (octal value) "')\""))
                        ENTRIES))
        " \"BIG_TOKEN=$(head -c \"$3\" /dev/zero | tr '\\0' x)$(printf '\\303\\251')\""
-       " \"$1\" -cp \"$2\" clojure.main -m voxgig.sekreto.test.env child"))
+       " \"$1\" -cp \"$2\" clojure.main -m voxgig.sekreto.test.env child \"$dir\"; ended=$?"
+       "; sh \"$4\" look \"$dir\"; rm -rf \"$dir\"; exit $ended"))
 
 (defn run
   "A child's lines by label, or nil where the system would not start it."
   [setting size]
   (let [java (str (System/getProperty "java.home") "/bin/java")
+        classes (string/join File/pathSeparator
+                             (map #(.getAbsolutePath (File. ^String %))
+                                  (string/split (System/getProperty "java.class.path")
+                                                (re-pattern File/pathSeparator))))
+        shared (.getAbsolutePath (File. "../test/paths.sh"))
         ^"[Ljava.lang.String;" words (into-array String ["sh" "-c" (script setting) "sh" java
-                                                          (System/getProperty "java.class.path")
-                                                          (str size)])
+                                                          classes (str size) shared])
         child (.start (.redirectErrorStream (ProcessBuilder. words) true))]
     (.close (.getOutputStream child))
     (let [text (try
@@ -149,6 +227,12 @@
   (when-not (= want got)
     (throw (ex-info (str label ": got " got ", want " want) {}))))
 
+(defn utf8? [^String encoding]
+  (or (.equalsIgnoreCase "UTF-8" encoding) (.equalsIgnoreCase "UTF8" encoding)))
+
+(defn ascii? [^String encoding]
+  (or (= "ANSI_X3.4-1968" encoding) (.equalsIgnoreCase "US-ASCII" encoding)))
+
 (defn check
   "One setting: every row, whatever encoding the JVM took there."
   [setting]
@@ -170,13 +254,18 @@
     (same "big" (get lines "big") (str "n=" (inc @BIGSIZE) " x=" @BIGSIZE " last=E9"))
     (same "odd" (get lines "odd") "0")
 
-    (str (get lines "encoding"))))
+    (let [encoding (str (get lines "encoding"))]
+      (doseq [[row want] PATHS]
+        (same row (get lines row)
+              (codepoints
+               (cond
+                 (and (ascii? encoding) (contains? #{"boru" "secretspec"} row)) (refused row)
+                 (and (= "latin1" row) (not (ascii? encoding)) (not (utf8? encoding))
+                      (contains? lines "latin1 there")) "from-latin1"
+                 :else want))))
+      (same "the name of the vault made" (get lines "named") "yes")
 
-(defn utf8? [^String encoding]
-  (or (.equalsIgnoreCase "UTF-8" encoding) (.equalsIgnoreCase "UTF8" encoding)))
-
-(defn ascii? [^String encoding]
-  (or (= "ANSI_X3.4-1968" encoding) (.equalsIgnoreCase "US-ASCII" encoding)))
+      encoding)))
 
 (defn testcase [name setting]
   (try
@@ -193,7 +282,7 @@
 
 (defn -main [& args]
   (cond
-    (= "child" (first args)) (child)
+    (= "child" (first args)) (child (second args))
 
     (not (.exists (File. "/bin/sh")))
     (println "skip - the environment by locale: no sh here to start a child with")

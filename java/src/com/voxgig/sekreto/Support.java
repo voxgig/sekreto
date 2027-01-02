@@ -13,10 +13,15 @@ package com.voxgig.sekreto;
 
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
@@ -189,5 +194,78 @@ public final class Support {
     }
 
     return null;
+  }
+
+  /**
+   * The path of the file that `text` names, with `suffix` on its last name.
+   * Internal, as `envtext` is.
+   *
+   * <p>A name is UTF-8 whatever the locale. The JVM writes one by the
+   * locale, and so misses the file or refuses the name. Only a URI gives it
+   * the bytes of a name.
+   */
+  public static Path pathof(String text, String suffix) {
+    return ownname(text) ? Paths.get(text + suffix) : rawpath(text + suffix);
+  }
+
+  public static Path pathof(String text) {
+    return pathof(text, "");
+  }
+
+  /**
+   * Is a name to be written as the JVM writes it? It is where that is UTF-8
+   * too, and where the file of that name is there and the UTF-8 one is not.
+   */
+  public static boolean ownname(String text) {
+    byte[] raw = text.getBytes(StandardCharsets.UTF_8);
+    if (StandardCharsets.UTF_8.equals(written())
+        || raw.length == text.length()
+        || !text.equals(new String(raw, StandardCharsets.UTF_8))) {
+      return true;
+    }
+
+    try {
+      Path own = Paths.get(text);
+      return missing(rawpath(text)) && !missing(own);
+    } catch (InvalidPathException err) {
+      return false;
+    }
+  }
+
+  /**
+   * The encoding in which the JVM writes a name for the system. UTF-8 stands
+   * for a system whose names are no bytes as well.
+   */
+  public static Charset written() {
+    if ('/' != java.io.File.separatorChar) {
+      return StandardCharsets.UTF_8;
+    }
+    try {
+      return Charset.forName(System.getProperty("sun.jnu.encoding"));
+    } catch (IllegalArgumentException err) {
+      return StandardCharsets.UTF_8;
+    }
+  }
+
+  private static Path rawpath(String text) {
+    boolean rooted = text.startsWith("/");
+    StringBuilder uri = new StringBuilder(rooted ? "file://" : "file:///");
+    for (byte one : text.getBytes(StandardCharsets.UTF_8)) {
+      uri.append('/' == one ? "/" : String.format("%%%02X", one));
+    }
+    Path path = Paths.get(URI.create(uri.toString()));
+
+    return rooted ? path : path.subpath(0, path.getNameCount());
+  }
+
+  private static boolean missing(Path path) {
+    try {
+      Files.readAttributes(path, BasicFileAttributes.class);
+      return false;
+    } catch (NoSuchFileException err) {
+      return true;
+    } catch (IOException err) {
+      return Builtins.absent(path);
+    }
   }
 }

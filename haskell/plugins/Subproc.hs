@@ -14,10 +14,11 @@ import Bytes (utf8decode)
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, throwIO, try)
 import qualified Data.ByteString as B
-import Providers (fail', trim)
+import Providers (fail', pathof, trim)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.IO (hClose)
+import System.IO.Error (ioeGetFileName, ioeSetFileName)
 import System.Process
   ( CreateProcess (..),
     StdStream (CreatePipe),
@@ -45,12 +46,14 @@ data Ran = Ran {ranout :: String, ranwhy :: String, ranstatus :: Int}
 --
 -- Arguments are passed as a list, never through a shell, and no secret
 -- ever goes on a command line where the process table would publish it.
+-- They and the variables come as 'pathof' and 'systemtext' shape them.
 runcmd :: String -> [String] -> [(String, String)] -> IO Ran
 runcmd command args extraenv = do
   base <- getEnvironment
+  program <- pathof command
 
   let shaped =
-        (proc command args)
+        (proc program args)
           { env = if null extraenv then Nothing else Just (foldl setvar base extraenv),
             std_in = CreatePipe,
             std_out = CreatePipe,
@@ -60,7 +63,11 @@ runcmd command args extraenv = do
   outcome <- try (withCreateProcess shaped finished)
 
   case outcome :: Either IOException (ExitCode, B.ByteString, B.ByteString) of
-    Left err -> fail' ("sekreto: cannot run " ++ command ++ ": " ++ show err)
+    Left err ->
+      fail'
+        ( "sekreto: cannot run " ++ command ++ ": "
+            ++ show (maybe err (const (ioeSetFileName err command)) (ioeGetFileName err))
+        )
     Right (code, out, why) ->
       pure
         Ran

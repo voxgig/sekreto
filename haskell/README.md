@@ -195,7 +195,7 @@ make vaulttest                        # all of it
 | `test/SekretoTest.hs` | the conformance suite |
 | `test/PluginTest.hs` | the plugin seam, from both sides |
 | `test/MinivaultTest.hs` | the mini vault, and the committed files every port reads |
-| `test/EnvTest.hs` | the environment, read the same in every locale |
+| `test/EnvTest.hs` | the environment, paths, and a child's text, the same in every locale |
 | `test/checkcore.py` | the split, read out of the built binaries |
 | `cli/Main.hs` | the app that needs a secret |
 
@@ -363,6 +363,11 @@ make build
   decodes a variable by the locale, and keeps a byte it cannot read as an
   escape. The port takes the bytes back and reads them as UTF-8, and a
   byte that is not UTF-8 becomes U+FFFD.
+- **A path is UTF-8 whatever the locale.** The runtime writes a file's name
+  by the locale, and so what it gives a child, but it writes an escape as
+  the byte it stands for. The port gives it every byte past ASCII as an
+  escape. Where only the name as the runtime writes it is there, that file
+  is read.
 
 ## API
 

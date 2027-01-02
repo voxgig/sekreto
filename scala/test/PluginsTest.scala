@@ -738,7 +738,7 @@ object PluginsTest:
         val builtins = toplevel(loader, "com.voxgig.sekreto.Providers$package", "BUILTINS")
         eq(4, count(builtins), "four built-ins, with no plugin jar in reach")
 
-        val absent = (KINDFILES ++ List("Httpjson", "Sigv4")).map(_ + "$package")
+        val absent = (KINDFILES ++ List("Httpjson", "Child", "Sigv4")).map(_ + "$package")
 
         for name <- absent ++ List("Plugins") do
           val cls = "com.voxgig.sekreto.plugins." + name

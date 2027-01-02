@@ -400,8 +400,8 @@
   and a rename. A rename REPLACES its destination, so two processes
   creating the same vault both succeeded and the second discarded the
   first one's secrets."
-  [^String file vault]
-  (let [path (Path/of file (into-array String []))]
+  [file vault]
+  (let [path (providers/pathof file)]
     (try
       (Files/write path ^bytes (writefile vault)
                    (into-array StandardOpenOption
@@ -464,8 +464,8 @@
       (openvault opts))))
 
 (defn- vaultbytes ^bytes [vault]
-  (let [^String file (:file vault)
-        path (Path/of file (into-array String []))]
+  (let [file (:file vault)
+        path (providers/pathof file)]
     (try
       (Files/readAllBytes path)
       (catch NoSuchFileException _
@@ -562,15 +562,16 @@
   put a symlink there and have the next save truncate whatever it pointed
   at."
   [vault file]
-  (let [^String target (:file vault)
+  (let [target (:file vault)
         suffix (apply str (map #(format "%02x" (bit-and % 0xff)) (randombytes 8)))
-        temp (Path/of (str target "." suffix ".tmp") (into-array String []))]
+        path (providers/pathof target)
+        temp (providers/pathof target (str "." suffix ".tmp"))]
     (try
       (Files/write temp ^bytes (writefile file)
                    (into-array StandardOpenOption
                                [StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE]))
       (owneronly temp)
-      (Files/move temp (Path/of target (into-array String []))
+      (Files/move temp path
                   (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
       (catch java.io.IOException err
         (try (Files/deleteIfExists temp) (catch Exception _ nil))

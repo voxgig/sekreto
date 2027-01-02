@@ -109,11 +109,13 @@ import Providers
   ( ProviderSpec (..),
     errorcode,
     holdprovider,
+    pathof,
     providerexport,
     specof,
     takeprovider,
   )
-import Foreign.C.String (withCString)
+import qualified GHC.Foreign as Foreign
+import GHC.IO.Encoding (getFileSystemEncoding)
 import System.Directory (canonicalizePath, removeFile, renameFile)
 import System.IO.Unsafe (unsafePerformIO)
 import System.IO (hClose)
@@ -536,8 +538,8 @@ writefile file =
 -- | Read as BINARY, byte for byte: a vault is full of NULs and of bytes
 -- no encoding claims.
 slurp :: String -> IO (Maybe B.ByteString)
-slurp path = do
-  got <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
+slurp file = do
+  got <- try (pathof file >>= B.readFile) :: IO (Either SomeException B.ByteString)
   pure (either (const Nothing) Just got)
 
 -- | Owner-only, because a vault file is the whole store, and EXCLUSIVE
@@ -548,10 +550,13 @@ slurp path = do
 -- @open(2)@ through the C binding rather than @B.writeFile@, because the
 -- standard library has no way to ask for either - and rather than the
 -- @unix@ package's @openFd@, whose arity changed at unix-2.8. See
--- @sekreto_mv_open@ in plugins\/minivault.c.
+-- @sekreto_mv_open@ in plugins\/minivault.c. The path is as 'pathof' gives
+-- it, and is written by the encoding of names: a plain C string would drop
+-- its escapes.
 spill :: String -> B.ByteString -> Bool -> IO ()
 spill path raw exclusive = do
-  fd <- withCString path (\cpath -> c_open cpath (if exclusive then 1 else 0))
+  fs <- getFileSystemEncoding
+  fd <- Foreign.withCString fs path (\cpath -> c_open cpath (if exclusive then 1 else 0))
   if 0 > fd
     then mvfail ("cannot write " ++ path)
     else do
@@ -743,7 +748,9 @@ newvault held passphrase iters = do
 putnew :: String -> VaultFile -> IO ()
 putnew path made = do
   there <- slurp path
-  got <- try (spill path (writefile made) True) :: IO (Either SomeException ())
+  got <-
+    try (pathof path >>= \name -> spill name (writefile made) True) ::
+      IO (Either SomeException ())
   case got of
     Right () -> pure ()
     Left _ ->
@@ -762,13 +769,14 @@ putnew path made = do
 save :: Vault -> VaultFile -> IO ()
 save v made = do
   suffix <- randombytes 8
-  let temp = vfile v ++ "." ++ hex suffix ++ ".tmp"
+  path <- pathof (vfile v)
+  let temp = path ++ "." ++ hex suffix ++ ".tmp"
 
   written <- try (spill temp (writefile made) True) :: IO (Either SomeException ())
   case written of
     Left _ -> mvfail ("cannot write " ++ vfile v)
     Right () -> do
-      moved <- try (renameFile temp (vfile v)) :: IO (Either SomeException ())
+      moved <- try (renameFile temp path) :: IO (Either SomeException ())
       case moved of
         Right () -> pure ()
         Left _ -> do
@@ -963,7 +971,10 @@ vaultlocks = unsafePerformIO (newIORef [])
 
 lockfor :: String -> IO (MVar ())
 lockfor file = do
-  key <- catch (canonicalizePath file) (\err -> let _ = (err :: SomeException) in pure file)
+  key <-
+    catch
+      (pathof file >>= canonicalizePath)
+      (\err -> let _ = (err :: SomeException) in pure file)
 
   fresh <- newMVar ()
   atomicModifyIORef' vaultlocks (step key fresh)

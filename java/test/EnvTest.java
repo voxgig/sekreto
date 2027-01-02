@@ -1,26 +1,33 @@
-// RUN: java -cp build/plugin:build/core:build/test EnvTest
+// RUN: java -cp build/plugin:build/core:build/plugins:build/test EnvTest
 //
-// The environment is read as UTF-8 whatever the locale.
+// The environment is read as UTF-8 whatever the locale, and a path and a
+// child's text are handed over as UTF-8.
 //
 // A JVM's environment is fixed when it starts, so each setting is a child
-// JVM, started through `sh` with variables given as bytes. The child asks
-// an `env` store for each row and prints what came back as code points,
-// and the ones this file expects are written out in it.
+// JVM, started through `sh` with variables given as bytes, in a folder that
+// test/paths.sh made. The child asks a store for each row and prints what
+// came back as code points, and the ones this file expects are written out
+// in it.
 //
 // Run with: make test
 
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Support;
+import com.voxgig.sekreto.plugins.Minivault;
+import com.voxgig.sekreto.plugins.Plugins;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 public final class EnvTest {
 
@@ -100,9 +107,88 @@ public final class EnvTest {
     "", "EQ_TOKEN=a", "API_TOKEN=", "API_TOKEN\u0000", "API_TOKEN\ud800", "=", "API_TOKE",
   };
 
+  // The folder's name, and what each store there answers in every setting.
+  // The folder in `both` is there by its UTF-8 and by its Latin-1 name, and
+  // the one in `latin1` by the latter alone, as a JVM writes it there.
+  static final String NAME = "\u00e9\u2603";
+  static final String[][] PATHS = {
+    {"dotenv", "from-dotenv"},
+    {"relative", "from-dotenv"},
+    {"file", "from-file"},
+    {"prefix", "from-prefix"},
+    {"absent", "weaker"},
+    {"both", "from-utf8"},
+    {"latin1", "weaker"},
+    {"jwt", "read"},
+    {"vault", "fixture-token"},
+    {"made", "from-made"},
+    {"boru", NAME + ":api.token|" + NAME + "|" + NAME},
+    {"secretspec", NAME + "|API_TOKEN|" + NAME},
+  };
+
+  // With a JVM that reads by ASCII there is no way to give a child more.
+  static final String REFUSED = "sekreto: cannot run <dir>/" + NAME + "/%s: the JVM hands over"
+      + " no text past ASCII in this locale (use a UTF-8 one)";
+
+  // A weaker store is behind the one under test, so that a file taken for an
+  // absent one shows.
+  static String answer(Object... pairs) {
+    Map<String, Object> spec = new LinkedHashMap<>();
+    for (int at = 0; at < pairs.length; at += 2) {
+      spec.put((String) pairs[at], pairs[at + 1]);
+    }
+    Map<String, Object> weaker = Map.of(
+        "kind", "memory", "name", "weaker", "values", Map.of("API_TOKEN", "weaker"));
+    return new Sekreto(new Sekreto.Options()
+        .plugins(Plugins.ALL).providers(List.of(spec, weaker))).get("api.token");
+  }
+
+  static String path(String row, String dir) {
+    String there = dir + "/" + NAME;
+    switch (row) {
+      case "dotenv":
+        return answer("kind", "dotenv", "file", there + "/.env");
+      case "relative":
+        return answer("kind", "dotenv", "file", NAME + "/.env");
+      case "file":
+        return answer("kind", "file", "dir", there);
+      case "prefix":
+        return answer("kind", "file", "dir", dir + "/plain", "prefix", NAME + "_");
+      case "absent":
+        return answer("kind", "file", "dir", there + "/none");
+      case "both":
+        return answer("kind", "dotenv", "file", dir + "/\u00e9/.env");
+      case "latin1":
+        return answer("kind", "dotenv", "file", dir + "/\u00e8/.env");
+      case "jwt":
+        try {
+          return answer("kind", "hashicorp", "addr", "http://127.0.0.1:1", "auth",
+              Map.of("method", "kubernetes", "role", "r", "jwtfile", there + "/jwt"));
+        } catch (Sekreto.SekretoError err) {
+          // The file was read, and nothing listens there.
+          return err.getMessage().startsWith("sekreto: cannot reach ") ? "read" : err.getMessage();
+        }
+      case "vault":
+        return answer("kind", "minivault", "file", there + "/vault.skmv",
+            "passphrase", "fixture-master");
+      case "made":
+        String file = there + "/" + NAME + ".skmv";
+        Minivault.createvault(new Minivault.Options()
+            .file(file).passphrase("made").iterations(1000)).set("api.token", "from-made");
+        return answer("kind", "minivault", "file", file, "passphrase", "made");
+      case "boru":
+        return answer("kind", "boru", "command", there + "/boru", "namespace", NAME, "home", there);
+      case "secretspec":
+        return answer("kind", "secretspec", "command", there + "/secretspec", "file", there,
+            "profile", NAME);
+      default:
+        throw new AssertionError(row);
+    }
+  }
+
   // What a child prints: the encoding the JVM took, a line a row, the big
   // value by its counts, and how many odd names the reader answers apart.
-  static void child() {
+  static void child(String dir) {
     StringBuilder out = new StringBuilder();
     out.append("encoding\t").append(System.getProperty("sun.jnu.encoding")).append('\n');
 
@@ -133,6 +219,16 @@ public final class EnvTest {
     }
     out.append("odd\t").append(apart).append('\n');
 
+    for (String[] row : PATHS) {
+      String got;
+      try {
+        got = path(row[0], dir);
+      } catch (RuntimeException err) {
+        got = String.valueOf(err.getMessage()).replace(dir, "<dir>");
+      }
+      out.append(row[0]).append('\t').append(codepoints(got)).append('\n');
+    }
+
     System.out.write(out.toString().getBytes(StandardCharsets.US_ASCII), 0, out.length());
     System.out.flush();
   }
@@ -149,7 +245,8 @@ public final class EnvTest {
   // The script is ASCII: `printf` makes each variable's bytes, so nothing
   // here passes through the parent's own encoding.
   static String script(String setting) {
-    StringBuilder out = new StringBuilder("exec env -i \"PATH=$PATH\"");
+    StringBuilder out = new StringBuilder("dir=$(mktemp -d) && sh \"$4\" make \"$dir\" && ");
+    out.append("cd \"$dir\" && env -i \"PATH=$PATH\"");
     out.append(" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}");
     if (!setting.isEmpty()) {
       out.append(' ').append(setting);
@@ -159,7 +256,8 @@ public final class EnvTest {
           .append(octal(entry[1])).append("')\"");
     }
     out.append(" \"BIG_TOKEN=$(head -c \"$3\" /dev/zero | tr '\\0' x)$(printf '\\303\\251')\"");
-    out.append(" \"$1\" -cp \"$2\" EnvTest child");
+    out.append(" \"$1\" -cp \"$2\" EnvTest child \"$dir\"; ended=$?");
+    out.append("; sh \"$4\" look \"$dir\"; rm -rf \"$dir\"; exit $ended");
     return out.toString();
   }
 
@@ -175,8 +273,10 @@ public final class EnvTest {
   /** A child's lines by label, or null where the system would not start it. */
   static Map<String, String> run(String setting, int bigsize) throws Exception {
     String java = System.getProperty("java.home") + "/bin/java";
-    Process child = new ProcessBuilder("sh", "-c", script(setting), "sh", java,
-        System.getProperty("java.class.path"), String.valueOf(bigsize))
+    String classes = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+        .map(one -> new File(one).getAbsolutePath()).collect(Collectors.joining(File.pathSeparator));
+    Process child = new ProcessBuilder("sh", "-c", script(setting), "sh", java, classes,
+        String.valueOf(bigsize), new File("../test/paths.sh").getAbsolutePath())
         .redirectErrorStream(true).start();
     child.getOutputStream().close();
 
@@ -241,7 +341,21 @@ public final class EnvTest {
     same("big", lines.get("big"), "n=" + (bigsize + 1) + " x=" + bigsize + " last=E9");
     same("odd", lines.get("odd"), "0");
 
-    return String.valueOf(lines.get("encoding"));
+    String encoding = String.valueOf(lines.get("encoding"));
+    for (String[] row : PATHS) {
+      String want = row[1];
+      if (ascii(encoding) && ("boru".equals(row[0]) || "secretspec".equals(row[0]))) {
+        want = String.format(REFUSED, row[0]);
+      }
+      if (!ascii(encoding) && !utf8(encoding) && "latin1".equals(row[0])
+          && lines.containsKey("latin1 there")) {
+        want = "from-latin1";
+      }
+      same(row[0], lines.get(row[0]), codepoints(want));
+    }
+    same("the name of the vault made", lines.get("named"), "yes");
+
+    return encoding;
   }
 
   static boolean utf8(String encoding) {
@@ -270,7 +384,7 @@ public final class EnvTest {
 
   public static void main(String[] args) throws Exception {
     if (0 < args.length && "child".equals(args[0])) {
-      child();
+      child(args[1]);
       return;
     }
 

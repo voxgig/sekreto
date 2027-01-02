@@ -96,6 +96,7 @@ and `src/` links none of it.
 | `Hashicorp.kt` `Boru.kt` `Aws.kt` `Gcpsecrets.kt` `Azuresecrets.kt` `Onepassword.kt` `Doppler.kt` `Infisical.kt` `Secretspec.kt` `Minivault.kt` | the eleven plugin kinds, each a `val` a consumer imports |
 | `Sigv4.kt` | AWS request signing, which travels with `Aws.kt` |
 | `Httpjson.kt` | the shared HTTP-JSON transport and the child-process runner |
+| `Child.kt` | what a child process is given, as UTF-8 |
 | `Plugins.kt` | `Plugins.ALL`, the full set |
 
 | | |
@@ -103,7 +104,7 @@ and `src/` links none of it.
 | `test/SekretoTest.kt` | the conformance suite |
 | `test/PluginsTest.kt` | the plugin seam, which the conformance suite cannot see |
 | `test/MinivaultTest.kt` | the mini vault, and the committed files every port reads |
-| `test/EnvTest.kt` | the environment, read the same in every locale |
+| `test/EnvTest.kt` | the environment, paths, and a child's text, the same in every locale |
 | `test/CoreOnly.kt` | the core, run with `plugins/` off the classpath |
 | `cli/Cli.kt` | the app that needs a secret |
 
@@ -253,6 +254,12 @@ itself, and the core jar does not reach a plugin.
   character past ASCII. Where the locale is not UTF-8, the port takes
   the variable's bytes from `/proc/self/environ` instead. On a system
   without that file, a variable stays as the JVM decoded it.
+- **A path is UTF-8 whatever the locale.** The JVM writes a file's name by
+  the locale, and with none it refuses a name past ASCII. Where the locale
+  is not UTF-8, the port gives it the bytes of the name through a `file:`
+  URI. Where only the name as the JVM writes it is there, that file is read.
+  A child is given UTF-8 too. With no locale the JVM has no way to hand over
+  text past ASCII, so there `boru` and `secretspec` refuse to run one.
 
 ## API
 

@@ -18,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -126,7 +125,7 @@ public final class Builtins {
 
     private Map<String, Object> load() {
       if (null == values) {
-        Path path = Paths.get(file);
+        Path path = Support.pathof(file);
         try {
           values = Sekreto.parsedotenv(
               new String(Files.readAllBytes(path), StandardCharsets.UTF_8));
@@ -204,17 +203,19 @@ public final class Builtins {
 
     @Override
     public String lookup(String name) {
-      Path file = Paths.get(dir, Sekreto.envkey(name, prefix));
+      String key = Sekreto.envkey(name, prefix);
+      String file = dir.isEmpty() ? key : new java.io.File(dir, key).getPath();
+      Path path = Support.pathof(file);
 
       String text;
       try {
-        text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
       } catch (NoSuchFileException err) {
         // An absent file - or an absent directory - means "no secrets
         // here", exactly like a missing .env.
         return null;
       } catch (IOException err) {
-        if (absent(file)) {
+        if (absent(path)) {
           return null;
         }
         throw new SekretoError(

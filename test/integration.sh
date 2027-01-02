@@ -243,6 +243,10 @@ cat >"$WORK/dotenv/.env" <<EOF
 API_TOKEN=$TOKEN
 EOF
 
+# The same file in a folder whose name is past ASCII.
+mkdir -p "$WORK/dotenv/é☃"
+cp "$WORK/dotenv/.env" "$WORK/dotenv/é☃/.env"
+
 # A .env holding the wrong token, to prove a source is really being used.
 cat >"$WORK/wrong/.env" <<EOF
 API_TOKEN=not-the-real-token
@@ -362,6 +366,11 @@ for lang in $LANGS; do
   # 2. The secret in a .env file. Note that API_TOKEN is NOT in the
   #    environment here, so a port that quietly falls back would fail.
   check "$lang" dotenv ok SEKRETO_DOTENV="$WORK/dotenv/.env"
+
+  # 2a. The same under a folder's name past ASCII. No locale is set here, so
+  #     a port that writes a path by the locale does not find the file.
+  LABEL="$lang/dotenv past ASCII" \
+    check "$lang" dotenv ok SEKRETO_DOTENV="$WORK/dotenv/é☃/.env"
 
   # 3. The secret in a HashiCorp vault, over its real KV v2 wire protocol.
   STORE= check "$lang" hashicorp ok \

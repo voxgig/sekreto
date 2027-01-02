@@ -74,8 +74,60 @@ def textof(raw):
     return raw.decode('utf-8', 'replace')
 
 
-def filetext(path):
-    with open(path, 'rb') as handle:
+def systembytes(text):
+    """An argument or a variable of a child as the system is given it: UTF-8
+    whatever the locale, with the byte that Python read as a lone surrogate.
+    Where the system takes no bytes it stays text. Internal, as `_environ`
+    is."""
+    if os.supports_bytes_environ and isinstance(text, str):
+        try:
+            return text.encode('utf-8', 'surrogateescape')
+        except UnicodeError:
+            # Nothing here can have such a name, and Python says so itself.
+            pass
+
+    return text
+
+
+def pathof(text, suffix=''):
+    """The path of the file that `text` names, with `suffix` on its last
+    name. Internal, as `_environ` is.
+
+    A name is UTF-8 whatever the locale. Python writes one by the locale, and
+    so misses the file or refuses the name."""
+    raw = systembytes(text)
+
+    if isinstance(raw, bytes) and not _ownname(text, raw):
+        return raw + suffix.encode('ascii')
+
+    return text + suffix if suffix else text
+
+
+def _ownname(text, raw):
+    """Is a name to be written as Python writes it? It is where that is UTF-8
+    too, and where the file of that name is there and the UTF-8 one is
+    not."""
+    try:
+        own = os.fsencode(text)
+    except UnicodeError:
+        return False
+
+    return own == raw or (_missing(raw) and not _missing(own))
+
+
+def _missing(path):
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+
+    return False
+
+
+def filetext(file):
+    with open(pathof(file), 'rb') as handle:
         return textof(handle.read())
 
 

@@ -1,16 +1,23 @@
-// The environment is read as UTF-8 whatever the locale.
+// The environment is read as UTF-8 whatever the locale, and a path and a
+// child's text are handed over as UTF-8.
 //
 // A JVM's environment is fixed when it starts, so each setting is a child
-// JVM, started through `sh` with variables given as bytes. The child asks
-// an `env` store for each row and prints what came back as code points,
-// and the ones this file expects are written out in it.
+// JVM, started through `sh` with variables given as bytes, in a folder that
+// test/paths.sh made. The child asks a store for each row and prints what
+// came back as code points, and the ones this file expects are written out
+// in it.
 //
 // Run with: make test
 
 @file:JvmName("EnvTest")
 
+import com.voxgig.sekreto.AuthSpec
 import com.voxgig.sekreto.ProviderSpec
 import com.voxgig.sekreto.Providers
+import com.voxgig.sekreto.SekretoError
+import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.VaultOptions
+import com.voxgig.sekreto.plugins.createvault
 import com.voxgig.sekreto.sekreto
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -94,9 +101,85 @@ private fun ask(prefix: String, name: String): String? {
     return sekreto(listOf(spec)).tryget(name)
 }
 
+// The folder's name, and what each store there answers in every setting.
+// The folder in `both` is there by its UTF-8 and by its Latin-1 name, and the
+// one in `latin1` by the latter alone, as a JVM writes it there.
+private const val NAME = "\u00e9\u2603"
+private val PATHS = listOf(
+    "dotenv" to "from-dotenv",
+    "relative" to "from-dotenv",
+    "file" to "from-file",
+    "prefix" to "from-prefix",
+    "absent" to "weaker",
+    "both" to "from-utf8",
+    "latin1" to "weaker",
+    "jwt" to "read",
+    "vault" to "fixture-token",
+    "made" to "from-made",
+    "boru" to "$NAME:api.token|$NAME|$NAME",
+    "secretspec" to "$NAME|API_TOKEN|$NAME",
+)
+
+// With a JVM that reads by ASCII there is no way to give a child more.
+private fun refused(tool: String): String =
+    "sekreto: cannot run <dir>/$NAME/$tool: the JVM hands over no text past ASCII" +
+        " in this locale (use a UTF-8 one)"
+
+// A weaker store is behind the one under test, so that a file taken for an
+// absent one shows.
+private fun answer(spec: ProviderSpec): String {
+    val weaker = ProviderSpec(
+        kind = "memory", name = "weaker", values = mapOf("API_TOKEN" to "weaker"),
+    )
+    return sekreto(listOf(spec, weaker), Plugins.ALL).get("api.token")
+}
+
+private fun path(row: String, dir: String): String {
+    val there = "$dir/$NAME"
+    return when (row) {
+        "dotenv" -> answer(ProviderSpec(kind = "dotenv", file = "$there/.env"))
+        "relative" -> answer(ProviderSpec(kind = "dotenv", file = "$NAME/.env"))
+        "file" -> answer(ProviderSpec(kind = "file", dir = there))
+        "prefix" -> answer(ProviderSpec(kind = "file", dir = "$dir/plain", prefix = "${NAME}_"))
+        "absent" -> answer(ProviderSpec(kind = "file", dir = "$there/none"))
+        "both" -> answer(ProviderSpec(kind = "dotenv", file = "$dir/\u00e9/.env"))
+        "latin1" -> answer(ProviderSpec(kind = "dotenv", file = "$dir/\u00e8/.env"))
+        "jwt" -> try {
+            answer(
+                ProviderSpec(
+                    kind = "hashicorp", addr = "http://127.0.0.1:1",
+                    auth = AuthSpec(method = "kubernetes", role = "r", jwtfile = "$there/jwt"),
+                ),
+            )
+        } catch (err: SekretoError) {
+            // The file was read, and nothing listens there.
+            val said = err.message.toString()
+            if (said.startsWith("sekreto: cannot reach ")) "read" else said
+        }
+        "vault" -> answer(
+            ProviderSpec(
+                kind = "minivault", file = "$there/vault.skmv", passphrase = "fixture-master",
+            ),
+        )
+        "made" -> {
+            val file = "$there/$NAME.skmv"
+            createvault(VaultOptions(file, "made", iterations = 1000)).set("api.token", "from-made")
+            answer(ProviderSpec(kind = "minivault", file = file, passphrase = "made"))
+        }
+        "boru" -> answer(
+            ProviderSpec(kind = "boru", command = "$there/boru", namespace = NAME, home = there),
+        )
+        else -> answer(
+            ProviderSpec(
+                kind = "secretspec", command = "$there/secretspec", file = there, profile = NAME,
+            ),
+        )
+    }
+}
+
 // What a child prints: the encoding the JVM took, a line a row, the big
 // value by its counts, and how many odd names the reader answers apart.
-private fun child() {
+private fun child(dir: String) {
     val out = StringBuilder()
     out.append("encoding\t").append(System.getProperty("sun.jnu.encoding")).append('\n')
 
@@ -122,6 +205,15 @@ private fun child() {
     val apart = ODD.count { Providers.envtext(it) != System.getenv(it) }
     out.append("odd\t$apart\n")
 
+    for ((row, _) in PATHS) {
+        val got = try {
+            path(row, dir)
+        } catch (err: RuntimeException) {
+            err.message.toString().replace(dir, "<dir>")
+        }
+        out.append(row).append('\t').append(codepoints(got)).append('\n')
+    }
+
     System.out.write(out.toString().toByteArray(StandardCharsets.US_ASCII))
     System.out.flush()
 }
@@ -132,7 +224,8 @@ private fun octal(bytes: String): String =
 // The script is ASCII: `printf` makes each variable's bytes, so nothing
 // here passes through the parent's own encoding.
 private fun script(setting: String): String {
-    val out = StringBuilder("exec env -i \"PATH=\$PATH\" \${LOCPATH:+\"LOCPATH=\$LOCPATH\"}")
+    val out = StringBuilder("dir=\$(mktemp -d) && sh \"\$4\" make \"\$dir\" && cd \"\$dir\" && ")
+    out.append("env -i \"PATH=\$PATH\" \${LOCPATH:+\"LOCPATH=\$LOCPATH\"}")
     if (setting.isNotEmpty()) {
         out.append(' ').append(setting)
     }
@@ -140,16 +233,19 @@ private fun script(setting: String): String {
         out.append(" \"\$(printf '" + octal(name) + "=" + octal(value) + "')\"")
     }
     out.append(" \"BIG_TOKEN=\$(head -c \"\$3\" /dev/zero | tr '\\0' x)\$(printf '\\303\\251')\"")
-    out.append(" \"\$1\" -cp \"\$2\" EnvTest child")
+    out.append(" \"\$1\" -cp \"\$2\" EnvTest child \"\$dir\"; ended=\$?")
+    out.append("; sh \"\$4\" look \"\$dir\"; rm -rf \"\$dir\"; exit \$ended")
     return out.toString()
 }
 
 /** A child's lines by label, or null where the system would not start it. */
 private fun run(setting: String, size: Int): Map<String, String>? {
     val java = System.getProperty("java.home") + "/bin/java"
+    val classes = System.getProperty("java.class.path").split(File.pathSeparator)
+        .joinToString(File.pathSeparator) { File(it).absolutePath }
     val child = ProcessBuilder(
-        "sh", "-c", script(setting), "sh", java, System.getProperty("java.class.path"),
-        size.toString(),
+        "sh", "-c", script(setting), "sh", java, classes, size.toString(),
+        File("../test/paths.sh").absolutePath,
     ).redirectErrorStream(true).start()
     child.outputStream.close()
 
@@ -214,7 +310,19 @@ private fun check(setting: String): String {
     same("big", lines["big"], "n=${bigsize + 1} x=$bigsize last=E9")
     same("odd", lines["odd"], "0")
 
-    return lines["encoding"].toString()
+    val encoding = lines["encoding"].toString()
+    for ((row, want) in PATHS) {
+        val expected = when {
+            ascii(encoding) && ("boru" == row || "secretspec" == row) -> refused(row)
+            !ascii(encoding) && !utf8(encoding) && "latin1" == row &&
+                lines.containsKey("latin1 there") -> "from-latin1"
+            else -> want
+        }
+        same(row, lines[row], codepoints(expected))
+    }
+    same("the name of the vault made", lines["named"], "yes")
+
+    return encoding
 }
 
 private fun utf8(encoding: String): Boolean =
@@ -243,7 +351,7 @@ private fun testcase(name: String, setting: String) {
 
 fun main(args: Array<String>) {
     if (args.isNotEmpty() && "child" == args[0]) {
-        child()
+        child(args[1])
         return
     }
 

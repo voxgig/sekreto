@@ -27,7 +27,7 @@ import qualified Json
 import Provider (Refuse, SekretoError (..))
 import Providers (AuthSpec (..), ProviderSpec (..), emptyauth, emptyspec, envtext, trim)
 import Sekreto (Options (..), Sekreto, emptyoptions, get, getfrom, redactall, sekreto)
-import System.Environment (getArgs, lookupEnv)
+import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hSetEncoding, hPutStrLn, stderr, stdout, utf8)
 
@@ -58,19 +58,11 @@ envor name fallback = do
   found <- envtext name
   pure (case found of Just value | not (null value) -> value; _ -> fallback)
 
--- | The same for a variable that goes back to the system, as a path, a
--- program or a child's argument. It is read as the runtime reads it: the
--- runtime writes it back the same way, so its bytes arrive as they were.
-handedor :: String -> String -> IO String
-handedor name fallback = do
-  found <- lookupEnv name
-  pure (case found of Just value | not (null value) -> value; _ -> fallback)
-
 chainfor :: String -> IO [ProviderSpec]
 chainfor source = do
   prefix <- envor "SEKRETO_PREFIX" ""
-  dotenvfile <- handedor "SEKRETO_DOTENV" ".env"
-  filedir <- handedor "SEKRETO_FILEDIR" "/run/secrets"
+  dotenvfile <- envor "SEKRETO_DOTENV" ".env"
+  filedir <- envor "SEKRETO_FILEDIR" "/run/secrets"
 
   let envspec = emptyspec {speckind = "env", specprefix = prefix}
       dotenvspec = emptyspec {speckind = "dotenv", specfile = dotenvfile}
@@ -83,7 +75,7 @@ chainfor source = do
   vaultnamespace <- envor "VAULT_NAMESPACE" ""
   vaultauth <- envor "VAULT_AUTH" ""
   vaultrole <- envor "VAULT_ROLE" ""
-  vaultjwtfile <- handedor "VAULT_JWT_FILE" ""
+  vaultjwtfile <- envor "VAULT_JWT_FILE" ""
   vaultroleid <- envor "VAULT_ROLE_ID" ""
   vaultsecretid <- envor "VAULT_SECRET_ID" ""
 
@@ -109,10 +101,10 @@ chainfor source = do
                       }
           }
 
-  borucommand <- handedor "BORU_COMMAND" "boru"
-  borunamespace <- handedor "BORU_NAMESPACE" ""
+  borucommand <- envor "BORU_COMMAND" "boru"
+  borunamespace <- envor "BORU_NAMESPACE" ""
   boruwirenamespace <- envor "BORU_NAMESPACE" ""
-  boruhome <- handedor "BORU_HOME" ""
+  boruhome <- envor "BORU_HOME" ""
   boruaddr <- envor "BORU_ADDR" ""
   borutoken <- envor "BORU_TOKEN" ""
 
@@ -227,11 +219,11 @@ chainfor source = do
 
   -- SecretSpec's own environment variables where it has them, so a shell
   -- already set up for secretspec needs nothing further.
-  secretspeccommand <- handedor "SECRETSPEC_COMMAND" "secretspec"
-  secretspecfile <- handedor "SECRETSPEC_FILE" ""
-  secretspecprofile <- handedor "SECRETSPEC_PROFILE" ""
-  secretspecbackend <- handedor "SECRETSPEC_PROVIDER" ""
-  secretspecreason <- handedor "SECRETSPEC_REASON" ""
+  secretspeccommand <- envor "SECRETSPEC_COMMAND" "secretspec"
+  secretspecfile <- envor "SECRETSPEC_FILE" ""
+  secretspecprofile <- envor "SECRETSPEC_PROFILE" ""
+  secretspecbackend <- envor "SECRETSPEC_PROVIDER" ""
+  secretspecreason <- envor "SECRETSPEC_REASON" ""
 
   let secretspecspec =
         emptyspec
@@ -245,7 +237,7 @@ chainfor source = do
 
   -- The mini vault, read-only here: the CLI is an app that needs a
   -- secret, and writing one is a separate act with its own API.
-  vaultfilepath <- handedor "SEKRETO_VAULT_FILE" ""
+  vaultfilepath <- envor "SEKRETO_VAULT_FILE" ""
   vaultkeyname <- envor "SEKRETO_VAULT_KEY" ""
   vaultpassphrase <- envor "SEKRETO_VAULT_PASSPHRASE" ""
 

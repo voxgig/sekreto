@@ -27,7 +27,6 @@ import com.voxgig.sekreto.plugins.Httpjson.Answer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import voxgig.plugin.Definition;
@@ -150,7 +149,7 @@ public final class Hashicorp implements Provider {
         String file = textor(
             auth.get("jwtfile"), "/var/run/secrets/kubernetes.io/serviceaccount/token");
         try {
-          jwt = new String(Files.readAllBytes(Paths.get(file)), StandardCharsets.UTF_8).trim();
+          jwt = new String(Files.readAllBytes(Support.pathof(file)), StandardCharsets.UTF_8).trim();
         } catch (IOException err) {
           throw new SekretoError("sekreto: hashicorp: cannot read jwt file " + file);
         }

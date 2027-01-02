@@ -59,10 +59,12 @@ class Boru(
 
         val alias = if (namespace.isNullOrEmpty()) name else "$namespace:$name"
 
-        val builder = ProcessBuilder(command, "vault", "get", "--reveal", alias)
+        val builder = ProcessBuilder(
+            childpath(command, command), "vault", "get", "--reveal", childtext(alias, command),
+        )
 
         if (!home.isNullOrEmpty()) {
-            builder.environment()["BORU_HOME"] = home
+            builder.environment()["BORU_HOME"] = childpath(home, command)
         }
 
         val (out, why, status) = runcmd(builder, command)

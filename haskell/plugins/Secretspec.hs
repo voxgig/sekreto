@@ -15,7 +15,15 @@ import Data.List (isInfixOf)
 import Defs (Definition)
 import Names (envkey)
 import Provider (Provider (..), forced)
-import Providers (ProviderSpec (..), chomp, fail', first, providerplugin)
+import Providers
+  ( ProviderSpec (..),
+    chomp,
+    fail',
+    first,
+    pathof,
+    providerplugin,
+    systemtext,
+  )
 import Subproc (Ran (..), runcmd)
 
 
@@ -34,13 +42,17 @@ secretspecprovider spec =
   Provider
     { lookupsecret = \name -> do
         key <- forced (envkey name (specprefix spec))
+        file <- pathof (specfile spec)
 
         let args =
-              [w | not (null (specfile spec)), w <- ["--file", specfile spec]]
-                ++ ["get", key]
-                ++ [w | not (null (specbackend spec)), w <- ["--provider", specbackend spec]]
-                ++ [w | not (null (specprofile spec)), w <- ["--profile", specprofile spec]]
-                ++ ["--reason", first [specreason spec, "sekreto"]]
+              [w | not (null file), w <- ["--file", file]]
+                ++ map
+                  systemtext
+                  ( ["get", key]
+                      ++ [w | not (null (specbackend spec)), w <- ["--provider", specbackend spec]]
+                      ++ [w | not (null (specprofile spec)), w <- ["--profile", specprofile spec]]
+                      ++ ["--reason", first [specreason spec, "sekreto"]]
+                  )
 
         ran <- runcmd command args []
 

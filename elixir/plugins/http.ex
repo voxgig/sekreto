@@ -398,7 +398,7 @@ defmodule Sekreto.Plugins.Http do
   """
   def roots do
     system = platformroots()
-    system ++ pemcerts(System.get_env("SEKRETO_CA_BUNDLE"))
+    system ++ pemcerts(Sekreto.Providers.envtext("SEKRETO_CA_BUNDLE"))
   end
 
   defp platformroots do

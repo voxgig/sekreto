@@ -149,7 +149,7 @@ vault in `test/fixture/`, including the one this port wrote.
 | `test/voxgig/sekreto/test/main.clj` | the conformance suite |
 | `test/voxgig/sekreto/test/plugins.clj` | the plugin seam, from both sides |
 | `test/voxgig/sekreto/test/minivault.clj` | the mini vault, and the committed files every port reads |
-| `test/voxgig/sekreto/test/env.clj` | the environment, read the same in every locale |
+| `test/voxgig/sekreto/test/env.clj` | the environment, paths, and a child's text, the same in every locale |
 | `cli/sekreto/cli.clj` | the app that needs a secret |
 
 ## Use
@@ -282,6 +282,12 @@ java -cp build/sekreto-cli.jar sekreto.Cli \
   character past ASCII. Where the locale is not UTF-8, the port takes
   the variable's bytes from `/proc/self/environ` instead. On a system
   without that file, a variable stays as the JVM decoded it.
+- **A path is UTF-8 whatever the locale.** The JVM writes a file's name by
+  the locale, and with none it refuses a name past ASCII. Where the locale
+  is not UTF-8, the port gives it the bytes of the name through a `file:`
+  URI. Where only the name as the JVM writes it is there, that file is read.
+  A child is given UTF-8 too. With no locale the JVM has no way to hand over
+  text past ASCII, so there `boru` and `secretspec` refuse to run one.
 
 ## API
 

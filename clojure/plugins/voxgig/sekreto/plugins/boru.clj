@@ -67,10 +67,11 @@
             :else (json/astext (json/dig (:body res) "data" "data" "value")))))
 
       (let [alias (if (core/notempty namespace) (str namespace ":" name) name)
-            builder (proc/command [command "vault" "get" "--reveal" alias])]
+            builder (proc/command [(proc/childpath command command)
+                                   "vault" "get" "--reveal" (proc/childtext alias command)])]
 
         (when (core/notempty home)
-          (.put (.environment builder) "BORU_HOME" home))
+          (.put (.environment builder) "BORU_HOME" (proc/childpath home command)))
 
         (let [ran (proc/runcmd builder command)]
           (cond

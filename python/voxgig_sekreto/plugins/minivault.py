@@ -68,7 +68,7 @@ import threading
 from voxgig_plugin import PluginError
 
 from ..sekreto import SekretoError, checkname, readjson
-from ..providers import ERROR_CODE, PROVIDER_EXPORT, Provider, textof
+from ..providers import ERROR_CODE, PROVIDER_EXPORT, Provider, pathof, textof
 
 MAGIC = b'SKMV'
 FORMAT = 1
@@ -609,7 +609,7 @@ def _spill(path, raw):
 def _putnew(path, made):
     """Writes a vault file that is not there yet, and REFUSES one that is."""
     try:
-        _spill(path, writefile(made))
+        _spill(pathof(path), writefile(made))
     except FileExistsError:
         _fail('vault file already exists: ' + path)
     except OSError as err:
@@ -618,7 +618,7 @@ def _putnew(path, made):
 
 def _readmaybe(path):
     try:
-        with open(path, 'rb') as held:
+        with open(pathof(path), 'rb') as held:
             return held.read()
     except FileNotFoundError:
         return None
@@ -1144,11 +1144,12 @@ class MiniVault:
         directory could put a symlink there and have the next save
         truncate whatever it pointed at.
         """
-        temp = self._file + '.' + _random(8).hex() + '.tmp'
+        path = pathof(self._file)
+        temp = pathof(self._file, '.' + _random(8).hex() + '.tmp')
 
         try:
             _spill(temp, writefile(vault))
-            os.replace(temp, self._file)
+            os.replace(temp, path)
         except OSError as err:
             try:
                 os.unlink(temp)

@@ -626,7 +626,7 @@ fun main(args: Array<String>) {
                 .getMethod("getBUILTINS").invoke(null) as List<*>
             eq(4, builtins.size, "four built-ins, with no plugin jar in reach")
 
-            for (kind in PLUGINS + listOf("Plugins", "Sigv4", "Httpjson")) {
+            for (kind in PLUGINS + listOf("Plugins", "Sigv4", "Httpjson", "Child")) {
                 val name = "com.voxgig.sekreto.plugins." +
                     kind.replaceFirstChar { it.uppercase() } + "Kt"
                 val found = try {

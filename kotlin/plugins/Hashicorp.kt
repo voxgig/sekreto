@@ -7,6 +7,7 @@ import com.voxgig.sekreto.Definition
 import com.voxgig.sekreto.Json
 import com.voxgig.sekreto.Provider
 import com.voxgig.sekreto.Providers.checkaddr
+import com.voxgig.sekreto.Providers.pathof
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.SekretoError
 import com.voxgig.sekreto.providerplugin
@@ -15,7 +16,6 @@ import com.voxgig.sekreto.vaultref
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.nio.file.Paths
 
 /**
  * The version a spec names. None given is 2, as are JavaScript's other
@@ -108,7 +108,7 @@ class Hashicorp(
                         ?: "/var/run/secrets/kubernetes.io/serviceaccount/token"
                     try {
                         String(
-                            Files.readAllBytes(Paths.get(file)),
+                            Files.readAllBytes(pathof(file)),
                             StandardCharsets.UTF_8,
                         ).trim()
                     } catch (err: IOException) {

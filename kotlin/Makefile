@@ -120,8 +120,8 @@ seam: build check-core
 	$(KOTLINC) -cp $(VOXPLUGIN):$(CORE):$(PLUGINS) test/MinivaultTest.kt -d build/mv
 	java -cp build/mv:$(VOXPLUGIN):$(CORE):$(PLUGINS):$(STDLIB) MinivaultTestKt
 	mkdir -p build/env
-	$(KOTLINC) -cp $(VOXPLUGIN):$(CORE) test/EnvTest.kt -d build/env
-	java -cp build/env:$(VOXPLUGIN):$(CORE):$(STDLIB) EnvTest
+	$(KOTLINC) -cp $(VOXPLUGIN):$(CORE):$(PLUGINS) test/EnvTest.kt -d build/env
+	java -cp build/env:$(VOXPLUGIN):$(CORE):$(PLUGINS):$(STDLIB) EnvTest
 
 # THE CORE DOES NOT REACH A PLUGIN, proved of the artifact and not of the
 # source. test/CoreOnly.kt is compiled and run against a classpath that

@@ -96,6 +96,7 @@ of it.
 | `Hashicorp.scala` `Boru.scala` `Aws.scala` `Gcpsecrets.scala` `Azuresecrets.scala` `Onepassword.scala` `Doppler.scala` `Infisical.scala` `Secretspec.scala` `Minivault.scala` | the eleven plugin kinds, each a `val` a consumer imports |
 | `Sigv4.scala` | AWS request signing, which travels with `Aws.scala` |
 | `Httpjson.scala` | the shared HTTP-JSON transport and the child-process runner |
+| `Child.scala` | what a child process is given, as UTF-8 |
 | `Plugins.scala` | `Plugins.ALL`, the full set |
 
 | | |
@@ -103,7 +104,7 @@ of it.
 | `test/SekretoTest.scala` | the conformance suite |
 | `test/PluginsTest.scala` | the plugin seam, which the conformance suite cannot see |
 | `test/MinivaultTest.scala` | the mini vault, and the committed files every port reads |
-| `test/EnvTest.scala` | the environment, read the same in every locale |
+| `test/EnvTest.scala` | the environment, paths, and a child's text, the same in every locale |
 | `test/CoreOnly.scala` | the core, run with `plugins/` off the classpath |
 | `cli/Cli.scala` | the app that needs a secret |
 
@@ -285,6 +286,12 @@ plugin.
   character past ASCII. Where the locale is not UTF-8, the port takes
   the variable's bytes from `/proc/self/environ` instead. On a system
   without that file, a variable stays as the JVM decoded it.
+- **A path is UTF-8 whatever the locale.** The JVM writes a file's name by
+  the locale, and with none it refuses a name past ASCII. Where the locale
+  is not UTF-8, the port gives it the bytes of the name through a `file:`
+  URI. Where only the name as the JVM writes it is there, that file is read.
+  A child is given UTF-8 too. With no locale the JVM has no way to hand over
+  text past ASCII, so there `boru` and `secretspec` refuse to run one.
 
 ## API
 

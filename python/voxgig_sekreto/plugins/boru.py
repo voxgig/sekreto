@@ -6,7 +6,7 @@ import subprocess
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, checkname
-from ..providers import Provider, providerplugin, textof
+from ..providers import Provider, pathof, providerplugin, systembytes, textof
 from .httpjson import fetchjson
 
 
@@ -57,11 +57,11 @@ class BoruProvider(Provider):
 
         env = dict(os.environ)
         if self.home:
-            env['BORU_HOME'] = self.home
+            env['BORU_HOME'] = pathof(self.home)
 
         try:
             run = subprocess.run(
-                [self.command, 'vault', 'get', '--reveal', alias],
+                [pathof(self.command), 'vault', 'get', '--reveal', systembytes(alias)],
                 capture_output=True,
                 env=env,
                 # Not inherited: a CLI that reads stdin - one prompting for a

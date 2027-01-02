@@ -1,13 +1,17 @@
 # RUN: elixir -pa build -pa $PLUGINBUILD test/env_test.exs
 #
-# The environment is read as UTF-8 whatever the locale.
+# The environment is read as UTF-8 whatever the locale, and a path and a
+# child's text are handed over as UTF-8.
 #
 # A VM decides how it reads its environment when it starts, so each
 # setting is a child VM, started through `sh` with variables given as
-# bytes. The child asks an `env` store for each row and prints what came
-# back as code points, and the ones this file expects are written out in
-# it.
+# bytes, in a folder that test/paths.sh made. The child asks a store for
+# each row and prints what came back as code points, and the ones this file
+# expects are written out in it.
 
+alias Sekreto.AuthSpec
+alias Sekreto.Plugins
+alias Sekreto.Plugins.Minivault
 alias Sekreto.ProviderSpec
 alias Sekreto.Providers
 
@@ -101,11 +105,96 @@ defmodule EnvTest do
     err -> "raised " <> inspect(err.__struct__)
   end
 
+  # The folder's name, and what each store there answers in every setting.
+  # The folder in `both` is there by its UTF-8 and by its Latin-1 name, and
+  # the one in `latin1` by the latter alone, as the VM writes no path.
+  @folder "\u00e9\u2603"
+  @paths [
+    {"dotenv", "from-dotenv"},
+    {"relative", "from-dotenv"},
+    {"file", "from-file"},
+    {"prefix", "from-prefix"},
+    {"absent", "weaker"},
+    {"both", "from-utf8"},
+    {"latin1", "weaker"},
+    {"jwt", "read"},
+    {"vault", "fixture-token"},
+    {"made", "from-made"},
+    {"boru", @folder <> ":api.token|" <> @folder <> "|" <> @folder},
+    {"secretspec", @folder <> "|API_TOKEN|" <> @folder}
+  ]
+
+  # A weaker store is behind the one under test, so that a file taken for
+  # an absent one shows.
+  defp store(spec) do
+    weaker = %ProviderSpec{kind: "memory", name: "weaker", values: [{"API_TOKEN", "weaker"}]}
+    Sekreto.get(Sekreto.new([spec, weaker], plugins: Plugins.all()), "api.token")
+  end
+
+  defp path(row, dir) do
+    there = dir <> "/" <> @folder
+
+    case row do
+      "dotenv" ->
+        store(%ProviderSpec{kind: "dotenv", file: there <> "/.env"})
+
+      "relative" ->
+        store(%ProviderSpec{kind: "dotenv", file: @folder <> "/.env"})
+
+      "file" ->
+        store(%ProviderSpec{kind: "file", dir: there})
+
+      "prefix" ->
+        store(%ProviderSpec{kind: "file", dir: dir <> "/plain", prefix: @folder <> "_"})
+
+      "absent" ->
+        store(%ProviderSpec{kind: "file", dir: there <> "/none"})
+
+      "both" ->
+        store(%ProviderSpec{kind: "dotenv", file: dir <> "/\u00e9/.env"})
+
+      "latin1" ->
+        store(%ProviderSpec{kind: "dotenv", file: dir <> "/\u00e8/.env"})
+
+      "jwt" ->
+        login(%AuthSpec{method: "kubernetes", role: "r", jwtfile: there <> "/jwt"})
+
+      "vault" ->
+        file = there <> "/vault.skmv"
+        store(%ProviderSpec{kind: "minivault", file: file, passphrase: "fixture-master"})
+
+      "made" ->
+        file = there <> "/" <> @folder <> ".skmv"
+
+        %{"file" => file, "passphrase" => "made", "iterations" => 1000}
+        |> Minivault.createvault()
+        |> Minivault.set("api.token", "from-made")
+
+        store(%ProviderSpec{kind: "minivault", file: file, passphrase: "made"})
+
+      "boru" ->
+        command = there <> "/boru"
+        store(%ProviderSpec{kind: "boru", command: command, namespace: @folder, home: there})
+
+      "secretspec" ->
+        command = there <> "/secretspec"
+        store(%ProviderSpec{kind: "secretspec", command: command, file: there, profile: @folder})
+    end
+  end
+
+  # The file was read where the message says that nothing listens there.
+  defp login(auth) do
+    store(%ProviderSpec{kind: "hashicorp", addr: "http://127.0.0.1:1", auth: auth})
+  rescue
+    err in Sekreto.Error ->
+      if String.starts_with?(err.message, "sekreto: cannot reach "), do: "read", else: err.message
+  end
+
   @doc """
   What a child prints: how the VM reads its environment, a line a row, the
   big value by its counts, and how many odd names the reader answers apart.
   """
-  def child do
+  def child(dir) do
     got = fn prefix, name ->
       try do
         points(ask(prefix, name))
@@ -142,8 +231,21 @@ defmodule EnvTest do
         answer(&Providers.envtext/1, odd) != answer(&System.get_env/1, odd)
       end)
 
+    paths =
+      Enum.map(@paths, fn {row, _want} ->
+        said =
+          try do
+            points(path(row, dir))
+          rescue
+            err -> "raised " <> inspect(err)
+          end
+
+        row <> "\t" <> said
+      end)
+
     lines =
-      ["encoding\t#{:file.native_name_encoding()}"] ++ rows ++ puts ++ [big, "odd\t#{apart}"]
+      ["encoding\t#{:file.native_name_encoding()}"] ++
+        rows ++ puts ++ [big, "odd\t#{apart}"] ++ paths
 
     :ok = :file.write(:standard_io, Enum.join(lines, "\n") <> "\n")
   end
@@ -167,13 +269,15 @@ defmodule EnvTest do
         " \"$(printf '" <> octal(name) <> "=" <> octal(value) <> "')\""
       end)
 
-    "exec env -i \"PATH=$PATH\" \"HOME=$HOME\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}" <>
+    "dir=$(mktemp -d) && sh \"$8\" make \"$dir\" && cd \"$dir\" && " <>
+      "env -i \"PATH=$PATH\" \"HOME=$HOME\" ${LOCPATH:+\"LOCPATH=$LOCPATH\"}" <>
       if("" == setting, do: "", else: " " <> setting) <>
       " \"ROOTDIR=$1\" \"BINDIR=$2\" EMU=beam PROGNAME=erl" <>
       entries <>
       " \"BIG_TOKEN=$(head -c \"$7\" /dev/zero | tr '\\0' x)$(printf '\\303\\251')\"" <>
       " \"$2/erlexec\" -noshell -elixir_root \"$3\" -pa \"$3/elixir/ebin\"" <>
-      " -pa \"$4\" -pa \"$5\" -s elixir start_cli -extra \"$6\" child"
+      " -pa \"$4\" -pa \"$5\" -s elixir start_cli -extra \"$6\" child \"$dir\"; ended=$?" <>
+      "; sh \"$8\" look \"$dir\"; rm -rf \"$dir\"; exit $ended"
   end
 
   @doc "A child's lines by label, or nil where the system would not start it."
@@ -188,10 +292,11 @@ defmodule EnvTest do
       root,
       System.get_env("BINDIR") || Path.join([root, erts, "bin"]),
       Path.dirname(to_string(:code.lib_dir(:elixir))),
-      Path.dirname(to_string(:code.which(Sekreto))),
-      Path.dirname(to_string(:code.which(Voxgig.Plugin.Host))),
-      __ENV__.file,
-      Integer.to_string(size)
+      Path.expand(Path.dirname(to_string(:code.which(Sekreto)))),
+      Path.expand(Path.dirname(to_string(:code.which(Voxgig.Plugin.Host)))),
+      Path.expand(__ENV__.file),
+      Integer.to_string(size),
+      Path.expand("../../test/paths.sh", Path.dirname(Path.expand(__ENV__.file)))
     ]
 
     {said, status} = System.cmd("sh", words, stderr_to_stdout: true)
@@ -254,12 +359,18 @@ defmodule EnvTest do
     same("big", lines["big"], "n=#{size + 1} x=#{size} last=E9")
     same("odd", lines["odd"], "0")
 
+    for {row, want} <- @paths do
+      same(row, lines[row], points(want))
+    end
+
+    same("the name of the vault made", lines["named"], "yes")
+
     {lines["encoding"], size}
   end
 end
 
-if ["child"] == System.argv() do
-  EnvTest.child()
+with ["child", dir] <- System.argv() do
+  EnvTest.child(dir)
   System.halt(0)
 end
 

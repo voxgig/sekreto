@@ -13,6 +13,8 @@ import static com.voxgig.sekreto.plugins.Httpjson.dig;
 import static com.voxgig.sekreto.plugins.Httpjson.fetchjson;
 import static com.voxgig.sekreto.plugins.Httpjson.headers;
 import static com.voxgig.sekreto.plugins.Httpjson.trimslash;
+import static com.voxgig.sekreto.plugins.Proc.childpath;
+import static com.voxgig.sekreto.plugins.Proc.childtext;
 import static com.voxgig.sekreto.plugins.Proc.runcmd;
 
 import com.voxgig.sekreto.Provider;
@@ -99,10 +101,11 @@ public final class Boru implements Provider {
     String alias = null == namespace || namespace.isEmpty() ? name : namespace + ":" + name;
 
     ProcessBuilder builder =
-        new ProcessBuilder(command, "vault", "get", "--reveal", alias);
+        new ProcessBuilder(
+            childpath(command, command), "vault", "get", "--reveal", childtext(alias, command));
 
     if (null != home && !home.isEmpty()) {
-      builder.environment().put("BORU_HOME", home);
+      builder.environment().put("BORU_HOME", childpath(home, command));
     }
 
     Ran ran = runcmd(builder, command);

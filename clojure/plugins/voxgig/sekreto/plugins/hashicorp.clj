@@ -52,7 +52,7 @@
                                               "/var/run/secrets/kubernetes.io/serviceaccount/token")
                                      jwt (or (core/notempty (:jwt auth))
                                              (core/notempty
-                                              (some-> (providers/readfile (providers/path-of file) "hashicorp") string/trim))
+                                              (some-> (providers/readfile file "hashicorp") string/trim))
                                              (throw (core/sekretoerror
                                                      (str "sekreto: hashicorp: cannot read jwt file "
                                                           file))))]
