@@ -122,6 +122,75 @@ function lifetime(mixed $expires): float
 }
 
 /**
+ * Join a chunked body back together, or null where its chunks do not add up:
+ * a hex size (any `;` extension dropped), CRLF, that many bytes, CRLF, until
+ * a size of zero. The http wrapper's own reader hands over what is left of a
+ * body that broke off as if it were whole.
+ */
+function dechunk(string $raw): ?string
+{
+    $out = '';
+    $at = 0;
+
+    while (false !== ($stop = strpos($raw, "\r\n", $at))) {
+        $digits = trim(explode(';', substr($raw, $at, $stop - $at), 2)[0], " \t");
+
+        // hexdec passes over what is no digit.
+        if (1 !== preg_match('/\A[0-9A-Fa-f]+\z/', $digits)) {
+            return null;
+        }
+
+        $size = hexdec($digits);
+        if (0 === $size) {
+            return $out;
+        }
+
+        // A float where it is past the largest int.
+        if (strlen($raw) - $stop - 4 < $size) {
+            return null;
+        }
+
+        $out .= substr($raw, $stop + 2, $size);
+        $at = $stop + 2 + $size + 2;
+    }
+
+    return null;
+}
+
+/**
+ * The body by the headers that say where it ends, or null where it is not
+ * what they say.
+ *
+ * @param array<int, string> $head
+ */
+function framed(array $head, string $raw): ?string
+{
+    $held = ['content-length' => [], 'transfer-encoding' => []];
+    foreach ($head as $line) {
+        [$name, $value] = explode(':', $line, 2) + [1 => ''];
+        $held[strtolower($name)][] = trim($value, " \t");
+    }
+
+    $lengths = $held['content-length'];
+    $encodings = $held['transfer-encoding'];
+
+    if ([] === $lengths) {
+        $chunked = str_contains(strtolower(implode(',', $encodings)), 'chunked');
+        return $chunked ? dechunk($raw) : $raw;
+    }
+
+    if (
+        1 !== count($lengths) || [] !== $encodings
+        || 1 !== preg_match('/\A[0-9]+\z/', $lengths[0])
+        || strlen($raw) < (float) $lengths[0]
+    ) {
+        return null;
+    }
+
+    return substr($raw, 0, (int) $lengths[0]);
+}
+
+/**
  * One JSON round-trip, returning [status, decoded-json-or-null].
  *
  * A 404 is a normal answer here, not a failure: it means the store does not
@@ -160,6 +229,8 @@ function fetchjson(
         'timeout' => 10,
         'follow_location' => 0,
         'max_redirects' => 0,
+        // Left on, it drops the header that names the chunks.
+        'auto_decode' => false,
     ];
 
     if (null !== $body) {
@@ -195,6 +266,11 @@ function fetchjson(
         throw new SekretoError('sekreto: malformed response from ' . explode('?', $url)[0]);
     }
     $status = (int) $match[1];
+
+    $text = framed($meta['wrapper_data'], $text);
+    if (null === $text) {
+        throw new SekretoError('sekreto: malformed response from ' . explode('?', $url)[0]);
+    }
 
     $parsed = json_decode($text, true);
 

@@ -21,7 +21,7 @@
   (:import [java.io ByteArrayOutputStream IOException]
            [java.net SocketException URI]
            [java.net.http HttpClient HttpClient$Redirect HttpClient$Version
-            HttpRequest HttpRequest$BodyPublishers HttpRequest$Builder
+            HttpHeaders HttpRequest HttpRequest$BodyPublishers HttpRequest$Builder
             HttpResponse HttpResponse$BodyHandlers HttpTimeoutException]
            [java.nio.charset StandardCharsets]
            [java.time Duration]
@@ -89,6 +89,16 @@
                 (instance? SSLException err))
         (core/notempty (.getMessage err)))
       (.getName (class err))))
+
+(defn- framed?
+  "One length of digits alone, and none beside a transfer-encoding. The
+  client takes a sign, and the first of two."
+  [^HttpHeaders headers]
+  (let [lengths (.allValues headers "content-length")]
+    (or (empty? lengths)
+        (and (= 1 (count lengths))
+             (re-matches #"[0-9]+" (first lengths))
+             (empty? (.allValues headers "transfer-encoding"))))))
 
 (defn bare
   "A URL without its query string, for a message that must not leak one."
@@ -181,6 +191,8 @@
          ;; rather than returning a miss - the latter would fall through to
          ;; a weaker store on an attacker's cue.
          text (try
+                (when-not (framed? (.headers ^HttpResponse response))
+                  (throw (core/sekretoerror (str "sekreto: malformed response from " (bare url)))))
                 (let [raw (.readNBytes stream (inc MAXBODY))]
                   (when (< MAXBODY (alength raw))
                     (throw (core/sekretoerror (str "sekreto: oversized response from " (bare url)))))

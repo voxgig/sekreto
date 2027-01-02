@@ -345,6 +345,36 @@ static int statusof(const char *line) {
   return atoi(code);
 }
 
+/* Cut a body to the length that its head, in lower case, names. 0 where the
+ * head names two, or one beside a transfer-encoding, or one that is not
+ * digits alone, or more than has come. */
+static int cutbody(const char *head, size_t *len) {
+  static const char NAME[] = "\ncontent-length:";
+  const char *value = strstr(head, NAME);
+  const char *stop;
+  unsigned long size;
+
+  if (NULL == value) {
+    return 1;
+  }
+
+  value += strlen(NAME);
+  value += strspn(value, " \t");
+  stop = value + strspn(value, "0123456789");
+
+  /* strtoul answers its largest number where the text is past it. */
+  size = strtoul(value, NULL, 10);
+
+  if (stop == value || *len < size || NULL != strstr(stop, NAME) ||
+      NULL != strstr(head, "\ntransfer-encoding:")) {
+    return 0;
+  }
+
+  stop += strspn(stop, " \t");
+  *len = size;
+  return '\0' == *stop || sek_has_prefix(stop, "\r\n");
+}
+
 sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_map *headers,
                  const char *body, sek_response *out) {
   target to;
@@ -488,18 +518,18 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
 
   /* Headers are ASCII; the body is not necessarily, so it stays bytes
    * until every length-counted slice has been taken. */
-  head = sek_strndup(pool, raw.data, (size_t)(split_at - raw.data));
+  head = sek_lowercase(pool, sek_strndup(pool, raw.data, (size_t)(split_at - raw.data)));
 
+  /* A NUL would hide the headers behind it. */
   out->status = statusof(raw.data);
-  if (0 > out->status) {
+  if (0 > out->status || raw.data + strlen(head) != split_at) {
     return sek_fmt(pool, "sekreto: malformed response from %s", bare);
   }
 
   {
     /* transfer-encoding, matched case-insensitively on both halves: a
      * vault answering from a store usually chunks. */
-    char *lowered = sek_lowercase(pool, head);
-    char *line = strstr(lowered, "\ntransfer-encoding:");
+    char *line = strstr(head, "\ntransfer-encoding:");
     if (NULL != line && NULL != strstr(line, "chunked")) {
       const char *stop = strchr(line + 1, '\n');
       char *value = NULL == stop ? sek_strdup(pool, line + 1)
@@ -511,6 +541,10 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   {
     const char *rawbody = split_at + 4;
     size_t bodylen = raw.len - (size_t)(rawbody - raw.data);
+
+    if (!cutbody(head, &bodylen)) {
+      return sek_fmt(pool, "sekreto: malformed response from %s", bare);
+    }
 
     if (chunked) {
       sek_buf joined;

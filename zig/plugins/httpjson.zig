@@ -85,6 +85,7 @@ const Watchdog = struct {
     stream: std.Io.net.Stream,
     io: std.Io,
     done: std.atomic.Value(bool) = .init(false),
+    fired: std.atomic.Value(bool) = .init(false),
 
     const STEP_MS = 50;
 
@@ -100,6 +101,7 @@ const Watchdog = struct {
         // Ends the pending read the way a closed connection does. Errors are
         // ignored: the socket may already have closed under us, which is the
         // case this is racing and the harmless outcome.
+        self.fired.store(true, .release);
         self.stream.shutdown(self.io, .both) catch {};
     }
 };
@@ -448,6 +450,21 @@ fn roundtrip(
     }
     if (' ' != line[12] and '\r' != line[12]) return error.HttpHeadersInvalid;
 
+    // std reads a length with parseInt, which takes a sign and underscores,
+    // and takes two that agree, and one beside a transfer-encoding.
+    var lengths: usize = 0;
+    var encoded = false;
+    var fields = response.head.iterateHeaders();
+    while (fields.next()) |field| {
+        if (std.ascii.eqlIgnoreCase("transfer-encoding", field.name)) encoded = true;
+        if (!std.ascii.eqlIgnoreCase("content-length", field.name)) continue;
+        lengths += 1;
+        for (field.value) |digit| {
+            if (!std.ascii.isDigit(digit)) return error.InvalidContentLength;
+        }
+    }
+    if (1 < lengths or (1 == lengths and encoded)) return error.InvalidContentLength;
+
     var transfer: [1024]u8 = undefined;
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var decompress: std.http.Decompress = undefined;
@@ -478,6 +495,11 @@ fn roundtrip(
             return error.OversizedResponse;
         }
     }
+
+    // std ends a body where the connection ends, whatever its length, and
+    // the watchdog ends the connection.
+    if (watch.fired.load(.acquire)) return error.Timeout;
+    if (.body_remaining_content_length == req.reader.state) return error.HttpBodyTruncated;
 
     return @intFromEnum(response.head.status);
 }

@@ -150,6 +150,15 @@ module VoxgigSekreto
     expires.to_f
   end
 
+  # One length of digits alone, and none beside a transfer-encoding.
+  # Net::HTTP looks for digits anywhere in the first length.
+  def framed?(res)
+    lengths = res.get_fields('content-length')
+    return true if lengths.nil?
+
+    1 == lengths.size && /\A[0-9]+[ \t]*\z/.match?(lengths[0]) && !res.key?('transfer-encoding')
+  end
+
   # One JSON round-trip, returning [status, parsed-json-or-nil]. A 404 is
   # a normal answer here, not an exception: callers decide on status
   # first. Network failure is always an error - an unreachable store is a
@@ -199,11 +208,18 @@ module VoxgigSekreto
                       read_timeout: HTTP_TIMEOUT,
                       write_timeout: HTTP_TIMEOUT,
                       max_retries: 0) do |http|
+        # Left on, a body shorter than its length is handed over.
+        http.ignore_eof = false
+
         # Streamed against HTTP_MAXBODY rather than taking response.body,
         # which buffers whatever arrives. An endless body would otherwise be
         # accumulated in memory until the deadline, which on a loopback or
         # datacentre link is gigabytes.
         http.request(request) do |res|
+          unless framed?(res)
+            raise SekretoError, 'sekreto: malformed response from ' + url.split('?')[0]
+          end
+
           res.read_body do |chunk|
             text << chunk
             if HTTP_MAXBODY < text.bytesize

@@ -165,28 +165,39 @@ function M.request(method, url, headers, body)
   end
 
   local answerheaders = {}
+  local lengths = 0
   for line in head:gmatch('\r\n([^\r\n]+)') do
     local name, value = line:match('^([^:]+):%s*(.*)$')
     if nil ~= name then
-      answerheaders[lowerascii(name)] = value
+      name = lowerascii(name)
+      answerheaders[name] = value
+      lengths = lengths + ('content-length' == name and 1 or 0)
     end
   end
 
-  local encoding = lowerascii(answerheaders['transfer-encoding'] or '')
+  -- An answer cut at the bound is the caller's to refuse, by its size.
+  if M.MAXBODY < #raw then
+    return { status = status, headers = answerheaders, body = '', raw = #raw }
+  end
 
-  if nil ~= encoding:find('chunked', 1, true) then
+  local encoding = answerheaders['transfer-encoding']
+
+  if 0 < lengths then
+    -- `tonumber` takes a sign, a radix and an exponent, and no body holds a
+    -- length of more than fifteen digits.
+    local digits = answerheaders['content-length']:match('^([0-9]+)[ \t]*$')
+    if 1 < lengths or nil ~= encoding or nil == digits then
+      return nil, 'the store answered with a malformed length'
+    end
+    digits = '0' .. digits:gsub('^0+', '')
+    if 16 < #digits or #rest < tonumber(digits) then
+      return nil, 'the store answered with a part of its body'
+    end
+    rest = rest:sub(1, tonumber(digits))
+  elseif nil ~= lowerascii(encoding or ''):find('chunked', 1, true) then
     rest = dechunk(rest)
     if nil == rest then
-      -- An answer cut at the bound is the caller's to refuse, by its size.
-      if M.MAXBODY < #raw then
-        return { status = status, headers = answerheaders, body = '', raw = #raw }
-      end
       return nil, 'the store answered with a malformed chunk'
-    end
-  else
-    local length = tonumber(answerheaders['content-length'] or '')
-    if nil ~= length then
-      rest = rest:sub(1, length)
     end
   end
 

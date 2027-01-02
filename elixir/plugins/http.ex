@@ -492,33 +492,37 @@ defmodule Sekreto.Plugins.Http do
         nil -> false
       end
 
-    length =
-      case List.keyfind(resheaders, "content-length", 0) do
-        {_key, value} ->
-          case Integer.parse(String.trim(value)) do
-            {count, ""} -> count
-            _other -> nil
-          end
-
-        nil ->
-          nil
-      end
-
-    cond do
-      chunked ->
+    case for {"content-length", value} <- resheaders, do: value do
+      [] when chunked ->
         unchunk(url, drain(url, kind, sock, deadline, nil))
 
-      nil != length ->
-        if @maxbody < length do
-          raise Error, message: "sekreto: oversized response from " <> bare(url)
-        end
-
-        drain(url, kind, sock, deadline, length)
-
-      true ->
+      [] ->
         # `Connection: close` was sent, so the server ends the body by
         # ending the connection.
         drain(url, kind, sock, deadline, nil)
+
+      lengths ->
+        coded = List.keymember?(resheaders, "transfer-encoding", 0)
+        size = if 1 == length(lengths) and not coded, do: bodylength(hd(lengths))
+
+        if nil == size do
+          raise Error, message: "sekreto: malformed response from " <> bare(url)
+        end
+
+        if @maxbody < size do
+          raise Error, message: "sekreto: oversized response from " <> bare(url)
+        end
+
+        drain(url, kind, sock, deadline, size)
+    end
+  end
+
+  # Digits and nothing else: `Integer.parse/2` takes a sign. A length of more
+  # than fifteen digits is past the bound.
+  defp bodylength(value) do
+    with [_all, digits] <- Regex.run(~r/\A[ \t]*([0-9]+)[ \t]*\z/, value) do
+      digits = String.trim_leading(digits, "0")
+      if 15 < byte_size(digits), do: @maxbody + 1, else: String.to_integer("0" <> digits)
     end
   end
 

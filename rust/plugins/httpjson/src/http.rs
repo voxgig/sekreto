@@ -319,19 +319,19 @@ fn exchange(
 
     // A server that does not know the body length up front sends it in
     // chunks - which is what a vault answering from a store usually does.
-    let chunked = head
-        .lines()
-        .skip(1)
-        .filter_map(|line| line.split_once(':'))
-        .any(|(name, value)| {
-            name.eq_ignore_ascii_case("transfer-encoding")
-                && value.to_ascii_lowercase().contains("chunked")
-        });
+    let encodings = valuesof(&head, "transfer-encoding");
+    let lengths = valuesof(&head, "content-length");
+    let chunked = encodings
+        .iter()
+        .any(|value| value.to_ascii_lowercase().contains("chunked"));
 
-    let bodybytes = if chunked {
-        dechunk(rawbody).ok_or_else(|| format!("sekreto: malformed chunks from {}", nakedurl(url)))?
-    } else {
-        rawbody.to_vec()
+    let bodybytes = match lengths.as_slice() {
+        [] if chunked => dechunk(rawbody)
+            .ok_or_else(|| format!("sekreto: malformed chunks from {}", nakedurl(url)))?,
+        [] => rawbody.to_vec(),
+        [length] if encodings.is_empty() => sized(rawbody, length)
+            .ok_or_else(|| format!("sekreto: malformed response from {}", nakedurl(url)))?,
+        _ => return Err(format!("sekreto: malformed response from {}", nakedurl(url))),
     };
 
     let body = String::from_utf8_lossy(&bodybytes).to_string();
@@ -351,6 +351,28 @@ fn statusof(line: &str) -> Option<u16> {
     }
 
     code.parse().ok()
+}
+
+fn valuesof<'head>(head: &'head str, name: &str) -> Vec<&'head str> {
+    head.lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(held, _)| held.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value)
+        .collect()
+}
+
+/// The body up to its length, or None where that is not digits alone, or is
+/// more than has come.
+fn sized(raw: &[u8], length: &str) -> Option<Vec<u8>> {
+    let digits = length.trim_matches(|ch| ' ' == ch || '\t' == ch);
+
+    // parse takes a plus sign.
+    if !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    Some(raw.get(..digits.parse().ok()?)?.to_vec())
 }
 
 fn findbytes(hay: &[u8], needle: &[u8]) -> Option<usize> {

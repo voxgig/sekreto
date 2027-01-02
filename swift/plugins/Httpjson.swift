@@ -84,6 +84,7 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
   private let lock = NSLock()
   private var status: Int = 0
+  private var framed = true
   private var data = Data()
   private var oversize = false
   private var failure: Error?
@@ -91,8 +92,8 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   let finished = DispatchSemaphore(value: 0)
 
   /// What the round trip came to, once `finished` has been signalled.
-  var result: (status: Int, data: Data, oversize: Bool, failure: Error?) {
-    return locked { (status, data, oversize, failure) }
+  var result: (status: Int, framed: Bool, data: Data, oversize: Bool, failure: Error?) {
+    return locked { (status, framed, data, oversize, failure) }
   }
 
   private func locked<T>(_ body: () -> T) -> T {
@@ -108,7 +109,10 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     if let http = response as? HTTPURLResponse {
-      locked { status = http.statusCode }
+      locked {
+        status = http.statusCode
+        framed = sized(http.allHeaderFields)
+      }
     }
     completionHandler(.allow)
   }
@@ -141,6 +145,20 @@ final class Roundtrip: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     locked { failure = error }
     finished.signal()
   }
+}
+
+/// One length of digits alone that an Int can hold, and none beside chunks.
+/// The client takes a sign, letters behind the digits, and the last of two,
+/// which it hands over as one text with a comma.
+private func sized(_ head: [AnyHashable: Any]) -> Bool {
+  let fields = head.map { (name: "\($0.key)".lowercased(), value: "\($0.value)".lowercased()) }
+  let lengths = fields.filter { "content-length" == $0.name }
+  guard let length = lengths.first else { return true }
+
+  let digits = length.value.trimmingCharacters(in: .whitespaces)
+  return 1 == lengths.count && nil != Int(digits)
+    && digits.utf8.allSatisfy { (0x30...0x39).contains($0) }
+    && !fields.contains { "transfer-encoding" == $0.name && $0.value.contains("chunked") }
 }
 
 /// How libcurl begins what it says of TLS, or of a host with no route to
@@ -228,6 +246,10 @@ func fetchjson(
 
   if let failure = result.failure {
     throw SekretoError("sekreto: cannot reach \(bare(url)): \(unanswered(failure))")
+  }
+
+  if !result.framed {
+    throw SekretoError("sekreto: malformed response from \(bare(url))")
   }
 
   let text = String(decoding: result.data, as: UTF8.self)

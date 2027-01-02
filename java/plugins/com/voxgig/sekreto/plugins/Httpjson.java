@@ -17,12 +17,14 @@ import java.math.BigInteger;
 import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import javax.net.ssl.SSLException;
 
@@ -125,6 +127,10 @@ public final class Httpjson {
 
     String text;
     try (java.io.InputStream stream = response.body()) {
+      if (!framed(response.headers())) {
+        throw new SekretoError("sekreto: malformed response from " + url.split("\\?")[0]);
+      }
+
       // One byte over the bound is enough to know it was exceeded. An
       // endless body is a store that could not answer, so this raises
       // rather than returning a miss - the latter would fall through to a
@@ -150,6 +156,17 @@ public final class Httpjson {
     }
 
     return new Answer(response.statusCode(), parsed);
+  }
+
+  /**
+   * One length of digits alone, and none beside a transfer-encoding. The
+   * client takes a sign, and the first of two.
+   */
+  private static boolean framed(HttpHeaders headers) {
+    List<String> lengths = headers.allValues("content-length");
+    return lengths.isEmpty()
+        || (1 == lengths.size() && lengths.get(0).matches("[0-9]+")
+            && headers.allValues("transfer-encoding").isEmpty());
   }
 
   /**

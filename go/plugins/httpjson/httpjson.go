@@ -85,6 +85,10 @@ func Call(method string, target string, headers map[string]string, payload strin
 	}
 	defer response.Body.Close()
 
+	if _, named := response.Header["Content-Length"]; named && 0 > response.ContentLength {
+		return 0, nil, sekreto.Fail("sekreto: malformed response from " + SafeURL(target))
+	}
+
 	// LimitReader, not ReadAll: an endless body would otherwise be
 	// accumulated in memory until the deadline, which on a loopback or
 	// datacentre link is gigabytes. One byte over the bound is enough to

@@ -145,13 +145,10 @@ exchange conn target method url headers body = do
         Nothing -> throwIO (SekretoError ("sekreto: no status from " ++ nakedurl url))
         Just code -> pure code
 
-      bodybytes <-
-        if chunkedof head'
-          then case dechunk rawbody of
-            Nothing ->
-              throwIO (SekretoError ("sekreto: malformed response from " ++ nakedurl url))
-            Just joined -> pure joined
-          else pure rawbody
+      bodybytes <- case framed head' rawbody of
+        Nothing ->
+          throwIO (SekretoError ("sekreto: malformed response from " ++ nakedurl url))
+        Just framedbody -> pure framedbody
 
       pure (Response status (utf8decode bodybytes))
   where
@@ -203,15 +200,33 @@ statusof line
     (version, code) = splitAt 9 line
     (digits, rest) = span isDigit code
 
--- | A server that does not know the body length up front sends it in
--- chunks - which is what a vault answering from a store usually does.
-chunkedof :: String -> Bool
-chunkedof head' = any ischunked (drop 1 (headerlines head'))
+-- | The body by the headers that say where it ends, or Nothing where it is
+-- not what they say. A server that does not know the body length up front
+-- sends it in chunks - which is what a vault answering from a store usually
+-- does.
+framed :: String -> B.ByteString -> Maybe B.ByteString
+framed head' rawbody = case (valuesof "content-length", valuesof "transfer-encoding") of
+  ([], encodings)
+    | any (isInfixOf "chunked") encodings -> dechunk rawbody
+    | otherwise -> Just rawbody
+  ([value], []) -> sized value
+  _ -> Nothing
   where
-    ischunked line = case break (':' ==) line of
-      (name, ':' : value) ->
-        "transfer-encoding" == map toLower (trim name) && isInfixOf "chunked" (map toLower value)
-      _ -> False
+    valuesof wanted =
+      [ map toLower (trim value)
+        | line <- drop 1 (headerlines head'),
+          (name, ':' : value) <- [break (':' ==) line],
+          wanted == map toLower (trim name)
+      ]
+
+    -- No body holds a length of more than fifteen digits.
+    sized value
+      | all isDigit value && not (null value) && 15 >= length digits && size <= B.length rawbody =
+          Just (B.take size rawbody)
+      | otherwise = Nothing
+      where
+        digits = dropWhile ('0' ==) value
+        size = read ('0' : digits)
 
 headerlines :: String -> [String]
 headerlines head' = map (takeWhile ('\r' /=)) (splitlines head')

@@ -148,6 +148,13 @@ sub fetchjson {
         fail( 'sekreto: malformed response from ' . $plain );
     }
 
+    # HTTP::Tiny takes a sign, a fraction and letters in a length, and
+    # passes over one beside a transfer-encoding. It hands over two in a list.
+    my ( $length, $encoding ) = @{ $response->{headers} }{qw(content-length transfer-encoding)};
+    if ( defined $length && ( defined $encoding || $length !~ /\A[0-9]+[ \t]*\z/ ) ) {
+        fail( 'sekreto: malformed response from ' . $plain );
+    }
+
     my $parsed = eval { JSON::PP->new->decode( $response->{content} ) };
 
     # A success status promised JSON; a body that does not parse means

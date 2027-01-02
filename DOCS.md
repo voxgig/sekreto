@@ -1072,7 +1072,7 @@ every port:
 | `sekreto: secretspec error: <why>` | the `secretspec` CLI failed for a reason that is not a missing secret |
 | `sekreto: file provider cannot read <file>: <why>` | a secret file that exists but cannot be read |
 | `sekreto: cannot reach <url>: <why>` | the store could not be contacted, or its answer broke off; `<why>` may name the HTTP client's error, and never repeats what the store sent |
-| `sekreto: malformed response from <url>` | a store answered with something that is not HTTP, or 200 with a body that is not JSON |
+| `sekreto: malformed response from <url>` | a store answered with something that is not HTTP, with a body that is not as long as its head says, or 200 with a body that is not JSON |
 | `sekreto: hashicorp: unsupported kv version: <kv>` | a `kv` other than 1 or 2 |
 | `sekreto: minivault: no vault file: <file>` | a vault store whose file is not there, without `create` |
 | `sekreto: minivault: wrong passphrase for key <key>, or a damaged vault` | a key ring that would not unwrap |

@@ -21,6 +21,7 @@ import java.math.BigInteger
 import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -178,6 +179,9 @@ internal fun fetchjson(
     // weaker store on an attacker's cue.
     val text = try {
         response.body().use { stream ->
+            if (!framed(response.headers())) {
+                throw SekretoError("sekreto: malformed response from ${bare(url)}")
+            }
             val raw = stream.readNBytes(MAXBODY + 1)
             if (MAXBODY < raw.size) {
                 throw SekretoError("sekreto: oversized response from ${bare(url)}")
@@ -194,6 +198,17 @@ internal fun fetchjson(
     }
 
     return Answer(response.statusCode(), parsed)
+}
+
+/**
+ * One length of digits alone, and none beside a transfer-encoding. The client
+ * takes a sign, and the first of two.
+ */
+private fun framed(headers: HttpHeaders): Boolean {
+    val lengths = headers.allValues("content-length")
+    return lengths.isEmpty() ||
+        (1 == lengths.size && Regex("[0-9]+").matches(lengths[0]) &&
+            headers.allValues("transfer-encoding").isEmpty())
 }
 
 /**

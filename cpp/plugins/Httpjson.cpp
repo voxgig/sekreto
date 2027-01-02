@@ -313,6 +313,22 @@ int statusof(const std::string& line) {
   return std::atoi(code.c_str());
 }
 
+/// Cut a body to the length its head gives, or answer false where that is not
+/// digits alone, or is more than has come.
+bool cutbody(std::string& body, const std::string& length) {
+  size_t first = length.find_first_not_of(" \t");
+  if (std::string::npos == first) return false;
+  std::string digits = length.substr(first, length.find_last_not_of(" \t") + 1 - first);
+  if (std::string::npos != digits.find_first_not_of("0123456789")) return false;
+
+  // strtoull answers its largest number where the text is past it.
+  unsigned long long size = std::strtoull(digits.c_str(), nullptr, 10);
+  if (body.size() < size) return false;
+
+  body.resize(size);
+  return true;
+}
+
 }  // namespace
 
 std::vector<std::string> pemcerts(const std::string& text) {
@@ -425,6 +441,8 @@ Response httprequest(const std::string& method, const std::string& url,
   // A server that does not know the body length up front sends it in
   // chunks - which is what a vault answering from a store usually does.
   bool chunked = false;
+  bool encoded = false;
+  std::vector<std::string> lengths;
   size_t pos = (std::string::npos == endline) ? head.size() : endline + 2;
 
   while (pos < head.size()) {
@@ -436,13 +454,19 @@ Response httprequest(const std::string& method, const std::string& url,
     if (std::string::npos != colon) {
       std::string name = asciilower(line.substr(0, colon));
       std::string value = asciilower(line.substr(colon + 1));
-      if ("transfer-encoding" == name && std::string::npos != value.find("chunked")) {
-        chunked = true;
+      if ("transfer-encoding" == name) {
+        encoded = true;
+        chunked = chunked || std::string::npos != value.find("chunked");
       }
+      if ("content-length" == name) lengths.push_back(value);
     }
 
     if (std::string::npos == stop) break;
     pos = stop + 2;
+  }
+
+  if (!lengths.empty() && (encoded || 1 != lengths.size() || !cutbody(rawbody, lengths[0]))) {
+    throw SekretoError("sekreto: malformed response from " + bareurl(url));
   }
 
   if (chunked) {

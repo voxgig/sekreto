@@ -16,6 +16,7 @@ import java.io.InputStream
 import java.net.SocketException
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -175,6 +176,8 @@ private[plugins] def fetchjson(
   val stream = response.body()
   val text =
     try
+      if !framed(response.headers()) then
+        throw SekretoError(s"sekreto: malformed response from ${bare(url)}")
       val raw = stream.readNBytes(MAXBODY + 1)
       if MAXBODY < raw.length then
         throw SekretoError(s"sekreto: oversized response from ${bare(url)}")
@@ -189,6 +192,14 @@ private[plugins] def fetchjson(
     throw SekretoError(s"sekreto: malformed response from ${bare(url)}")
 
   Answer(response.statusCode(), parsed)
+
+/** One length of digits alone, and none beside a transfer-encoding. The client
+  * takes a sign, and the first of two.
+  */
+private def framed(headers: HttpHeaders): Boolean =
+  val lengths = headers.allValues("content-length")
+  lengths.isEmpty || (1 == lengths.size && lengths.get(0).matches("[0-9]+")
+    && headers.allValues("transfer-encoding").isEmpty)
 
 /** The client's words where no answer had begun. Behind that they repeat the
   * answer, so the error is named alone. So is one that has no words, as a

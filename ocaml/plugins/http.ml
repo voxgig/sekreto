@@ -264,6 +264,16 @@ let statusof (line : string) : int option =
     Some (int_of_string code)
   | _ -> None
 
+(* The body up to its length, or None where that is not digits alone, or is
+   more than has come. *)
+let sized (raw : string) (length : string) : string option =
+  let digits = trim length in
+  if "" = digits || not (String.for_all (fun ch -> '0' <= ch && ch <= '9') digits) then None
+  else
+    match int_of_string_opt digits with
+    | Some size when size <= String.length raw -> Some (String.sub raw 0 size)
+    | _ -> None
+
 (* One HTTP exchange: any method, a set of headers, an optional body. A
    non-2xx status is answered, not raised: a 404 from a vault means "no such
    secret", which is a miss rather than a failure. *)
@@ -353,25 +363,29 @@ let request (meth : string) (url : string) (headers : (string * string) list)
       | None -> fail ("sekreto: malformed response from " ^ bare url)
     in
 
-    let chunked =
-      List.exists
+    let valuesof name =
+      List.filter_map
         (fun line ->
           match String.index_opt line ':' with
-          | None -> false
-          | Some at ->
-            let name = String.lowercase_ascii (trim (String.sub line 0 at)) in
-            let value = String.lowercase_ascii (String.sub line (at + 1) (String.length line - at - 1)) in
-            "transfer-encoding" = name
-            && None <> findsub value "chunked")
+          | Some at when name = String.lowercase_ascii (trim (String.sub line 0 at)) ->
+            Some (String.lowercase_ascii (String.sub line (at + 1) (String.length line - at - 1)))
+          | _ -> None)
         (match lines with _ :: rest -> rest | [] -> [])
     in
 
+    let framed =
+      match valuesof "content-length", valuesof "transfer-encoding" with
+      | [], encodings when List.exists (fun value -> None <> findsub value "chunked") encodings ->
+        dechunk rawbody
+      | [], _ -> Some rawbody
+      | [ length ], [] -> sized rawbody length
+      | _ -> None
+    in
+
     let text =
-      if chunked then
-        match dechunk rawbody with
-        | Some value -> value
-        | None -> fail ("sekreto: malformed response from " ^ bare url)
-      else rawbody
+      match framed with
+      | Some value -> value
+      | None -> fail ("sekreto: malformed response from " ^ bare url)
     in
 
     { status; body = text }

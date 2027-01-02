@@ -29,6 +29,8 @@ _HTTP_TIMEOUT = 10
 # the application never starting.
 _HTTP_MAXBODY = 8 * 1024 * 1024
 
+_LENGTH = re.compile(r'[ \t]*[0-9]+[ \t]*\Z')
+
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect handler that refuses to follow: a vault API never
@@ -50,17 +52,30 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
+def _framed(response):
+    """Whether the body that was read is the one its head names. http.client
+    takes a sign and underscores in a length, the first of two, and a body
+    that broke off."""
+    lengths = response.headers.get_all('content-length')
+    if lengths is None:
+        return True
+    return (1 == len(lengths)
+            and 'transfer-encoding' not in response.headers
+            and _LENGTH.match(lengths[0]) is not None
+            and 0 == response.length)
+
+
 def _roundtrip(request):
-    """The status and the raw body of one exchange."""
+    """The status of one exchange, its raw body, and whether that is whole."""
     try:
         # No redirects (a followed one carries X-Vault-Token to the target,
         # which checkaddr cannot see) and a bounded wait (an accepted-but-
         # silent endpoint must not hang the caller forever). A 3xx surfaces
         # as an HTTPError below and is treated as a store error.
         with _opener.open(request, timeout=_HTTP_TIMEOUT) as response:
-            return response.status, response.read(_HTTP_MAXBODY + 1)
+            return response.status, response.read(_HTTP_MAXBODY + 1), _framed(response)
     except urllib.error.HTTPError as err:
-        return err.code, err.read(_HTTP_MAXBODY + 1)
+        return err.code, err.read(_HTTP_MAXBODY + 1), _framed(err.fp)
 
 
 def fetchjson(method, url, headers, body=None, refuse=None):
@@ -87,7 +102,7 @@ def fetchjson(method, url, headers, body=None, refuse=None):
             'sekreto: not a valid http(s) address: ' + url.split('?')[0]) from None
 
     try:
-        status, raw = _roundtrip(request)
+        status, raw, whole = _roundtrip(request)
     except OSError as err:
         # A URLError only for what fails while the request is sent: a silent
         # store or a dropped connection raises the system's own error.
@@ -106,6 +121,8 @@ def fetchjson(method, url, headers, body=None, refuse=None):
     # an attacker's cue.
     if _HTTP_MAXBODY < len(raw):
         raise SekretoError('sekreto: oversized response from ' + url.split('?')[0])
+    if not whole:
+        raise SekretoError('sekreto: malformed response from ' + url.split('?')[0])
 
     text = raw.decode('utf8', 'replace')
 

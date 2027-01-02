@@ -9,7 +9,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 
 using Voxgig.Sekreto;
@@ -144,6 +146,12 @@ namespace Voxgig.Sekreto.Plugins
                     request, HttpCompletionOption.ResponseHeadersRead);
                 status = (int)response.StatusCode;
 
+                if (!Framed(response))
+                {
+                    throw new SekretoError(
+                        "sekreto: malformed response from " + url.Split('?')[0]);
+                }
+
                 // Read against MaxBody rather than ReadAsStringAsync, which
                 // buffers whatever arrives: an endless body would otherwise be
                 // accumulated in memory until the deadline, which on a
@@ -182,6 +190,22 @@ namespace Voxgig.Sekreto.Plugins
             }
 
             return (status, parsed);
+        }
+
+        // One length of digits alone that the client can hold, and none beside
+        // a transfer-encoding. It passes over any other, and takes the first of
+        // two.
+        private static bool Framed(HttpResponseMessage response)
+        {
+            if (!response.Content.Headers.NonValidated.TryGetValues(
+                "Content-Length", out HeaderStringValues lengths))
+            {
+                return true;
+            }
+
+            return 1 == lengths.Count && lengths.ToString().All(char.IsAsciiDigit)
+                && null != response.Content.Headers.ContentLength
+                && !response.Headers.NonValidated.Contains("Transfer-Encoding");
         }
 
         // The client's words where no answer had begun. Behind that they

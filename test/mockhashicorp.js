@@ -82,12 +82,18 @@ const NOTSIZE = {
 const SECRET = '{"data":{"data":{"token":"no"}}}'
 
 const GOOD = JSON.stringify({ data: { data: { token: secrets['api.token'] } } })
+const SIZE = Buffer.byteLength(GOOD)
 const HEAD = 'connection: close\r\n'
-const WHOLE = `\r\n${HEAD}content-length: ${Buffer.byteLength(GOOD)}\r\n\r\n${GOOD}`
+const WHOLE = `\r\n${HEAD}content-length: ${SIZE}\r\n\r\n${GOOD}`
+
+function sized(...lengths) {
+  const named = lengths.map((length) => `content-length: ${length}\r\n`).join('')
+  return 'HTTP/1.1 200 OK\r\n' + HEAD + named + '\r\n' + GOOD
+}
 
 const BROKEN = {
   chunkopen: 'HTTP/1.1 200 OK\r\n' + HEAD + 'transfer-encoding: chunked\r\n\r\n' +
-    Buffer.byteLength(GOOD).toString(16) + '\r\n' + GOOD + '0\r\n\r\n',
+    SIZE.toString(16) + '\r\n' + GOOD + '0\r\n\r\n',
   statusnone: GOOD,
   statusletters: 'HTTP/1.1 200abc OK' + WHOLE,
   statusplus: 'HTTP/1.1 +404 OK' + WHOLE,
@@ -97,6 +103,19 @@ const BROKEN = {
   statuswraps32: 'HTTP/1.1 4294967700 OK' + WHOLE,
   statuswraps64: 'HTTP/1.1 18446744073709551816 OK' + WHOLE,
   headeropen: 'HTTP/1.1 200 OK\r\n' + HEAD + GOOD + '\r\n\r\n',
+  lengthcut: sized(SIZE + 1),
+  lengthmiss: 'HTTP/1.1 404 Not Found\r\n' + HEAD + 'content-length: 3\r\n\r\n{}',
+  lengthhex: sized('0x' + SIZE.toString(16)),
+  lengthplus: sized('+' + SIZE),
+  lengthminus: sized(-2),
+  lengthwraps: sized(2n ** 64n + BigInt(SIZE)),
+  lengthexponent: sized('1e400'),
+  lengthlong: sized('9'.repeat(5000)),
+  lengthfirst: sized(SIZE, SIZE + 1),
+  lengthlast: sized(SIZE + 1, SIZE),
+  lengthsame: sized(SIZE, SIZE),
+  lengthchunks: 'HTTP/1.1 200 OK\r\n' + HEAD + 'transfer-encoding: chunked\r\n' +
+    `content-length: ${SIZE}\r\n\r\n` + SIZE.toString(16) + '\r\n' + GOOD + '\r\n0\r\n\r\n',
 }
 
 // The same name split sekreto's `vaultref` performs, so that the mock and

@@ -447,6 +447,29 @@ for lang in $LANGS; do
       VAULT_MOUNT="$mount"
   done
 
+  # 3f. A LENGTH THAT IS NOT THE BODY'S. The body is shorter, for a 404 as
+  #     well, which is then no miss. Or the length has a radix, a sign or an
+  #     exponent, wraps around, is past every integer type, or stands there
+  #     twice. The secret is whole behind most of them, for a port that
+  #     reads to the end. go's client joins two that agree, and it and
+  #     dart's drop one that stands beside chunks, before the port sees them.
+  broken='lengthcut lengthmiss lengthhex lengthplus lengthminus lengthwraps
+    lengthexponent lengthlong lengthfirst lengthlast'
+  case "$lang" in
+    go) ;;
+    dart) broken="$broken lengthsame" ;;
+    *) broken="$broken lengthsame lengthchunks" ;;
+  esac
+
+  for mount in $broken; do
+    WHY="http://127.0.0.1:$VAULT_PORT/v1/$mount/data/api" LIMIT=20 \
+      LABEL="$lang/hashicorp bad length: $mount" \
+      STORE= check "$lang" hashicorp denied \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN" \
+      VAULT_MOUNT="$mount"
+  done
+
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
     STORE= check "$lang" boru ok \
