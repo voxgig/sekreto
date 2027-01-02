@@ -287,6 +287,70 @@ pub fn fetchjson(
     return .{ .ok = .{ .status = status, .body = parsed.value } };
 }
 
+// The body of an answer that comes in chunks. std reads one too, but takes
+// any letter for a digit of a chunk's size, and adds two to the size
+// unchecked, so that a size near 2^64 ends the process.
+const Chunked = struct {
+    in: *std.Io.Reader,
+    left: u64 = 0,
+    state: enum { first, next, done } = .first,
+    err: ?anyerror = null,
+    interface: std.Io.Reader,
+
+    fn init(in: *std.Io.Reader, buffer: []u8) Chunked {
+        return .{ .in = in, .interface = .{
+            .vtable = &.{ .stream = stream },
+            .buffer = buffer,
+            .seek = 0,
+            .end = 0,
+        } };
+    }
+
+    fn stream(
+        interface: *std.Io.Reader,
+        out: *std.Io.Writer,
+        limit: std.Io.Limit,
+    ) std.Io.Reader.StreamError!usize {
+        const body: *Chunked = @alignCast(@fieldParentPtr("interface", interface));
+
+        return body.piece(out, limit) catch |err| {
+            if (.done == body.state) return error.EndOfStream;
+            if (error.WriteFailed == err) return error.WriteFailed;
+            body.err = if (error.EndOfStream == err) error.HttpChunkTruncated else err;
+            return error.ReadFailed;
+        };
+    }
+
+    fn piece(body: *Chunked, out: *std.Io.Writer, limit: std.Io.Limit) !usize {
+        if (0 == body.left) try body.next();
+        if (.done == body.state) return error.EndOfStream;
+
+        const got = try body.in.stream(out, limit.min(.limited64(body.left)));
+        body.left -= got;
+        return got;
+    }
+
+    fn next(body: *Chunked) !void {
+        if (.next == body.state and !std.mem.eql(u8, "\r\n", try body.in.take(2))) {
+            return error.HttpChunkInvalid;
+        }
+
+        const line = try body.in.takeDelimiterInclusive('\n');
+        const size = std.mem.trim(u8, std.mem.sliceTo(line, ';'), " \t\r\n");
+        for (size) |digit| {
+            // parseInt takes a sign and underscores.
+            if (!std.ascii.isHex(digit)) return error.HttpChunkInvalid;
+        }
+        body.left = std.fmt.parseInt(u64, size, 16) catch return error.HttpChunkInvalid;
+        body.state = .next;
+
+        if (0 == body.left) {
+            while (2 < (try body.in.takeDelimiterInclusive('\n')).len) {}
+            body.state = .done;
+        }
+    }
+};
+
 // The request itself. Separated so that every way it can fail collapses
 // into one "cannot reach" message, the way `fetch`'s error union would.
 fn roundtrip(
@@ -369,7 +433,11 @@ fn roundtrip(
 
     // The client advertises gzip and deflate, so a server is entitled to
     // use them; decoding is not optional.
-    const reader = response.readerDecompressing(&transfer, &decompress, &window);
+    var chunked: Chunked = .init(req.reader.in, &transfer);
+    const reader = if (.chunked == response.head.transfer_encoding)
+        decompress.init(&chunked.interface, &window, response.head.content_encoding)
+    else
+        response.readerDecompressing(&transfer, &decompress, &window);
 
     // Bounded, not streamRemaining: an endless body would otherwise be
     // accumulated until the watchdog fires, and a decompressing reader turns
@@ -379,7 +447,8 @@ fn roundtrip(
     while (true) {
         const got = reader.stream(&text.writer, .limited(64 * 1024)) catch |err| switch (err) {
             error.EndOfStream => break,
-            error.ReadFailed => return response.bodyErr().?,
+            // Neither is set where the connection or the decoding failed.
+            error.ReadFailed => return chunked.err orelse (response.bodyErr() orelse err),
             else => |rest| return rest,
         };
 
