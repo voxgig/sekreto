@@ -65,14 +65,17 @@ structure Answer where
   body : Option Json
   deriving Inhabited
 
-/-- A header value with CR and LF removed.
+/-- A header's value as it is sent, without the blanks at its ends. Refused
+where it is not printable ASCII. -/
+private def headervalue (url name value : String) : IO String := do
+  let blank (ch : Char) : Bool := "\t\n\r ".contains ch
+  let sent := ((value.toList.dropWhile blank).reverse.dropWhile blank).reverse
 
-A vault token arrives from configuration and goes out in a header. One
-containing a newline would end the header and start another, which is
-request splitting; the two characters have no legitimate place in any
-value this library sends. -/
-private def headervalue (value : String) : String :=
-  String.mk (value.toList.filter (fun ch => '\r' != ch && '\n' != ch))
+  if !sent.all (fun ch => '\t' == ch || (' ' ≤ ch && ch ≤ '~')) then
+    fail ("sekreto: cannot send the " ++ name ++ " header to " ++ bareurl url ++
+      ": it holds a character that no header can carry")
+
+  return String.mk sent
 
 /-- Extra trust roots, from the one variable every port in this
 repository agrees on. Empty means unset, and an unreadable or unusable
@@ -100,10 +103,11 @@ def fetchjson (method url : String) (headers : Pairs String := [])
 
   let _ ← ofResult (splitaddr (bareurl url))
 
-  let lines := String.intercalate "\n"
-    (headers.map (fun kv => kv.1 ++ ": " ++ headervalue kv.2))
+  let lines ← headers.mapM (fun kv => do
+    return kv.1 ++ ": " ++ (← headervalue url kv.1 kv.2))
 
-  let raw ← curlfetch method url lines (body.getD "") body.isSome (← cabundle)
+  let raw ← curlfetch method url (String.intercalate "\n" lines) (body.getD "") body.isSome
+    (← cabundle)
 
   if 5 > raw.size then
     fail ("sekreto: cannot reach " ++ bareurl url ++ ": no answer")

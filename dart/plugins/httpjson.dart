@@ -291,7 +291,33 @@ Future<Answer> fetchjson(
     throw refused;
   }
   splitaddr(bare(url));
-  return _fetchjson(method, url, headers, body);
+  final sent = headers.map((name, value) => MapEntry(name, headervalue(name, value, url)));
+  return _fetchjson(method, url, sent, body);
+}
+
+/// A header's value as it is sent, without the blanks at its ends. Refused
+/// where it is not printable ASCII: the client's own refusal quotes the value,
+/// and the connection that it opened for the request keeps the process alive.
+///
+/// Internal: the port's own tool sends its token so.
+String headervalue(String name, String value, String url) {
+  const blanks = '\t\n\r ';
+  var from = 0;
+  var upto = value.length;
+  while (from < upto && blanks.contains(value[from])) {
+    from++;
+  }
+  while (from < upto && blanks.contains(value[upto - 1])) {
+    upto--;
+  }
+
+  final sent = value.substring(from, upto);
+  if (sent.codeUnits.any((unit) => 0x09 != unit && (unit < 0x20 || 0x7e < unit))) {
+    throw SekretoError('sekreto: cannot send the $name header to ${bare(url)}: '
+        'it holds a character that no header can carry');
+  }
+
+  return sent;
 }
 
 /// [value] handed to [next] now when it is at hand, else once it arrives: a

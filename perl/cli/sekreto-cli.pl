@@ -269,11 +269,20 @@ sub main {
         return 2;
     }
 
+    my $bearer = eval {
+        Voxgig::Sekreto::Plugins::Httpjson::headervalue(
+            'Authorization', 'Bearer ' . $token, $url );
+    };
+    if ( !defined $bearer ) {
+        print STDERR 'sekreto-cli: ' . "$@" . "\n";
+        return 1;
+    }
+
     my $response = HTTP::Tiny->new( timeout => 10 )->get(
         $url,
         {
             headers => {
-                'Authorization'  => 'Bearer ' . $token,
+                'Authorization'  => $bearer,
                 'X-Sekreto-Lang' => $LANG,
             }
         }

@@ -375,6 +375,26 @@ static int cutbody(const char *head, size_t *len) {
   return '\0' == *stop || sek_has_prefix(stop, "\r\n");
 }
 
+/* A header's value as it is sent, without the blanks at its ends, or NULL
+ * where it is not printable ASCII. */
+static const char *headervalue(sek_pool *pool, const char *value) {
+  static const char BLANKS[] = "\t\n\r ";
+  size_t len;
+  size_t at;
+
+  value += strspn(value, BLANKS);
+  len = strlen(value);
+  while (0 < len && NULL != strchr(BLANKS, value[len - 1])) len--;
+
+  for (at = 0; at < len; at++) {
+    if ('\t' != value[at] && (' ' > value[at] || '~' < value[at])) {
+      return NULL;
+    }
+  }
+
+  return sek_strndup(pool, value, len);
+}
+
 sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_map *headers,
                  const char *body, sek_response *out) {
   target to;
@@ -389,6 +409,7 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   size_t index;
   int chunked = 0;
   const char *bare = sek_bareurl(pool, url);
+  sek_buf lines;
 
   memset(&to, 0, sizeof(to));
   memset(&ch, 0, sizeof(ch));
@@ -399,6 +420,18 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   err = split(pool, url, &to);
   if (NULL != err) {
     return err;
+  }
+
+  sek_buf_init(&lines, pool);
+  for (index = 0; NULL != headers && index < headers->len; index++) {
+    const char *value = headervalue(pool, headers->vals[index]);
+    if (NULL == value) {
+      return sek_fmt(pool,
+                     "sekreto: cannot send the %s header to %s: "
+                     "it holds a character that no header can carry",
+                     headers->keys[index], bare);
+    }
+    sek_buf_addfmt(&lines, "%s: %s\r\n", headers->keys[index], value);
   }
 
   err = dial(pool, &to, url, deadline, &fd);
@@ -447,10 +480,8 @@ sek_err sek_http(sek_pool *pool, const char *method, const char *url, const sek_
   sek_buf_add(&request, "Accept: application/json\r\n");
   sek_buf_add(&request, "Connection: close\r\n");
 
-  if (NULL != headers) {
-    for (index = 0; index < headers->len; index++) {
-      sek_buf_addfmt(&request, "%s: %s\r\n", headers->keys[index], headers->vals[index]);
-    }
+  if (0 < lines.len) {
+    sek_buf_addn(&request, lines.data, lines.len);
   }
 
   if (NULL != body) {

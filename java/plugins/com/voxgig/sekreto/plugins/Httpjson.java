@@ -108,7 +108,7 @@ public final class Httpjson {
 
     if (null != headers) {
       for (Map.Entry<String, String> entry : headers.entrySet()) {
-        builder.header(entry.getKey(), entry.getValue());
+        builder.header(entry.getKey(), headervalue(entry.getKey(), entry.getValue(), url));
       }
     }
 
@@ -156,6 +156,33 @@ public final class Httpjson {
     }
 
     return new Answer(response.statusCode(), parsed);
+  }
+
+  /**
+   * A header's value as it is sent, without the blanks at its ends. Refused
+   * where it is not printable ASCII: the client sends past it as `?`, and its
+   * own refusal quotes the value.
+   *
+   * <p>Internal: the port's own tool sends its token so.
+   */
+  public static String headervalue(String name, String value, String url) {
+    String blanks = "\t\n\r ";
+    int from = 0;
+    int upto = value.length();
+    while (from < upto && 0 <= blanks.indexOf(value.charAt(from))) {
+      from++;
+    }
+    while (from < upto && 0 <= blanks.indexOf(value.charAt(upto - 1))) {
+      upto--;
+    }
+
+    String sent = value.substring(from, upto);
+    if (!sent.chars().allMatch(ch -> '\t' == ch || (' ' <= ch && ch <= '~'))) {
+      throw new SekretoError("sekreto: cannot send the " + name + " header to "
+          + url.split("\\?")[0] + ": it holds a character that no header can carry");
+    }
+
+    return sent;
   }
 
   /**

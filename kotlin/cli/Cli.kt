@@ -36,6 +36,7 @@ import com.voxgig.sekreto.ProviderSpec
 import com.voxgig.sekreto.Providers.envtext
 import com.voxgig.sekreto.Refuse
 import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.headervalue
 import com.voxgig.sekreto.plugins.jsspace
 import com.voxgig.sekreto.sekreto
 import java.net.URI
@@ -243,9 +244,16 @@ private fun run(args: Array<String>): Int {
         return 2
     }
 
+    val bearer = try {
+        headervalue("Authorization", "Bearer $token", url)
+    } catch (err: RuntimeException) {
+        ERR.println("sekreto-cli: ${err.message}")
+        return 1
+    }
+
     val request = HttpRequest.newBuilder()
         .uri(URI.create(url))
-        .header("Authorization", "Bearer $token")
+        .header("Authorization", bearer)
         .header("X-Sekreto-Lang", LANG)
         .GET()
         .build()

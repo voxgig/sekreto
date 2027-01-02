@@ -1058,6 +1058,7 @@ every port:
 | `sekreto: refusing to send a token in plaintext to <addr> (use https)` | a remote plaintext Vault address |
 | `sekreto: not an http(s) address: <addr>` | a Vault address of some other scheme |
 | `sekreto: not a valid http(s) address: <addr>` | an address whose port is not a number from 1 to 65535, or that a URL parser refuses |
+| `sekreto: cannot send the <header> header to <url>: it holds a character that no header can carry` | a token or another header's value that is not printable ASCII, once the blanks at its ends are dropped; nothing was sent |
 | `sekreto: boru vault error: <why>` | boru failed for a reason other than a missing alias |
 | `sekreto: cannot run <command>: <why>` | the boru binary could not be started |
 | `sekreto: boru serve error: <status>: <url>` | boru's wire protocol answered neither 200 nor 404 |

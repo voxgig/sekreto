@@ -113,6 +113,22 @@ local function dechunk(raw)
   end
 end
 
+--- A header's value as it is sent, without the blanks at its ends. Refused
+--- where it is not printable ASCII.
+local function headervalue(name, value, url)
+  -- In two steps: one pattern for both ends is quadratic in a run of blanks.
+  local text = tostring(value)
+  local from = text:find('[^\t\n\r ]')
+  local sent = from and text:sub(from):match('^.*[^\t\n\r ]') or ''
+
+  if sent:find('[^\t -~]') then
+    err.fail('sekreto: cannot send the ' .. name .. ' header to ' .. addr.bare(url) ..
+      ': it holds a character that no header can carry')
+  end
+
+  return sent
+end
+
 --- One HTTP exchange. Returns {status, headers, body}, or nil plus the
 --- reason it could not be made. A non-2xx status is RETURNED, not a
 --- failure: a 404 from a vault means "no such secret".
@@ -129,7 +145,7 @@ function M.request(method, url, headers, body)
   }
 
   for _, pair in ipairs(headers or {}) do
-    lines[#lines + 1] = pair[1] .. ': ' .. pair[2] .. '\r\n'
+    lines[#lines + 1] = pair[1] .. ': ' .. headervalue(pair[1], pair[2], url) .. '\r\n'
   end
 
   if nil ~= body then

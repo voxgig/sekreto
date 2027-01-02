@@ -263,9 +263,27 @@ pub fn fetchjson(
     };
     uri.port = if (place.port == @as(u16, if (secure) 443 else 80)) null else place.port;
 
+    // Without the blanks at its ends a value is printable ASCII, or refused.
+    // std asserts that it holds no line break.
+    const sent = try alloc.alloc(Header, headers.len);
+    defer alloc.free(sent);
+    for (headers, sent) |header, *out| {
+        const value = std.mem.trim(u8, header.value, "\t\n\r ");
+        for (value) |char| {
+            if ('\t' == char or std.ascii.isPrint(char)) continue;
+            return .{ .err = try std.fmt.allocPrint(
+                alloc,
+                "sekreto: cannot send the {s} header to {s}: " ++
+                    "it holds a character that no header can carry",
+                .{ header.name, nakedurl(url) },
+            ) };
+        }
+        out.* = .{ .name = header.name, .value = value };
+    }
+
     var text: std.Io.Writer.Allocating = .init(alloc);
 
-    const status = roundtrip(&client, io, method, uri, headers, body, &text) catch |err| {
+    const status = roundtrip(&client, io, method, uri, sent, body, &text) catch |err| {
         // An endless body has its own message: "cannot reach" would be
         // wrong, since the store was reached and answered - just not with
         // anything this library will hold in memory.

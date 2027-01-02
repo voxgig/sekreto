@@ -154,7 +154,7 @@ internal fun fetchjson(
         )
 
     for ((key, value) in headers) {
-        builder.header(key, value)
+        builder.header(key, headervalue(key, value, url))
     }
 
     // ofInputStream, not ofString: ofString buffers whatever arrives, so
@@ -198,6 +198,22 @@ internal fun fetchjson(
     }
 
     return Answer(response.statusCode(), parsed)
+}
+
+/**
+ * A header's value as it is sent, without the blanks at its ends. Refused
+ * where it is not printable ASCII: the client sends past it as `?`, and its
+ * own refusal quotes the value. The port's own tool sends its token so.
+ */
+internal fun headervalue(name: String, value: String, url: String): String {
+    val sent = value.trim { it in "\t\n\r " }
+    if (!sent.all { '\t' == it || it in ' '..'~' }) {
+        throw SekretoError(
+            "sekreto: cannot send the $name header to ${bare(url)}: " +
+                "it holds a character that no header can carry",
+        )
+    }
+    return sent
 }
 
 /**

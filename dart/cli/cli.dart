@@ -30,7 +30,7 @@ import '../src/json.dart';
 import '../src/sekreto.dart';
 import '../src/spec.dart';
 
-import '../plugins/httpjson.dart' show jsspace;
+import '../plugins/httpjson.dart' show headervalue, jsspace;
 
 // THE FULL SET, IMPORTED AS A VALUE and passed to the constructor below.
 //
@@ -249,6 +249,15 @@ Future<int> run(List<String> args) async {
     return 2;
   }
 
+  final String bearer;
+
+  try {
+    bearer = headervalue('Authorization', 'Bearer $token', url);
+  } catch (err) {
+    stderr.writeln('sekreto-cli: $err');
+    return 1;
+  }
+
   final client = HttpClient();
   client.connectionTimeout = const Duration(seconds: 10);
   client.findProxy = (uri) => 'DIRECT';
@@ -259,7 +268,7 @@ Future<int> run(List<String> args) async {
   try {
     final request = await client.getUrl(Uri.parse(url));
     request.followRedirects = false;
-    request.headers.set('Authorization', 'Bearer $token');
+    request.headers.set('Authorization', bearer);
     request.headers.set('X-Sekreto-Lang', LANG);
 
     final response = await request.close();

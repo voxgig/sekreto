@@ -77,6 +77,23 @@ sub unbase64 {
 }
 
 
+# A header's value as it is sent, without the blanks at its ends. Refused
+# where it is not printable ASCII: HTTP::Tiny's own refusal quotes the value.
+#
+# Internal: the port's own tool sends its token so.
+sub headervalue {
+    my ( $name, $value, $url ) = @_;
+
+    my ($sent) = ( defined $value ? $value : q{} ) =~ /\A[\t\n\r ]*+(.*[^\t\n\r ])?/s;
+    $sent = q{} if !defined $sent;
+    return $sent if $sent !~ /[^\t -~]/;
+
+    ( my $plain = $url ) =~ s/\?.*//s;
+    fail( 'sekreto: cannot send the ' . $name . ' header to ' . $plain
+          . ': it holds a character that no header can carry' );
+}
+
+
 # HTTP::Tiny's failures have a text and no type, and where an answer had
 # begun the text repeats it. This is how the others begin.
 my $UNANSWERED = qr{\A(?:
@@ -101,7 +118,12 @@ sub fetchjson {
     ( my $plain = $url ) =~ s/\?.*//s;
     Voxgig::Sekreto::Addr::splitaddr($plain);
 
-    my $options = { headers => $headers || {} };
+    my %sent;
+    for my $name ( sort keys %{ $headers || {} } ) {
+        $sent{$name} = headervalue( $name, $headers->{$name}, $plain );
+    }
+
+    my $options = { headers => \%sent };
     $options->{content} = $body if defined $body;
 
     # HTTP::Tiny warns with the text of a length or a size that is no number.

@@ -274,12 +274,27 @@ let sized (raw : string) (length : string) : string option =
     | Some size when size <= String.length raw -> Some (String.sub raw 0 size)
     | _ -> None
 
+(* A header's value as it is sent, without the blanks at its ends. Refused
+   where it is not printable ASCII. *)
+let headervalue (url : string) (name : string) (value : string) : string =
+  let blank ch = '\t' = ch || '\n' = ch || '\r' = ch || ' ' = ch in
+  let rec first at = if at < String.length value && blank value.[at] then first (at + 1) else at in
+  let from = first 0 in
+  let rec last at = if from < at && blank value.[at - 1] then last (at - 1) else at in
+  let sent = String.sub value from (last (String.length value) - from) in
+  if String.for_all (fun ch -> '\t' = ch || (' ' <= ch && ch <= '~')) sent then sent
+  else
+    fail
+      ("sekreto: cannot send the " ^ name ^ " header to " ^ bare url
+     ^ ": it holds a character that no header can carry")
+
 (* One HTTP exchange: any method, a set of headers, an optional body. A
    non-2xx status is answered, not raised: a 404 from a vault means "no such
    secret", which is a miss rather than a failure. *)
 let request (meth : string) (url : string) (headers : (string * string) list)
     (body : string option) : response =
   let target = split url in
+  let headers = List.map (fun (name, value) -> (name, headervalue url name value)) headers in
   let fd = connect target url in
 
   let chan =

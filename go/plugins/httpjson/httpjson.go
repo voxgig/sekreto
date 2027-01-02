@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,6 +35,21 @@ const maxbody = 8 * 1024 * 1024
 
 func SafeURL(target string) string {
 	return strings.SplitN(target, "?", 2)[0]
+}
+
+// HeaderValue takes the blanks off both ends of a header's value, and refuses
+// one that is not printable ASCII. INTERNAL: exported for the port's own tool.
+func HeaderValue(name string, value string, target string) (string, error) {
+	sent := strings.Trim(value, "\t\n\r ")
+
+	for _, char := range []byte(sent) {
+		if '\t' != char && (' ' > char || '~' < char) {
+			return "", sekreto.Fail("sekreto: cannot send the " + name + " header to " +
+				SafeURL(target) + ": it holds a character that no header can carry")
+		}
+	}
+
+	return sent, nil
 }
 
 // Call makes one JSON round-trip, returning the status and decoded
@@ -62,8 +78,18 @@ func Call(method string, target string, headers map[string]string, payload strin
 		return 0, nil, sekreto.Fail("sekreto: bad url: " + SafeURL(target))
 	}
 
-	for key, value := range headers {
-		request.Header.Set(key, value)
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		value, err := HeaderValue(name, headers[name], target)
+		if nil != err {
+			return 0, nil, err
+		}
+		request.Header.Set(name, value)
 	}
 
 	var begun atomic.Bool

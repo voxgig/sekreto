@@ -3,6 +3,7 @@ import { Sekreto } from '../src'
 import type { ProviderSpec, Refuse } from '../src'
 
 import { allplugins } from '../plugins'
+import { headervalue } from '../plugins/httpjson'
 
 function chainfor(source: string): ProviderSpec[] {
   const env = process.env
@@ -188,8 +189,16 @@ async function main(): Promise<number> {
     return 2
   }
 
+  let bearer: string
+  try {
+    bearer = headervalue('Authorization', 'Bearer ' + token, url)
+  } catch (err: any) {
+    console.error('sekreto-cli: ' + err.message)
+    return 1
+  }
+
   const res = await fetch(url, {
-    headers: { authorization: 'Bearer ' + token, 'x-sekreto-lang': 'typescript' },
+    headers: { Authorization: bearer, 'x-sekreto-lang': 'typescript' },
   })
   const body: any = await res.json()
 

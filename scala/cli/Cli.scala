@@ -39,6 +39,7 @@ import com.voxgig.sekreto.sekreto as makesekreto
 // reach every source names the set and hands it over. The import alone
 // would not do it: loading is the list, never the import.
 import com.voxgig.sekreto.plugins.Plugins
+import com.voxgig.sekreto.plugins.headervalue
 import com.voxgig.sekreto.plugins.jsspace
 
 object Cli:
@@ -251,10 +252,17 @@ object Cli:
           ERR.println(s"sekreto-cli: ${err.getMessage}")
           return 2
 
+    val bearer =
+      try headervalue("Authorization", s"Bearer $token", url)
+      catch
+        case NonFatal(err) =>
+          ERR.println(s"sekreto-cli: ${err.getMessage}")
+          return 1
+
     val request = HttpRequest
       .newBuilder()
       .uri(URI.create(url))
-      .header("Authorization", s"Bearer $token")
+      .header("Authorization", bearer)
       .header("X-Sekreto-Lang", LANG)
       .GET()
       .build()

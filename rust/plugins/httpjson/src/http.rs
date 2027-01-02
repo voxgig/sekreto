@@ -209,6 +209,10 @@ pub fn request(
     body: Option<&str>,
 ) -> Result<Response, String> {
     let target = split(url)?;
+    let sent = headers
+        .iter()
+        .map(|(name, value)| Ok((*name, headervalue(name, value, url)?)))
+        .collect::<Result<Vec<_>, String>>()?;
 
     let mut stream = connect(&target.host, target.port, url)?;
 
@@ -239,13 +243,29 @@ pub fn request(
             &mut StreamOwned::new(connection, stream),
             method,
             &target,
-            headers,
+            &sent,
             body,
             url,
         );
     }
 
-    exchange(&mut stream, method, &target, headers, body, url)
+    exchange(&mut stream, method, &target, &sent, body, url)
+}
+
+/// A header's value as it is sent, without the blanks at its ends, or an
+/// error where it is not printable ASCII.
+fn headervalue<'sent>(name: &str, value: &'sent str, url: &str) -> Result<&'sent str, String> {
+    let sent = value.trim_matches(|ch| matches!(ch, '\t' | '\n' | '\r' | ' '));
+
+    if sent.bytes().all(|byte| matches!(byte, b'\t' | b' '..=b'~')) {
+        return Ok(sent);
+    }
+
+    Err(format!(
+        "sekreto: cannot send the {} header to {}: it holds a character that no header can carry",
+        name,
+        nakedurl(url)
+    ))
 }
 
 fn exchange(

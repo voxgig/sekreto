@@ -25,7 +25,7 @@ import Bytes (utf8decode, utf8encode)
 import Control.Exception (finally, throwIO)
 import qualified Data.ByteString as B
 import Data.Char (chr, isDigit, isSpace, toLower)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (dropWhileEnd, isInfixOf, isPrefixOf)
 import Numeric (readHex)
 import Provider (SekretoError (..))
 import Providers (splitaddr)
@@ -98,6 +98,7 @@ split url = do
 request :: String -> String -> [(String, String)] -> Maybe String -> IO Response
 request method url headers body = do
   target <- split url
+  sent <- mapM (\(name, value) -> (,) name <$> headervalue url name value) headers
 
   -- A build with no TLS backend must say so loudly. Reaching a plaintext
   -- loopback mock and silently reaching nowhere over https is the one
@@ -111,7 +112,23 @@ request method url headers body = do
 
   case opened of
     Left why -> unreachable url why
-    Right conn -> exchange conn target method url headers body `finally` connclose conn
+    Right conn -> exchange conn target method url sent body `finally` connclose conn
+
+-- | A header's value as it is sent, without the blanks at its ends. Refused
+-- where it is not printable ASCII.
+headervalue :: String -> String -> String -> IO String
+headervalue url name value
+  | all (\ch -> '\t' == ch || (' ' <= ch && ch <= '~')) sent = pure sent
+  | otherwise =
+      throwIO
+        ( SekretoError
+            ( "sekreto: cannot send the " ++ name ++ " header to " ++ nakedurl url
+                ++ ": it holds a character that no header can carry"
+            )
+        )
+  where
+    sent = dropWhileEnd blank (dropWhile blank value)
+    blank ch = ch `elem` "\t\n\r "
 
 unreachable :: String -> String -> IO a
 unreachable url why =

@@ -246,6 +246,9 @@ port_ready() {
 #
 # LIMIT, when set, is how many seconds the run may take, on a machine that
 # has `timeout`: a port that never ends then fails its check.
+#
+# HIDE, when set, is a second text that the output may not hold, such as
+# the token that a store takes.
 check() {
   local lang=$1 source=$2 expect=$3
   shift 3
@@ -293,7 +296,7 @@ check() {
   # Printing the secret is a failure whatever else the run did. Checked
   # before the outcome, so neither branch can forget it.
   local leaked=0
-  if printf '%s\n%s\n' "$out" "$err" | grep -qF "$TOKEN"; then
+  if printf '%s\n%s\n' "$out" "$err" | grep -qF -e "$TOKEN" ${HIDE:+-e "$HIDE"}; then
     leaked=1
   fi
 

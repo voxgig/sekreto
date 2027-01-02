@@ -191,6 +191,34 @@ function framed(array $head, string $raw): ?string
 }
 
 /**
+ * The headers as they are sent, a value without the blanks at its ends.
+ * Refused where one is not printable ASCII. They come as a list, since the
+ * trace of an error shows how a text argument starts, and a list as `Array`.
+ *
+ * @param array<int, string> $headers
+ * @return array<int, string>
+ */
+function sendable(array $headers, string $url): array
+{
+    $sent = [];
+    foreach ($headers as $line) {
+        [$name, $value] = explode(':', $line, 2);
+        $value = trim($value, "\t\n\r ");
+
+        if (1 === preg_match('/[^\t -~]/', $value)) {
+            throw new SekretoError(
+                'sekreto: cannot send the ' . $name . ' header to ' . explode('?', $url)[0]
+                . ': it holds a character that no header can carry'
+            );
+        }
+
+        $sent[] = $name . ': ' . $value;
+    }
+
+    return $sent;
+}
+
+/**
  * One JSON round-trip, returning [status, decoded-json-or-null].
  *
  * A 404 is a normal answer here, not a failure: it means the store does not
@@ -223,7 +251,7 @@ function fetchjson(
 
     $options = [
         'method' => $method,
-        'header' => implode("\r\n", $headers),
+        'header' => implode("\r\n", sendable($headers, $url)),
         // Read the body of an error response rather than throwing it away.
         'ignore_errors' => true,
         'timeout' => 10,

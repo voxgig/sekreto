@@ -470,6 +470,43 @@ for lang in $LANGS; do
       VAULT_MOUNT="$mount"
   done
 
+  # 3g. A TOKEN THAT NO HEADER CAN CARRY. A line break in one writes a
+  #     header of its own where a port sends the value as it is, and a
+  #     character past ASCII arrives as another one. Each is refused before
+  #     anything is sent, and the error holds no part of the value. The
+  #     token may come from a store as well, in the answer to a login.
+  for odd in 'line break' accent snowman; do
+    case "$odd" in
+    'line break') behind=$'\r\nX-Injected: yes' ;;
+    accent) behind=$'\xc3\xa9' ;;
+    snowman) behind=$'\xe2\x98\x83' ;;
+    esac
+
+    WHY="cannot send the X-Vault-Token header to http://127.0.0.1:$VAULT_PORT/v1/secret/data/api" \
+      LABEL="$lang/hashicorp token: $odd" HIDE="$VAULT_TOKEN" LIMIT=20 \
+      STORE= check "$lang" hashicorp deny \
+      VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+      VAULT_TOKEN="$VAULT_TOKEN$behind"
+  done
+
+  WHY="cannot send the X-Vault-Token header to http://127.0.0.1:$VAULT_PORT/v1/secret/data/api" \
+    LABEL="$lang/hashicorp login token: line break" HIDE="$VAULT_TOKEN" LIMIT=20 \
+    STORE= check "$lang" hashicorp deny \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_AUTH=approle \
+    VAULT_ROLE_ID=linebreak \
+    VAULT_SECRET_ID="$APPROLE_SECRET"
+
+  #     A line end behind the token is no part of it.
+  LABEL="$lang/hashicorp token: line end" STORE= check "$lang" hashicorp ok \
+    VAULT_ADDR="http://127.0.0.1:$VAULT_PORT" \
+    VAULT_TOKEN="$VAULT_TOKEN"$'\n'
+
+  #     The tool's own request holds to the same rule.
+  WHY="cannot send the Authorization header to $API_URL" LIMIT=20 \
+    LABEL="$lang/env secret: line break" STORE= check "$lang" env deny \
+    API_TOKEN="$TOKEN"$'\r\nX-Injected: yes'
+
   # 4. The secret in a real boru vault, read through the boru CLI.
   if [ -n "$BORU" ]; then
     STORE= check "$lang" boru ok \

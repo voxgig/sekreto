@@ -38,7 +38,7 @@ from voxgig_sekreto.providers import _environ  # noqa: E402
 # on the command line, so it is the one consumer that legitimately wants
 # all eleven plugins; an app passes the one or two it configures.
 from voxgig_sekreto.plugins import ALL  # noqa: E402
-from voxgig_sekreto.plugins.httpjson import JSSPACE  # noqa: E402
+from voxgig_sekreto.plugins.httpjson import JSSPACE, headervalue  # noqa: E402
 
 LANG = 'python'
 
@@ -237,9 +237,15 @@ def main():
         print('sekreto-cli: ' + str(err), file=sys.stderr)
         return 2
 
+    try:
+        bearer = headervalue('Authorization', 'Bearer ' + token, url)
+    except Exception as err:
+        print('sekreto-cli: ' + str(err), file=sys.stderr)
+        return 1
+
     request = urllib.request.Request(
         url,
-        headers={'Authorization': 'Bearer ' + token, 'X-Sekreto-Lang': LANG},
+        headers={'Authorization': bearer, 'X-Sekreto-Lang': LANG},
         method='GET',
     )
 

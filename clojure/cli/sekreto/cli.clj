@@ -215,13 +215,22 @@
                   (sekreto/getfrom secrets store "api.token"))
                 (catch Exception err
                   (binding [*out* *err*] (println (str "sekreto-cli: " (ex-message err))))
-                  ::failed))]
+                  ::failed))
 
-    (if (= ::failed token)
-      2
+        bearer (if (= ::failed token)
+                 ::failed
+                 (try
+                   (httpjson/headervalue "Authorization" (str "Bearer " token) url)
+                   (catch Exception err
+                     (binding [*out* *err*] (println (str "sekreto-cli: " (ex-message err))))
+                     ::refused)))]
+
+    (case bearer
+      ::failed 2
+      ::refused 1
       (let [request (-> (HttpRequest/newBuilder)
                         (.uri (URI/create url))
-                        (.header "Authorization" (str "Bearer " token))
+                        (.header "Authorization" bearer)
                         (.header "X-Sekreto-Lang" LANG)
                         (.GET)
                         (.build))

@@ -128,12 +128,14 @@ namespace Voxgig.Sekreto.Plugins
             {
                 foreach (var entry in headers)
                 {
+                    string sent = HeaderValue(entry.Key, entry.Value, url);
+
                     // Content headers (content-type) live on the content, not
                     // the request; try the request first and fall through.
-                    if (!request.Headers.TryAddWithoutValidation(entry.Key, entry.Value)
+                    if (!request.Headers.TryAddWithoutValidation(entry.Key, sent)
                         && null != request.Content)
                     {
-                        request.Content.Headers.TryAddWithoutValidation(entry.Key, entry.Value);
+                        request.Content.Headers.TryAddWithoutValidation(entry.Key, sent);
                     }
                 }
             }
@@ -190,6 +192,23 @@ namespace Voxgig.Sekreto.Plugins
             }
 
             return (status, parsed);
+        }
+
+        // A header's value as it is sent, without the blanks at its ends.
+        // Refused where it is not printable ASCII: the client writes a line
+        // break as it is. The port's own tool sends its token so.
+        internal static string HeaderValue(string name, string value, string url)
+        {
+            string sent = (value ?? "").Trim('\t', '\n', '\r', ' ');
+
+            if (sent.Any(ch => '\t' != ch && (' ' > ch || '~' < ch)))
+            {
+                throw new SekretoError(
+                    "sekreto: cannot send the " + name + " header to " + url.Split('?')[0]
+                    + ": it holds a character that no header can carry");
+            }
+
+            return sent;
         }
 
         // One length of digits alone that the client can hold, and none beside

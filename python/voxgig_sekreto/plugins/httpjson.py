@@ -52,6 +52,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
+def headervalue(name, value, url):
+    """A header's value as it is sent, without the blanks at its ends. Refused
+    where it is not printable ASCII: http.client sends past it as Latin-1, and
+    its own refusal quotes the value.
+
+    Internal: the port's own tool sends its token so."""
+    text = value.decode('latin-1') if isinstance(value, bytes) else str(value)
+    sent = text.strip('\t\n\r ')
+    if re.search(r'[^\t -~]', sent):
+        raise SekretoError(
+            'sekreto: cannot send the ' + name + ' header to ' + url.split('?')[0]
+            + ': it holds a character that no header can carry')
+    return sent
+
+
 def _framed(response):
     """Whether the body that was read is the one its head names. http.client
     takes a sign and underscores in a length, the first of two, and a body
@@ -96,10 +111,13 @@ def fetchjson(method, url, headers, body=None, refuse=None):
 
     data = None if body is None else body.encode('utf8')
     try:
-        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        request = urllib.request.Request(url, data=data, method=method)
     except ValueError:
         raise SekretoError(
             'sekreto: not a valid http(s) address: ' + url.split('?')[0]) from None
+
+    for name, value in headers.items():
+        request.add_header(name, headervalue(name, value, url))
 
     try:
         status, raw, whole = _roundtrip(request)

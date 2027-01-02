@@ -236,7 +236,9 @@ defmodule Sekreto.Plugins.Http do
       "\r\n",
       "Accept: application/json\r\n",
       "Connection: close\r\n",
-      Enum.map(headers, fn {key, value} -> [key, ": ", value, "\r\n"] end),
+      Enum.map(headers, fn {key, value} ->
+        [key, ": ", headervalue(key, to_string(value), url), "\r\n"]
+      end),
       if(nil == body, do: [], else: ["Content-Length: ", Integer.to_string(byte_size(body)), "\r\n"]),
       "\r\n",
       body || ""
@@ -254,6 +256,38 @@ defmodule Sekreto.Plugins.Http do
   end
 
   # ------------------------------------------------------------- the wire
+
+  defguardp blank(char) when char in [?\t, ?\n, ?\r, ?\s]
+
+  # A header's value as it is sent, without the blanks at its ends. Refused
+  # where it is not printable ASCII.
+  defp headervalue(key, <<char, rest::binary>>, url) when blank(char),
+    do: headervalue(key, rest, url)
+
+  defp headervalue(key, value, url) do
+    sent = binary_part(value, 0, solid(value, byte_size(value)))
+
+    if not printable?(sent) do
+      raise Error,
+        message:
+          "sekreto: cannot send the #{key} header to #{bare(url)}: " <>
+            "it holds a character that no header can carry"
+    end
+
+    sent
+  end
+
+  # How much of the value stands before the blanks at its end.
+  defp solid(_value, 0), do: 0
+
+  defp solid(value, size) do
+    if blank(:binary.at(value, size - 1)), do: solid(value, size - 1), else: size
+  end
+
+  defp printable?(<<char, rest::binary>>) when char in ?\s..?~ or ?\t == char,
+    do: printable?(rest)
+
+  defp printable?(rest), do: "" == rest
 
   defp now, do: System.monotonic_time(:millisecond)
 

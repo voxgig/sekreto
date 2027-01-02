@@ -28,6 +28,7 @@ const { Sekreto } = require('../src')
 // kind`, caught by the integration suite while `make test` stayed green.
 // Handing the list to the constructor is what makes that impossible.
 const { allplugins } = require('../plugins')
+const { headervalue } = require('../plugins/httpjson')
 
 const LANG = 'javascript'
 
@@ -214,8 +215,16 @@ async function main() {
     return 2
   }
 
+  let bearer
+  try {
+    bearer = headervalue('Authorization', 'Bearer ' + token, url)
+  } catch (err) {
+    console.error('sekreto-cli: ' + err.message)
+    return 1
+  }
+
   const res = await fetch(url, {
-    headers: { authorization: 'Bearer ' + token, 'x-sekreto-lang': LANG },
+    headers: { Authorization: bearer, 'x-sekreto-lang': LANG },
   })
   const body = await res.json()
 

@@ -212,7 +212,8 @@ func callapi(_ url: String, _ token: String) throws -> (Int, String) {
   var request = URLRequest(url: target)
   request.httpMethod = "GET"
   request.timeoutInterval = 10
-  request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+  request.setValue(
+    try headervalue("Authorization", "Bearer \(token)", url), forHTTPHeaderField: "Authorization")
   request.setValue(LANG, forHTTPHeaderField: "X-Sekreto-Lang")
 
   let config = URLSessionConfiguration.default

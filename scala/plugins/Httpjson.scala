@@ -151,7 +151,7 @@ private[plugins] def fetchjson(
         case Some(text) => HttpRequest.BodyPublishers.ofString(text, StandardCharsets.UTF_8),
     )
 
-  for (key, value) <- headers do builder.header(key, value)
+  for (key, value) <- headers do builder.header(key, headervalue(key, value, url))
 
   // ofInputStream, not ofString: ofString buffers whatever arrives, so an
   // endless body would be accumulated in memory until the deadline - which
@@ -192,6 +192,24 @@ private[plugins] def fetchjson(
     throw SekretoError(s"sekreto: malformed response from ${bare(url)}")
 
   Answer(response.statusCode(), parsed)
+
+/** A header's value as it is sent, without the blanks at its ends. Refused
+  * where it is not printable ASCII: the client sends past it as `?`, and its
+  * own refusal quotes the value.
+  *
+  * Internal: the port's own tool sends its token so.
+  */
+def headervalue(name: String, value: String, url: String): String =
+  def solid(ch: Char): Boolean = -1 == "\t\n\r ".indexOf(ch)
+  val sent = value.slice(value.indexWhere(solid), value.lastIndexWhere(solid) + 1)
+
+  if !sent.forall(ch => '\t' == ch || (' ' <= ch && ch <= '~')) then
+    throw SekretoError(
+      s"sekreto: cannot send the $name header to ${bare(url)}: " +
+        "it holds a character that no header can carry",
+    )
+
+  sent
 
 /** One length of digits alone, and none beside a transfer-encoding. The client
   * takes a sign, and the first of two.

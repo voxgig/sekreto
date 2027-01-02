@@ -279,9 +279,17 @@ public final class Cli {
       return 2;
     }
 
+    String bearer;
+    try {
+      bearer = Httpjson.headervalue("Authorization", "Bearer " + token, url);
+    } catch (RuntimeException err) {
+      ERR.println("sekreto-cli: " + err.getMessage());
+      return 1;
+    }
+
     HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create(url))
-        .header("Authorization", "Bearer " + token)
+        .header("Authorization", bearer)
         .header("X-Sekreto-Lang", LANG)
         .GET()
         .build();

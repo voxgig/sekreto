@@ -150,6 +150,20 @@ module VoxgigSekreto
     expires.to_f
   end
 
+  # A header's value as it is sent, without the blanks at its ends. Refused
+  # where it is not printable ASCII.
+  #
+  # Internal: the port's own tool sends its token so.
+  def headervalue(name, value, url)
+    bytes = value.to_s.b
+    from = bytes.index(/[^\t\n\r ]/n)
+    sent = from.nil? ? '' : bytes.byteslice(from..bytes.rindex(/[^\t\n\r ]/n))
+    return sent unless sent.match?(/[^\t -~]/n)
+
+    raise SekretoError, 'sekreto: cannot send the ' + name + ' header to ' + url.split('?')[0] +
+                        ': it holds a character that no header can carry'
+  end
+
   # One length of digits alone, and none beside a transfer-encoding.
   # Net::HTTP looks for digits anywhere in the first length.
   def framed?(res)
@@ -177,7 +191,7 @@ module VoxgigSekreto
     end
 
     request = 'POST' == method ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
-    headers.each { |key, value| request[key] = value }
+    headers.each { |key, value| request[key] = headervalue(key, value, url) }
     request.body = body unless body.nil?
 
     # Declared out here: the streaming block below fills it, and a variable

@@ -105,6 +105,24 @@
   [url]
   (apply str (take-while (fn [ch] (not= \? ch)) url)))
 
+(defn headervalue
+  "A header's value as it is sent, without the blanks at its ends. Refused
+  where it is not printable ASCII: the client sends past it as `?`, and its
+  own refusal quotes the value.
+
+  Internal: the port's own tool sends its token so."
+  [name value url]
+  (let [^String text (str value)
+        blank? (fn [at] (contains? #{\tab \newline \return \space} (.charAt text (int at))))
+        from (loop [at 0] (if (and (< at (count text)) (blank? at)) (recur (inc at)) at))
+        upto (loop [at (count text)] (if (and (< from at) (blank? (dec at))) (recur (dec at)) at))
+        sent (subs text from upto)]
+    (when-not (every? (fn [ch] (or (= \tab ch) (<= 0x20 (int ch) 0x7E))) sent)
+      (throw (core/sekretoerror
+              (str "sekreto: cannot send the " name " header to " (bare url)
+                   ": it holds a character that no header can carry"))))
+    sent))
+
 (defn uriescape
   "RFC 3986 escaping, which is stricter than the usual URL encoder: AWS
   wants everything but unreserved characters escaped, with uppercase hex."
@@ -168,7 +186,7 @@
                                (HttpRequest$BodyPublishers/ofString
                                 body StandardCharsets/UTF_8))))
 
-         _ (doseq [[key value] headers] (.header builder key value))
+         _ (doseq [[key value] headers] (.header builder key (headervalue key value url)))
 
          ;; ofInputStream, not ofString: ofString buffers whatever arrives,
          ;; so an endless body would be accumulated in memory until the

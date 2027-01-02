@@ -272,10 +272,21 @@ internal static class Program
             return 2;
         }
 
+        string bearer;
+        try
+        {
+            bearer = Http.HeaderValue("Authorization", "Bearer " + token, url);
+        }
+        catch (SekretoError err)
+        {
+            Console.Error.WriteLine("sekreto-cli: " + err.Message);
+            return 1;
+        }
+
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
 
         var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        request.Headers.TryAddWithoutValidation("Authorization", bearer);
         request.Headers.TryAddWithoutValidation("X-Sekreto-Lang", Lang);
 
         HttpResponseMessage response;

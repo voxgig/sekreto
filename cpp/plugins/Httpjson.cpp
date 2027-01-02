@@ -313,6 +313,23 @@ int statusof(const std::string& line) {
   return std::atoi(code.c_str());
 }
 
+/// A header's value as it is sent, without the blanks at its ends. Refused
+/// where it is not printable ASCII.
+std::string headervalue(const std::string& name, const std::string& value, const std::string& url) {
+  const char* blanks = "\t\n\r ";
+  size_t first = value.find_first_not_of(blanks);
+  if (std::string::npos == first) return "";
+
+  std::string sent = value.substr(first, value.find_last_not_of(blanks) + 1 - first);
+  for (char ch : sent) {
+    if ('\t' != ch && (' ' > ch || '~' < ch)) {
+      throw SekretoError("sekreto: cannot send the " + name + " header to " + bareurl(url) +
+                         ": it holds a character that no header can carry");
+    }
+  }
+  return sent;
+}
+
 /// Cut a body to the length its head gives, or answer false where that is not
 /// digits alone, or is more than has come.
 bool cutbody(std::string& body, const std::string& length) {
@@ -361,6 +378,11 @@ Response httprequest(const std::string& method, const std::string& url,
 
   Target target = split(url);
 
+  std::string lines;
+  for (const auto& entry : headers.pairs) {
+    lines += entry.first + ": " + headervalue(entry.first, entry.second, url) + "\r\n";
+  }
+
   int fd = connectto(target, url);
 
   std::unique_ptr<Stream> stream;
@@ -385,9 +407,7 @@ Response httprequest(const std::string& method, const std::string& url,
   request += "Accept: application/json\r\n";
   request += "Connection: close\r\n";
 
-  for (const auto& entry : headers.pairs) {
-    request += entry.first + ": " + entry.second + "\r\n";
-  }
+  request += lines;
 
   if (body.has_value()) {
     request += "Content-Length: " + std::to_string(body.value().size()) + "\r\n";

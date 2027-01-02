@@ -161,6 +161,21 @@ private func sized(_ head: [AnyHashable: Any]) -> Bool {
     && !fields.contains { "transfer-encoding" == $0.name && $0.value.contains("chunked") }
 }
 
+/// A header's value as it is sent, without the blanks at its ends. Refused
+/// where it is not printable ASCII: the client sends a request without the
+/// header that holds a line break.
+///
+/// INTERNAL: public only so that the port's own tool sends its token so.
+public func headervalue(_ name: String, _ value: String, _ url: String) throws -> String {
+  let sent = value.trimmingCharacters(in: CharacterSet(charactersIn: "\t\n\r "))
+  guard sent.utf8.allSatisfy({ 0x09 == $0 || (0x20...0x7E).contains($0) }) else {
+    throw SekretoError(
+      "sekreto: cannot send the \(name) header to \(bare(url)): "
+        + "it holds a character that no header can carry")
+  }
+  return sent
+}
+
 /// How libcurl begins what it says of TLS, or of a host with no route to
 /// it: on Linux these have no code of their own.
 private let UNCODED: [String] = [
@@ -210,7 +225,7 @@ func fetchjson(
   request.timeoutInterval = TIMEOUT
 
   for (key, value) in headers.pairs {
-    request.setValue(value, forHTTPHeaderField: key)
+    request.setValue(try headervalue(key, value, url), forHTTPHeaderField: key)
   }
 
   if let text = body {

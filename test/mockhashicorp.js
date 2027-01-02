@@ -24,6 +24,9 @@
 // secret in them: a port that takes them hands it over, and one that quotes
 // them shows it.
 //
+// A login with the role id `linebreak` is answered with the token, a line
+// break and a header behind it.
+//
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
 // proven end to end, the way Vault Enterprise would demand it.
@@ -194,6 +197,9 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { auth: { client_token: token } })
       }
     } else {
+      if ('linebreak' === body.role_id) {
+        return send(res, 200, { auth: { client_token: token + '\r\nX-Injected: yes' } })
+      }
       if (flags.roleid === body.role_id && flags.secretid === body.secret_id) {
         return send(res, 200, { auth: { client_token: token } })
       }
