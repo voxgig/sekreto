@@ -35,6 +35,7 @@ use Voxgig\Sekreto\SekretoError;
 
 use function Voxgig\Sekreto\builtins;
 use function Voxgig\Sekreto\providerplugin;
+use function Voxgig\Sekreto\writejson;
 use function Voxgig\Sekreto\Plugins\allplugins;
 use function Voxgig\Sekreto\Plugins\hashicorp;
 
@@ -437,6 +438,10 @@ testcase('afunctionpassedasapluginisrefused', function (): void {
 
 // A text expiry is a lifetime only when the whole of it is a number, as
 // the canonical's Number() reads it.
+testcase('abytethatisnotutf8iswrittenasufffd', function (): void {
+    same("{\"jwt\":\"jwt-\u{FFFD}\"}", writejson(['jwt' => "jwt-\xFF"]));
+});
+
 testcase('atextexpiryisawholenumberornone', function (): void {
     require_once __DIR__ . '/../plugins/azuresecrets.php';
 

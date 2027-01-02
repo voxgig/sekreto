@@ -90,6 +90,7 @@ test: build seam $(TESTPKG)
 # that gets that right. Needs no omni.
 seam: $(PKG) check-core
 	$(DART) run --packages=$(PKG) test/plugins_test.dart
+	$(DART) run --packages=$(PKG) test/text_test.dart
 
 # THE CORE DOES NOT REACH A PLUGIN, proved of the artifact.
 #

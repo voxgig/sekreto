@@ -36,7 +36,9 @@ entries =
     ("EQ_TOKEN", "a=b=="),
     ("EMPTY_TOKEN", ""),
     ("\xC3\x89_API_TOKEN", "named-\xC3\xA9"),
-    ("BAD_FF", "tok-\xFF")
+    ("BAD_FF", "tok-\xFF"),
+    ("BAD_CUT", "a\xE2\x98"),
+    ("BAD_LONE", "\xED\xA0\x80z")
   ]
 
 -- | A label, the store's prefix, the secret's name, and the answer's code
@@ -50,7 +52,9 @@ rows =
     ("empty", "", "empty.token", ""),
     ("name", "\xC9_", "api.token", "6E 61 6D 65 64 2D E9"),
     ("unset", "", "api.toke", "miss"),
-    ("badff", "", "bad.ff", "74 6F 6B 2D FFFD")
+    ("badff", "", "bad.ff", "74 6F 6B 2D FFFD"),
+    ("badcut", "", "bad.cut", "61 FFFD"),
+    ("badlone", "", "bad.lone", "FFFD FFFD FFFD 7A")
   ]
 
 -- | Variables the child puts there itself: a label, the name, the store's

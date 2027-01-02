@@ -206,9 +206,8 @@ defmodule Sekreto.Providers do
   #
   # Without a UTF-8 locale the VM reads a name and a value a byte to a
   # character, and `System.get_env/1` then answers the Latin-1 reading of
-  # UTF-8 text. There the bytes are taken as they are. A value that is not
-  # UTF-8 keeps the Latin-1 reading, which is the VM's own in every locale.
-  # So does a name that the program itself put there.
+  # UTF-8 text. There the bytes are taken as they are. What the program
+  # itself put there is answered as the VM reads it.
   @doc false
   def envtext(name) do
     if :latin1 == :file.native_name_encoding() and String.valid?(name) do
@@ -218,13 +217,25 @@ defmodule Sekreto.Providers do
 
         chars ->
           bytes = :erlang.list_to_binary(chars)
-
-          if String.valid?(bytes),
-            do: bytes,
-            else: :unicode.characters_to_binary(chars, :latin1, :utf8)
+          if String.valid?(bytes), do: bytes, else: given(name, List.to_string(chars))
       end
     else
-      System.get_env(name)
+      given(name, System.get_env(name))
+    end
+  end
+
+  # The VM reads a value that is not UTF-8 a byte to a character, in every
+  # locale, and so as it reads the text of those characters. The system
+  # tells the two apart, where it shows what the program was started with.
+  defp given(name, text) do
+    with true <- is_binary(text),
+         bytes when is_binary(bytes) <- :unicode.characters_to_binary(text, :utf8, :latin1),
+         false <- String.valid?(bytes),
+         {:ok, environ} <- File.read("/proc/self/environ"),
+         true <- (name <> "=" <> bytes) in :binary.split(environ, <<0>>, [:global]) do
+      bytes
+    else
+      _ -> text
     end
   end
 

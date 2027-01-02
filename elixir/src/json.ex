@@ -171,6 +171,9 @@ defmodule Sekreto.Json do
     escape(rest, [piece | acc])
   end
 
+  # A byte that is not UTF-8, as a file may hold.
+  defp escape(<<_, rest::binary>>, acc), do: escape(rest, [<<0xFFFD::utf8>> | acc])
+
   @doc """
   Render a number the way every other port does: a whole number has no
   fractional tail, so a JSON `1` read back and printed stays `1`.

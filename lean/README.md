@@ -56,7 +56,7 @@ $ make check-core
 == the control: every forbidden name exists, on the plugin side
   initialize_SekretoPlugins_Hashicorp
   ...
-  l_IO_Process_output
+  lean_io_process_spawn
   sekreto_curl_fetch
   sekreto_epoch_seconds
 == the core objects reference none of them

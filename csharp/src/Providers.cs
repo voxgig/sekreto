@@ -27,6 +27,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Voxgig.Plugin;
@@ -94,7 +95,8 @@ namespace Voxgig.Sekreto
             {
                 try
                 {
-                    values = Dotenv.Parse(File.ReadAllText(file));
+                    // A byte order mark would hide the first key.
+                    values = Dotenv.Parse(Providers.FileText(file).TrimStart('\uFEFF'));
                 }
                 catch (FileNotFoundException)
                 {
@@ -219,7 +221,7 @@ namespace Voxgig.Sekreto
             string text;
             try
             {
-                text = File.ReadAllText(file);
+                text = Providers.FileText(file);
             }
             catch (FileNotFoundException)
             {
@@ -423,6 +425,16 @@ namespace Voxgig.Sekreto
         public static string TextOr(object value, string fallback)
         {
             return null == value ? fallback : Convert.ToString(value);
+        }
+
+        /// <summary>
+        /// A file's text as the canonical port reads it: as UTF-8, with
+        /// U+FFFD for what is not. `File.ReadAllText` would take the first
+        /// bytes for the sign of another encoding.
+        /// </summary>
+        public static string FileText(string file)
+        {
+            return Encoding.UTF8.GetString(File.ReadAllBytes(file));
         }
 
         /// <summary>

@@ -621,6 +621,54 @@ def seamUnreached : IO Fault :=
 
     return firstfault faults
 
+/-- What a secret holds after `tok-`, and the text the canonical port reads. -/
+def TEXTS : List (String × List UInt8 × String) := [
+  ("good", [0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80], "é☃😀"),
+  ("good, then a lone FF", [0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80, 0xFF], "é☃😀\uFFFD"),
+  ("the edges", [0xC2, 0x80, 0xED, 0x9F, 0xBF, 0xEE, 0x80, 0x80, 0xFF], "\u0080\uD7FF\uE000\uFFFD"),
+  ("the last", [0xF0, 0x90, 0x80, 0x80, 0xF4, 0x8F, 0xBF, 0xBF, 0xFF],
+    String.mk [Char.ofNat 0x10000, Char.ofNat 0x10FFFF, '\uFFFD']),
+  ("a letter of Latin-1", [0xE9, 0x61], "\uFFFDa"),
+  ("cut at its end", [0xE2, 0x98], "\uFFFD"),
+  ("cut in the middle", [0xE2, 0x98, 0x61], "\uFFFDa"),
+  ("cut by another", [0xE2, 0xC3, 0xA9], "\uFFFDé"),
+  ("four bytes, cut at three", [0xF0, 0x9F, 0x98], "\uFFFD"),
+  ("no lead byte", [0x80], "\uFFFD"),
+  ("overlong, two bytes", [0xC0, 0xAF], "\uFFFD\uFFFD"),
+  ("overlong, three bytes", [0xE0, 0x80, 0xAF], "\uFFFD\uFFFD\uFFFD"),
+  ("a surrogate", [0xED, 0xA0, 0x80], "\uFFFD\uFFFD\uFFFD"),
+  ("past the last", [0xF4, 0x90, 0x80, 0x80], "\uFFFD\uFFFD\uFFFD\uFFFD"),
+  ("a lead byte of no sequence", [0xF5, 0x80, 0x80, 0x80], "\uFFFD\uFFFD\uFFFD\uFFFD")]
+
+-- A weaker store is behind each, so a text taken for an absent one shows.
+def seamTexts : IO Fault :=
+  IO.FS.withTempDir fun scratch => do
+    let dir := scratch.toString
+    let tool := dir ++ "/tool"
+    IO.FS.writeFile tool "#!/bin/sh\ncat \"$(dirname \"$0\")/API_TOKEN\"\n"
+    IO.setAccessRights tool { user := { read := true, execution := true } }
+
+    let mut faults : List Fault := []
+
+    for (label, raw, text) in TEXTS do
+      let token := "tok-".toUTF8 ++ ByteArray.mk raw.toArray ++ "\n".toUTF8
+      IO.FS.writeBinFile (dir ++ "/API_TOKEN") token
+      -- The byte in the comment must not cost the file its key.
+      IO.FS.writeBinFile (dir ++ "/.env")
+        ("#".toUTF8 ++ ByteArray.mk #[0xE9] ++ "\nAPI_TOKEN=".toUTF8 ++ token)
+
+      for kind in ["file", "dotenv"] do
+        faults := faults ++ [wants s!"{kind}, {label}" ("tok-" ++ text) (← answer kind dir)]
+
+      for kind in ["boru", "secretspec"] do
+        let secrets ← Sekreto.sekreto {
+          plugins := Sekreto.allplugins, providers := [{ kind := kind, command := tool }] }
+        let got ← tryCatch (secrets.get "api.token") (fun err => return Sekreto.why err)
+        secrets.close
+        faults := faults ++ [wants s!"{kind}, {label}" ("tok-" ++ text) got]
+
+    return firstfault faults
+
 def seamSurrogates : IO Fault := do
   let reads := fun (escaped wanted : String) =>
     wants escaped wanted (match Sekreto.Json.parse ("\"" ++ escaped ++ "\"") with
@@ -834,7 +882,8 @@ def SEAMS : List Seam := [
   { name := "json/numbers", check := seamJsonNumbers },
   { name := "plugins/expiry", check := seamExpiry },
   { name := "plugins/rounding", check := seamRounding },
-  { name := "stores/unreached", check := seamUnreached }]
+  { name := "stores/unreached", check := seamUnreached },
+  { name := "stores/texts", check := seamTexts }]
 
 end Seam
 

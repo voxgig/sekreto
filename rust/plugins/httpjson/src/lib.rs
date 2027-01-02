@@ -20,9 +20,9 @@ pub fn firstof(config: &str, envnames: &[&str]) -> String {
     }
 
     for name in envnames {
-        if let Ok(value) = env::var(name) {
+        if let Some(value) = env::var_os(name) {
             if !value.is_empty() {
-                return value;
+                return value.to_string_lossy().into_owned();
             }
         }
     }

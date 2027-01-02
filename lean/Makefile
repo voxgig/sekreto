@@ -306,7 +306,7 @@ check-core: $(PLIB)/.stamp $(B)/sekreto-core
 	  { for mod in $(PLUGINMODULES); do echo "initialize_$$(echo $$mod | tr . _)"; done; \
 	    echo sekreto_curl_fetch; \
 	    echo sekreto_epoch_seconds; \
-	    echo l_IO_Process_output; } | sort -u > $(B)/forbidden.txt; \
+	    echo lean_io_process_spawn; } | sort -u > $(B)/forbidden.txt; \
 	  nm --undefined-only --format=posix $(OBJS) | awk 'NF>1 {print $$1}' | sort -u > $(B)/core.syms; \
 	  nm --undefined-only --format=posix $(PLUGINOBJS) | awk 'NF>1 {print $$1}' | sort -u > $(B)/plugin.undef; \
 	  nm --format=posix $(PLUGINOBJS) | awk 'NF>1 {print $$1}' | sort -u > $(B)/plugin.syms; \

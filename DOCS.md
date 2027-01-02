@@ -518,6 +518,11 @@ type Provider = {
 }
 ```
 
+Text is UTF-8, whatever the locale. A variable, a file, and what a child
+prints may hold bytes that are not. They read as U+FFFD, as JavaScript reads
+them, and a port whose text is bytes keeps them. What a store sends over HTTP
+is JSON, which has to be UTF-8, so a port may refuse an answer that is not.
+
 ### `env` — built in
 
 Environment variables, via `envkey`.

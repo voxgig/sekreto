@@ -796,6 +796,15 @@ def readsthefixture (name : String) : IO Unit := do
   vaultset writer "db.pass" "rewritten"
   same "the master sees it" "rewritten" (← valueof owner "db.pass")
 
+/-- A port whose text is bytes wrote this vault. What is not UTF-8 in it is
+read as the canonical port reads it, and rotating the vault keeps that. -/
+def avaluethatisnotutf8isread : IO Unit := do
+  let v ← openas (← fixture "not-utf8/minivault-php.skmv") "" "fixture-master"
+  samelist "the names" ["api.token"] (← vaultlist v)
+  same "the value" "tok-\uFFFD-end" (← valueof v "api.token")
+  vaultrotate v
+  same "the value after rotating" "tok-\uFFFD-end" (← valueof v "api.token")
+
 def rekeysthefixture (name : String) : IO Unit := do
   let file ← fixture name
 
@@ -976,6 +985,7 @@ def main (args : List String) : IO UInt32 := do
   for name in files do
     testcase ("fixturerekey:" ++ name) (rekeysthefixture name)
   testcase "rekeyedfixture" therekeyedfixturediffersineverysalt
+  testcase "notutf8" avaluethatisnotutf8isread
 
   testcase "chain" avaultisonestoreinachain
   testcase "chainfallthrough" arestrictedkeyinachainfallsthrough

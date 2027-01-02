@@ -62,6 +62,16 @@ module VoxgigSekreto
     end
   end
 
+  # Bytes as the canonical port reads them: as UTF-8, with U+FFFD for what
+  # is not.
+  def self.textof(raw)
+    raw.force_encoding(Encoding::UTF_8).scrub
+  end
+
+  def self.filetext(path)
+    textof(File.binread(path))
+  end
+
   # Environment variables: `api.token` from `API_TOKEN`.
   class EnvProvider
     def initialize(prefix = nil, source = nil)
@@ -90,7 +100,7 @@ module VoxgigSekreto
     def load
       if @values.nil?
         @values = begin
-          VoxgigSekreto.parsedotenv(File.read(@file, encoding: 'UTF-8'))
+          VoxgigSekreto.parsedotenv(VoxgigSekreto.filetext(@file))
         rescue Errno::ENOENT, Errno::ENOTDIR
           # An absent file - or an absent directory - means "no secrets
           # here", exactly like FileProvider. Anything else (permission
@@ -148,7 +158,7 @@ module VoxgigSekreto
       file = File.join(@dir, VoxgigSekreto.envkey(name, @prefix))
 
       text = begin
-        File.read(file, encoding: 'UTF-8')
+        VoxgigSekreto.filetext(file)
       rescue Errno::ENOENT, Errno::ENOTDIR
         # An absent file - or an absent directory - means "no secrets
         # here", exactly like a missing .env. Anything else (permission

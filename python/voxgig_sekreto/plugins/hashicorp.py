@@ -5,7 +5,7 @@ import time
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, vaultref, writejson
-from ..providers import Provider, providerplugin
+from ..providers import Provider, filetext, providerplugin
 from .httpjson import fetchjson, tonumber
 
 
@@ -88,8 +88,7 @@ class HashicorpProvider(Provider):
                     or '/var/run/secrets/kubernetes.io/serviceaccount/token'
                 )
                 try:
-                    with open(file, 'r', encoding='utf8') as handle:
-                        jwt = handle.read().strip()
+                    jwt = filetext(file).strip()
                 except OSError:
                     raise SekretoError('sekreto: hashicorp: cannot read jwt file ' + file)
             body = {'role': auth.get('role') or '', 'jwt': jwt}

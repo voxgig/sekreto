@@ -22,31 +22,39 @@ structure Ran where
   why : String
   status : Nat
 
+/-- `IO.Process.output`, but for the bytes: that one fails where a child
+prints what is not UTF-8. -/
+private def finished (args : IO.Process.SpawnArgs) : IO (UInt32 × ByteArray × ByteArray) := do
+  let child ← IO.Process.spawn { args with stdout := .piped, stderr := .piped, stdin := .null }
+  let out ← IO.asTask child.stdout.readBinToEnd Task.Priority.dedicated
+  let why ← child.stderr.readBinToEnd
+  let status ← child.wait
+  return (status, ← IO.ofExcept out.get, why)
+
 /-- Run a child to completion and collect both its streams.
 
-`IO.Process.output` is the right primitive and not merely a convenient
-one: it closes the child's stdin (so a CLI prompting for a passphrase
-sees EOF instead of hanging) and it drains stdout and stderr
-CONCURRENTLY. Draining them one after the other deadlocks the moment the
-child writes more than one pipe buffer - 64 KiB on Linux - to stderr, and
-secretspec's box-drawn diagnostics reach that size. Nothing here sets a
-timeout, so that hang would be permanent.
+The child's stdin is closed (so a CLI prompting for a passphrase sees EOF
+instead of hanging) and stdout and stderr are drained CONCURRENTLY.
+Draining them one after the other deadlocks the moment the child writes
+more than one pipe buffer - 64 KiB on Linux - to stderr, and secretspec's
+box-drawn diagnostics reach that size. Nothing here sets a timeout, so that
+hang would be permanent.
 
 A binary that is not there is a store that could not answer, never a
 miss: Lean reports it as exit 255 with the message below rather than as a
 failure of the call itself. -/
 def runcmd (command : String) (args : List String)
     (env : List (String × Option String) := []) : IO Ran := do
-  let done ← tryCatch
-    (IO.Process.output { cmd := command, args := args.toArray, env := env.toArray })
+  let (code, out, complaint) ← tryCatch
+    (finished { cmd := command, args := args.toArray, env := env.toArray })
     (fun err => fail ("sekreto: cannot run " ++ command ++ ": " ++ why err))
 
-  let status := done.exitCode.toNat
-  let said := done.stderr.trim
+  let status := code.toNat
+  let said := (astext complaint).trim
 
   if 255 == status && hasText said "could not execute external process" then
     fail ("sekreto: cannot run " ++ command ++ ": " ++ said)
 
-  return { out := done.stdout, why := said, status := status }
+  return { out := astext out, why := said, status := status }
 
 end Sekreto

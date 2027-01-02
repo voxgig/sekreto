@@ -125,7 +125,8 @@ pub struct EnvProvider {
 
 impl Provider for EnvProvider {
     fn lookup(&self, name: &str) -> Answer<Option<String>> {
-        Ok(env::var(envkey(name, &self.prefix)?).ok())
+        let held = env::var_os(envkey(name, &self.prefix)?);
+        Ok(held.map(|value| value.to_string_lossy().into_owned()))
     }
 
     fn describe(&self) -> String {
@@ -153,8 +154,11 @@ impl DotenvProvider {
         // here", exactly like FileProvider. Anything else (permission
         // denied, an unreadable mount) is a store that could not answer,
         // and swallowing it would fall through to a weaker store.
-        let (values, fail) = match fs::read_to_string(file) {
-            Ok(text) => (crate::sekreto::parsedotenv(&text), None),
+        let (values, fail) = match fs::read(file) {
+            Ok(raw) => (
+                crate::sekreto::parsedotenv(&String::from_utf8_lossy(&raw)),
+                None,
+            ),
             Err(err) => {
                 if matches!(
                     err.kind(),
@@ -225,8 +229,8 @@ impl Provider for FileProvider {
     fn lookup(&self, name: &str) -> Answer<Option<String>> {
         let file = Path::new(&self.dir).join(envkey(name, &self.prefix)?);
 
-        let text = match fs::read_to_string(&file) {
-            Ok(text) => text,
+        let text = match fs::read(&file) {
+            Ok(raw) => String::from_utf8_lossy(&raw).into_owned(),
             Err(err) => {
                 // An absent file - or an absent directory - means "no
                 // secrets here", exactly like a missing .env. Anything else

@@ -147,13 +147,13 @@ Ran runcmd(List<String> argv, String command, {Map<String, String>? extraenv}) {
       argv.first,
       argv.sublist(1),
       environment: extraenv,
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
+      stdoutEncoding: null,
+      stderrEncoding: null,
     );
 
     return Ran(
-      result.stdout as String,
-      (result.stderr as String).trim(),
+      textof(result.stdout as List<int>),
+      textof(result.stderr as List<int>).trim(),
       result.exitCode,
     );
   } on ProcessException catch (err) {

@@ -60,32 +60,35 @@ utf8encode = B.pack . concatMap encode
     trail :: Int -> Word8
     trail value = fromIntegral (0x80 .|. (value .&. 0x3f))
 
--- | UTF-8 bytes as a string. A malformed sequence becomes U+FFFD, so that
--- a response body is always readable and the decision about whether it
--- made sense belongs to the JSON parser.
+-- | UTF-8 bytes as a string. What is not UTF-8 becomes U+FFFD, counted as
+-- the canonical port's decoder counts it: one for as many bytes as could
+-- begin a character. So a response body is always readable, and the decision
+-- about whether it made sense belongs to the JSON parser.
 utf8decode :: B.ByteString -> String
 utf8decode = walk . B.unpack
   where
     walk [] = []
     walk (head : rest)
-      | 0x80 > value = chr value : walk rest
-      | 0xc0 <= value && 0xe0 > value = wide 1 (value .&. 0x1f) rest
-      | 0xe0 <= value && 0xf0 > value = wide 2 (value .&. 0x0f) rest
-      | 0xf0 <= value && 0xf8 > value = wide 3 (value .&. 0x07) rest
+      | 0x80 > head = chr value : walk rest
+      | 0xc2 <= head && 0xe0 > head = wide 1 (value .&. 0x1f) 0x80 0xbf rest
+      | 0xe0 == head = wide 2 0 0xa0 0xbf rest
+      | 0xed == head = wide 2 0x0d 0x80 0x9f rest
+      | 0xe0 < head && 0xf0 > head = wide 2 (value .&. 0x0f) 0x80 0xbf rest
+      | 0xf0 == head = wide 3 0 0x90 0xbf rest
+      | 0xf0 < head && 0xf4 > head = wide 3 (value .&. 0x07) 0x80 0xbf rest
+      | 0xf4 == head = wide 3 4 0x80 0x8f rest
       | otherwise = '\xfffd' : walk rest
       where
         value = fromIntegral head :: Int
 
-    wide want acc rest
-      | length taken < want || any (not . iscont) taken = '\xfffd' : walk rest
-      | 0x10ffff < code = '\xfffd' : walk left
-      | otherwise = chr code : walk left
-      where
-        taken = take want rest
-        left = drop want rest
-        code = foldl (\at byte -> (at `shiftL` 6) .|. (fromIntegral byte .&. 0x3f)) acc taken
-
-    iscont byte = 0x80 == (byte .&. 0xc0)
+    -- The byte after the first has bounds of its own, which keep out an
+    -- overlong form, a surrogate and a character past U+10FFFF.
+    wide :: Int -> Int -> Word8 -> Word8 -> [Word8] -> String
+    wide 0 acc _ _ rest = chr acc : walk rest
+    wide want acc low high (next : rest)
+      | low <= next && high >= next =
+          wide (want - 1) ((acc `shiftL` 6) .|. fromIntegral (next .&. 0x3f)) 0x80 0xbf rest
+    wide _ _ _ _ rest = '\xfffd' : walk rest
 
 -- | Decode standard (not URL-safe) base64. Nothing when the payload is not
 -- base64 at all, which is an error at every call site and never a miss.

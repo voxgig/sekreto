@@ -1,7 +1,6 @@
 //! The GCP Secret Manager provider, as a voxgig/plugin definition.
 
 use std::cell::RefCell;
-use std::env;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -30,9 +29,9 @@ impl GcpSecretsProvider {
         if !self.metadataaddr.is_empty() {
             return self.metadataaddr.clone();
         }
-        match env::var("GCE_METADATA_HOST") {
-            Ok(host) if !host.is_empty() => format!("http://{}", host),
-            _ => "http://metadata.google.internal".to_string(),
+        match firstof("", &["GCE_METADATA_HOST"]) {
+            host if host.is_empty() => "http://metadata.google.internal".to_string(),
+            host => format!("http://{}", host),
         }
     }
 

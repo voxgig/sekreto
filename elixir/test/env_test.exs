@@ -23,15 +23,21 @@ defmodule EnvTest do
     {"EQ_TOKEN", "a=b=="},
     {"EMPTY_TOKEN", ""},
     {<<0xC3, 0x89, "_API_TOKEN">>, <<"named-", 0xC3, 0xA9>>},
+    {"LETTER_TOKEN", <<"tok-", 0xC3, 0xBF>>},
     {"BAD_FF", <<"tok-", 0xFF>>},
     {"BAD_CUT", <<"a", 0xE2, 0x98>>},
     {"BAD_LONE", <<0xED, 0xA0, 0x80, "z">>}
   ]
 
+  # Where the system shows what a program was started with, a value that is
+  # not UTF-8 keeps its bytes. Elsewhere it is what the VM reads, a byte to
+  # a character, and cannot be told from the text of those characters.
+  @kept if File.exists?("/proc/self/environ"), do: "bytes ", else: ""
+
   # A label, the store's prefix, the secret's name, and the answer's code
   # points in hex, or `miss`. They are the canonical's in every setting,
-  # but for the last three: the VM reads a value that is not UTF-8 as
-  # Latin-1 whatever the locale, where the canonical replaces the byte.
+  # but for the last three: text is bytes here, where the canonical
+  # replaces a byte that is not UTF-8.
   @rows [
     {"value", "", "api.token", "74 6F 6B 2D E9 2603 1F600"},
     {"longer", "", "api.token.2", "73 65 63 6F 6E 64"},
@@ -40,9 +46,10 @@ defmodule EnvTest do
     {"empty", "", "empty.token", ""},
     {"name", <<0xC3, 0x89, "_">>, "api.token", "6E 61 6D 65 64 2D E9"},
     {"unset", "", "api.toke", "miss"},
-    {"badff", "", "bad.ff", "74 6F 6B 2D FF"},
-    {"badcut", "", "bad.cut", "61 E2 98"},
-    {"badlone", "", "bad.lone", "ED A0 80 7A"}
+    {"letter", "", "letter.token", "74 6F 6B 2D FF"},
+    {"badff", "", "bad.ff", @kept <> "74 6F 6B 2D FF"},
+    {"badcut", "", "bad.cut", @kept <> "61 E2 98"},
+    {"badlone", "", "bad.lone", @kept <> "ED A0 80 7A"}
   ]
 
   # Variables the child puts there itself: a label, the name, the value,
@@ -80,7 +87,7 @@ defmodule EnvTest do
     if String.valid?(text) do
       text |> String.to_charlist() |> Enum.map_join(" ", &Integer.to_string(&1, 16))
     else
-      "not text"
+      "bytes " <> (text |> :binary.bin_to_list() |> Enum.map_join(" ", &Integer.to_string(&1, 16)))
     end
   end
 

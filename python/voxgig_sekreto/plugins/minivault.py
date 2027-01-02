@@ -68,7 +68,7 @@ import threading
 from voxgig_plugin import PluginError
 
 from ..sekreto import SekretoError, checkname, readjson
-from ..providers import ERROR_CODE, PROVIDER_EXPORT, Provider
+from ..providers import ERROR_CODE, PROVIDER_EXPORT, Provider, textof
 
 MAGIC = b'SKMV'
 FORMAT = 1
@@ -777,8 +777,8 @@ class MiniVault:
         if None is not opened['root']:
             namekey = _mac(opened['root'], LABEL_NAMES)
             return sorted(
-                _unseal(namekey, record['name'], AAD_NAME,
-                        'a secret name is damaged').decode('utf-8')
+                textof(_unseal(namekey, record['name'], AAD_NAME,
+                               'a secret name is damaged'))
                 for record in vault['entries']
             )
 
@@ -809,8 +809,8 @@ class MiniVault:
         if None is entry:
             return None
 
-        return _unseal(key, entry['value'], AAD_SECRET + name,
-                       'the value of ' + name + ' is damaged').decode('utf-8')
+        return textof(_unseal(key, entry['value'], AAD_SECRET + name,
+                              'the value of ' + name + ' is damaged'))
 
     def set(self, name, value):
         """Write a value. A master writes any name; a restricted key

@@ -6,6 +6,8 @@
 
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Text;
 using System.Threading.Tasks;
 
 using Voxgig.Sekreto;
@@ -56,8 +58,8 @@ namespace Voxgig.Sekreto.Plugins
 
                 // Started before stdout is read, so the child always has a
                 // reader on both pipes.
-                Task<string> errtask = process.StandardError.ReadToEndAsync();
-                string outtext = process.StandardOutput.ReadToEnd();
+                Task<string> errtask = Drained(process.StandardError);
+                string outtext = Drained(process.StandardOutput).GetAwaiter().GetResult();
                 string why = errtask.GetAwaiter().GetResult();
 
                 process.WaitForExit();
@@ -69,4 +71,14 @@ namespace Voxgig.Sekreto.Plugins
                 throw new SekretoError("sekreto: cannot run " + command + ": " + err.Message);
             }
         }
-    }}
+
+        // The reader itself would take the first bytes for the sign of an
+        // encoding, and on Windows begin with the console's.
+        private static async Task<string> Drained(StreamReader reader)
+        {
+            using var held = new MemoryStream();
+            await reader.BaseStream.CopyToAsync(held).ConfigureAwait(false);
+            return Encoding.UTF8.GetString(held.ToArray());
+        }
+    }
+}

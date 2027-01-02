@@ -6,7 +6,7 @@ import subprocess
 
 from ..addr import checkaddr
 from ..sekreto import SekretoError, checkname
-from ..providers import Provider, providerplugin
+from ..providers import Provider, providerplugin, textof
 from .httpjson import fetchjson
 
 
@@ -63,7 +63,6 @@ class BoruProvider(Provider):
             run = subprocess.run(
                 [self.command, 'vault', 'get', '--reveal', alias],
                 capture_output=True,
-                text=True,
                 env=env,
                 # Not inherited: a CLI that reads stdin - one prompting for a
                 # passphrase when its environment variable is absent - would
@@ -77,9 +76,10 @@ class BoruProvider(Provider):
 
         if 0 == run.returncode:
             # boru prints the value and one newline, and nothing else.
-            return run.stdout[:-1] if run.stdout.endswith('\n') else run.stdout
+            out = textof(run.stdout)
+            return out[:-1] if out.endswith('\n') else out
 
-        why = (run.stderr or '').strip()
+        why = textof(run.stderr).strip()
 
         # "no alias named" is boru saying it does not hold this secret, which
         # is a miss: the chain carries on to the next provider. A locked vault

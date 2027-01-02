@@ -313,8 +313,9 @@ build/sekreto-cli http://127.0.0.1:8099/whoami --source hashicorp
 - **The environment is read as UTF-8 whatever the locale.** With no UTF-8
   locale the VM reads a variable a byte to a character, and
   `System.get_env/1` then answers UTF-8 text as if it were Latin-1. There
-  the port takes the bytes as they are. A value that is not UTF-8 is read
-  as Latin-1 in every locale, as the VM reads it.
+  the port takes the bytes as they are. A value that is not UTF-8 keeps its
+  bytes on Linux, where `/proc/self/environ` shows them. Elsewhere it is
+  read as Latin-1 in every locale, as the VM reads it.
 
 ## API
 

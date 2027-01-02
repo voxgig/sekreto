@@ -148,7 +148,7 @@ namespace Voxgig.Sekreto.Plugins
 
                     try
                     {
-                        jwt = File.ReadAllText(file).Trim();
+                        jwt = Providers.FileText(file).TrimStart('\uFEFF').Trim();
                     }
                     catch (Exception)
                     {

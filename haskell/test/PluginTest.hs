@@ -28,9 +28,11 @@ import Control.Exception (Exception, IOException, SomeException, displayExceptio
 import Control.Monad (forM_, when)
 import qualified Data.ByteString as B
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Char (ord)
 import Data.Either (isLeft)
 import Data.List (isInfixOf, isPrefixOf, nub, sort)
 import Data.Maybe (catMaybes, isJust)
+import Data.Word (Word8)
 import Defs (Definition (..))
 import Hashicorp (hashicorp)
 import qualified Host as Plugin
@@ -71,6 +73,7 @@ import System.Directory
     listDirectory,
     removeFile,
     removePathForcibly,
+    setOwnerExecutable,
     setOwnerReadable,
     setOwnerSearchable,
     setOwnerWritable,
@@ -869,6 +872,68 @@ testcase passcount failcount only name body =
           hPutStrLn stderr (displayException err)
       hFlush stdout
 
+-- | What a secret holds after @tok-@, and the text the canonical port reads.
+texts :: [(String, [Word8], String)]
+texts =
+  [ ("good", [0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80], "\xE9\x2603\x1F600"),
+    ("the edges", [0xC2, 0x80, 0xED, 0x9F, 0xBF, 0xEE, 0x80, 0x80], "\x80\xD7FF\xE000"),
+    ("the last", [0xF0, 0x90, 0x80, 0x80, 0xF4, 0x8F, 0xBF, 0xBF], "\x10000\x10FFFF"),
+    ("a byte order mark", [0xEF, 0xBB, 0xBF, 0x61], "\xFEFF\&a"),
+    ("CR LF in the middle", [0x0D, 0x0A, 0x61], "\r\na"),
+    ("a lone FF", [0xFF], "\xFFFD"),
+    ("a letter of Latin-1", [0xE9, 0x61], "\xFFFD\&a"),
+    ("cut at its end", [0xE2, 0x98], "\xFFFD"),
+    ("cut in the middle", [0xE2, 0x98, 0x61], "\xFFFD\&a"),
+    ("four bytes, cut at three", [0xF0, 0x9F, 0x98], "\xFFFD"),
+    ("no lead byte", [0x80], "\xFFFD"),
+    ("overlong, two bytes", [0xC0, 0xAF], "\xFFFD\xFFFD"),
+    ("overlong, three bytes", [0xE0, 0x80, 0xAF], "\xFFFD\xFFFD\xFFFD"),
+    ("a surrogate", [0xED, 0xA0, 0x80], "\xFFFD\xFFFD\xFFFD"),
+    ("past the last", [0xF4, 0x90, 0x80, 0x80], "\xFFFD\xFFFD\xFFFD\xFFFD"),
+    ("a lead byte of no sequence", [0xF5, 0x80, 0x80, 0x80], "\xFFFD\xFFFD\xFFFD\xFFFD")
+  ]
+
+-- | From a file, a @.env@ and a child. A weaker store is behind each, so a
+-- text taken for an absent one shows.
+atextthatisnotutf8isread :: IO ()
+atextthatisnotutf8isread = do
+  base <- getTemporaryDirectory
+  (marker, held) <- openTempFile base "sekreto-haskell"
+  hClose held
+
+  let dir = marker ++ ".d"
+      tool = dir </> "tool"
+      answer spec = do
+        secrets <-
+          sekreto
+            emptyoptions
+              { optplugins = allplugins,
+                optproviders = [spec, (memoryspec [("API_TOKEN", "weaker")]) {specname = "weaker"}]
+              }
+        get secrets "api.token"
+
+  flip finally (removePathForcibly dir >> removeFile marker) $ do
+    createDirectoryIfMissing True dir
+    writeFile tool "#!/bin/sh\ncat \"$(dirname \"$0\")/API_TOKEN\"\n"
+    setPermissions tool (setOwnerReadable True (setOwnerExecutable True emptyPermissions))
+
+    forM_ texts $ \(label, raw, text) -> do
+      let token = B.append (B.pack [0x74, 0x6F, 0x6B, 0x2D]) (B.pack raw)
+          line = B.append token (B.pack [0x0A])
+          wanted = "tok-" ++ text
+      B.writeFile (dir </> "API_TOKEN") line
+      -- The byte in the comment must not cost the file its key.
+      B.writeFile (dir </> ".env") (B.concat [B.pack [0x23, 0xE9, 0x0A], keyed, line])
+
+      same ("file: " ++ label) wanted =<< answer emptyspec {speckind = "file", specdir = dir}
+      when (0x0A `notElem` raw) $
+        same ("dotenv: " ++ label) wanted
+          =<< answer emptyspec {speckind = "dotenv", specfile = dir </> ".env"}
+      forM_ ["boru", "secretspec"] $ \kind ->
+        same (kind ++ ": " ++ label) wanted =<< answer emptyspec {speckind = kind, speccommand = tool}
+  where
+    keyed = B.pack (map (fromIntegral . ord) "API_TOKEN=")
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -901,6 +966,7 @@ main = do
   check "the provider slot table is empty after a construction" theslottableisemptyafteraconstruction
   check "an escaped surrogate pair is one character" asurrogatepairisonecharacter
   check "a number that is not JSON's is refused" anumberthatisnotjsonsisrefused
+  check "a text that is not UTF-8 is read as the canonical reads it" atextthatisnotutf8isread
   check "an expiry is read as Number() reads it" anexpiryisreadasnumberreadsit
   check "a number is rounded once" anumberisroundedonce
   check "a store that cannot be reached fails" astorethatcannotbereachedfails

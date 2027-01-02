@@ -27,6 +27,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../src/json.dart';
+import '../src/providers.dart';
 import '../src/sekreto.dart';
 import '../src/spec.dart';
 
@@ -59,7 +60,7 @@ Refuse? refusing(String? listed) {
 /// suite starts the CLI with `env -i`, and a variable set to nothing is a
 /// variable that was not set.
 String? env(String name) {
-  final value = Platform.environment[name];
+  final value = getenv(name);
   return (null == value || value.isEmpty) ? null : value;
 }
 

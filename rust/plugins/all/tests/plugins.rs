@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use voxgig_sekreto::voxgig_plugin::value::{parse, Value};
-use voxgig_sekreto::{specof, Options, ProviderSpec, Sekreto, SekretoError, BUILTIN_KINDS, PLUGIN_KINDS};
+use voxgig_sekreto::{
+    specof, AuthSpec, Options, ProviderSpec, Sekreto, SekretoError, BUILTIN_KINDS, PLUGIN_KINDS,
+};
 use voxgig_sekreto_plugins::{all, hashicorp};
 
 const KINDS: [&str; 11] = [
@@ -298,6 +300,34 @@ fn an_infinite_kv_is_no_version() {
 
         assert_eq!(want, got, "kv: {}", held);
     }
+}
+
+#[test]
+fn a_jwt_file_that_is_not_utf8_is_read() {
+    let file = std::env::temp_dir().join(format!("sekreto-jwt-{}", std::process::id()));
+    std::fs::write(&file, b"a.jwt\xFF\n").expect("a jwt file");
+
+    let err = Sekreto::new(Options {
+        plugins: vec![hashicorp::plugin()],
+        providers: vec![ProviderSpec {
+            addr: "https://vault.test".to_string(),
+            auth: Some(AuthSpec {
+                method: "kubernetes".to_string(),
+                role: "r".to_string(),
+                jwtfile: file.display().to_string(),
+                ..Default::default()
+            }),
+            ..ProviderSpec::of("hashicorp")
+        }],
+        refuse: Some(Rc::new(|_, url| Err(SekretoError::new(format!("asked {}", url))))),
+        ..Default::default()
+    })
+    .and_then(|mut secrets| Ok(secrets.get("api.token")?))
+    .err()
+    .expect("no store is asked");
+
+    std::fs::remove_file(&file).expect("the file goes");
+    assert_eq!("asked https://vault.test/v1/auth/kubernetes/login", err.message());
 }
 
 // --- what each crate actually links ------------------------------------

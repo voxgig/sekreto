@@ -68,6 +68,17 @@ class _Environ:
 _environ = _Environ()
 
 
+def textof(raw):
+    """Bytes as the canonical port reads them: U+FFFD for what is not UTF-8,
+    and a line end as it is."""
+    return raw.decode('utf-8', 'replace')
+
+
+def filetext(path):
+    with open(path, 'rb') as handle:
+        return textof(handle.read())
+
+
 class EnvProvider(Provider):
     """Environment variables: `api.token` from `API_TOKEN`."""
 
@@ -94,8 +105,7 @@ class DotenvProvider(Provider):
     def load(self):
         if self.values is None:
             try:
-                with open(self.file, 'r', encoding='utf8') as handle:
-                    self.values = parsedotenv(handle.read())
+                self.values = parsedotenv(filetext(self.file))
             except (FileNotFoundError, NotADirectoryError):
                 # An absent file - or an absent directory - means "no
                 # secrets here", exactly like FileProvider. Anything else
@@ -150,8 +160,7 @@ class FileProvider(Provider):
         file = os.path.join(self.dir, envkey(name, self.prefix))
 
         try:
-            with open(file, 'r', encoding='utf8') as handle:
-                text = handle.read()
+            text = filetext(file)
         except (FileNotFoundError, NotADirectoryError):
             # An absent file - or an absent directory - means "no secrets
             # here", exactly like a missing .env. Anything else (permission

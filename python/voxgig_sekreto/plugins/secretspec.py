@@ -3,7 +3,7 @@
 import subprocess
 
 from ..sekreto import SekretoError, envkey
-from ..providers import Provider, providerplugin
+from ..providers import Provider, providerplugin, textof
 
 
 class SecretspecProvider(Provider):
@@ -59,7 +59,6 @@ class SecretspecProvider(Provider):
             run = subprocess.run(
                 args,
                 capture_output=True,
-                text=True,
                 # See the boru provider: an inherited stdin lets a CLI that
                 # prompts block forever.
                 stdin=subprocess.DEVNULL,
@@ -69,9 +68,10 @@ class SecretspecProvider(Provider):
 
         if 0 == run.returncode:
             # The value and one newline, and nothing else.
-            return run.stdout[:-1] if run.stdout.endswith('\n') else run.stdout
+            out = textof(run.stdout)
+            return out[:-1] if out.endswith('\n') else out
 
-        why = (run.stderr or '').strip()
+        why = textof(run.stderr).strip()
 
         if secretspecmiss(why, key):
             return None

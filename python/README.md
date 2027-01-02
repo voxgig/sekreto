@@ -162,6 +162,7 @@ make vaulttest CASE=two_handles      # one case
 | `tests/test_plugins.py` | the plugin seam, from both sides |
 | `tests/test_minivault.py` | the mini vault, and the committed files every port reads |
 | `tests/test_env.py` | the environment, read the same in every locale |
+| `tests/test_text.py` | text that is not UTF-8, and line ends, from files and children |
 | `cli/sekreto_cli.py` | the app that needs a secret |
 
 ## Notes

@@ -163,9 +163,9 @@ private def checkid (held what : String) : IO String := do
 
 private def bytesof (text : String) : ByteArray := text.toUTF8
 
-/-- The bytes as text. Every plaintext this is used on is a secret name
-or a secret value, and both are text by the library's own rules. -/
-private def textof (raw : ByteArray) : String := (String.fromUTF8? raw).getD ""
+/-- A key ring or a key's metadata, which this library wrote: one that is
+not UTF-8 is damaged. -/
+private def jsonof (raw : ByteArray) : Option Json := (String.fromUTF8? raw).bind Json.parse
 
 private def samebytes (left right : ByteArray) : Bool :=
   left.size == right.size && Id.run do
@@ -387,7 +387,7 @@ private partial def readkeys (cur : Cursor) (count : Nat)
   let (ring, c4) ← c3.sealed
   let (noted, c5) ← c4.sealed
   let (rest, next) ← readkeys c5 (count - 1)
-  return ({ id := textof held, salt := salt, iters := iters, ring := ring,
+  return ({ id := astext held, salt := salt, iters := iters, ring := ring,
             noted := noted } :: rest, next)
 
 private partial def readentries (cur : Cursor) (count : Nat)
@@ -695,7 +695,7 @@ where
     let plain ← unsealbox wrapping record.ring (AAD_RING ++ v.key)
       ("wrong passphrase for key " ++ v.key ++ ", or a damaged vault")
 
-    let ring ← match Json.parse (textof plain) with
+    let ring ← match jsonof plain with
       | some held@(.obj _) => pure held
       | _ => mvfail ("unreadable key ring for " ++ v.key)
 
@@ -747,7 +747,7 @@ def vaultlist (v : Vault) : IO (List String) := do
       let namekey ← mac root LABEL_NAMES
       let mut held : List String := []
       for entry in file.entries do
-        held := held ++ [textof (← unsealbox namekey entry.name AAD_NAME
+        held := held ++ [astext (← unsealbox namekey entry.name AAD_NAME
           "a secret name is damaged")]
       pure held
     | none => do
@@ -777,7 +777,7 @@ def vaultget (v : Vault) (name : String) : IO (Option String) := do
     match entryrecordof file (← entryid key) with
     | none => return none
     | some entry =>
-      return some (textof (← unsealbox key entry.value (AAD_SECRET ++ name)
+      return some (astext (← unsealbox key entry.value (AAD_SECRET ++ name)
         ("the value of " ++ name ++ " is damaged")))
 
 def vaulthas (v : Vault) (name : String) : IO Bool := do
@@ -890,7 +890,7 @@ def vaultkeys (v : Vault) : IO (List VaultKeyInfo) := do
     match got with
     | none => out := out ++ [{ key := record.id }]
     | some plain =>
-      match Json.parse (textof plain) with
+      match jsonof plain with
       | some noted@(.obj _) =>
         let names := match noted.get? "grants" with
           | some (.arr items) => items.filterMap Json.asstr
@@ -959,11 +959,11 @@ def vaultrotate (v : Vault) : IO Unit := locked v do
   let mut held : List (String × String) := []
 
   for entry in file.entries do
-    let name := textof (← unsealbox oldnamekey entry.name AAD_NAME "a secret name is damaged")
+    let name := astext (← unsealbox oldnamekey entry.name AAD_NAME "a secret name is damaged")
     let key ← secretkey oldroot name
     let value ← unsealbox key entry.value (AAD_SECRET ++ name)
       ("the value of " ++ name ++ " is damaged")
-    held := held ++ [(name, textof value)]
+    held := held ++ [(name, astext value)]
 
   let root ← randombytes KEYLEN
   let namekey ← mac root LABEL_NAMES

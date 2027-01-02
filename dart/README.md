@@ -96,6 +96,7 @@ values, a signed request body, and the SigV4 output all need.
 | `plugins/plugins.dart` | the full set, `allplugins` |
 | `test/sekreto_test.dart` | the conformance suite |
 | `test/plugins_test.dart` | the plugin seam, which the suite cannot see |
+| `test/text_test.dart` | text that is not UTF-8, from variables, files and children |
 | `test/coreonly.dart` | the core, compiled with the plugins absent |
 | `cli/cli.dart` | the app that needs a secret |
 
@@ -203,6 +204,10 @@ make build
   that decodes to infinity, and renders an integral number as `1` rather
   than Dart's `1.0`, so this port's output matches every other port's
   byte for byte.
+- **A variable that is not UTF-8 is read on Linux.** Dart leaves such a
+  variable out of `Platform.environment`, as if it were not set. The port
+  takes its bytes from `/proc/self/environ`, and a byte that is not UTF-8
+  becomes U+FFFD. Elsewhere such a variable reads as not set.
 - **SHA-256 and HMAC are hand-rolled.** The SDK has none and the
   dependency rule admits none, so `crypto.dart` writes out FIPS 180-4 and
   RFC 2104. Nothing asserts the digests directly: a SigV4 signature is a

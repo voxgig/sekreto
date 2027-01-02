@@ -385,6 +385,87 @@ internal static class Seam
             Eq(live.TryGet("api.token"), "later", "after the value is set");
         });
 
+        // What a secret holds after `tok-`, and the text that the canonical
+        // port reads. A weaker store is behind each, so a text taken for an
+        // absent one shows.
+        Case("a text that is not UTF-8 is read as the canonical reads it", () =>
+        {
+            var texts = new (string, byte[], string)[]
+            {
+                ("good", new byte[] { 0xC3, 0xA9, 0xE2, 0x98, 0x83, 0xF0, 0x9F, 0x98, 0x80 }, "\u00e9\u2603\ud83d\ude00"),
+                ("a lone FF", new byte[] { 0xFF }, "\ufffd"),
+                ("a letter of Latin-1", new byte[] { 0xE9, 0x61 }, "\ufffda"),
+                ("cut at its end", new byte[] { 0xE2, 0x98 }, "\ufffd"),
+                ("cut in the middle", new byte[] { 0xE2, 0x98, 0x61 }, "\ufffda"),
+                ("four bytes, cut at three", new byte[] { 0xF0, 0x9F, 0x98 }, "\ufffd"),
+                ("overlong", new byte[] { 0xE0, 0x80, 0xAF }, "\ufffd\ufffd\ufffd"),
+                ("a surrogate", new byte[] { 0xED, 0xA0, 0x80 }, "\ufffd\ufffd\ufffd"),
+                ("past U+10FFFF", new byte[] { 0xF4, 0x90, 0x80, 0x80 }, "\ufffd\ufffd\ufffd\ufffd"),
+            };
+
+            DirectoryInfo dir = Directory.CreateTempSubdirectory("sekreto-text");
+            try
+            {
+                string held = Path.Combine(dir.FullName, "API_TOKEN");
+                string dotenv = Path.Combine(dir.FullName, ".env");
+                string tool = Path.Combine(dir.FullName, "tool");
+                File.WriteAllText(tool, "#!/bin/sh\ncat \"$(dirname \"$0\")/API_TOKEN\"\n");
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                }
+
+                string Answer(Dictionary<string, object> spec) => new Sekreto(new SekretoOptions
+                {
+                    Plugins = SekretoPlugins.All(),
+                    Providers = new List<object>
+                    {
+                        spec,
+                        Spec("kind", "memory", "values", Spec("API_TOKEN", "weaker")),
+                    },
+                }).Get("api.token");
+
+                foreach ((string label, byte[] raw, string text) in texts)
+                {
+                    byte[] token = "tok-"u8.ToArray().Concat(raw).ToArray();
+                    File.WriteAllBytes(held, token);
+                    // A byte order mark, and a comment that is not UTF-8,
+                    // must not cost the file its key.
+                    File.WriteAllBytes(dotenv, new byte[] { 0xEF, 0xBB, 0xBF }
+                        .Concat("API_TOKEN="u8.ToArray()).Concat(token)
+                        .Concat(new byte[] { 0x0A, 0x23, 0xE9 }).ToArray());
+
+                    Eq(Answer(Spec("kind", "file", "dir", dir.FullName)), "tok-" + text, "file: " + label);
+                    Eq(Answer(Spec("kind", "dotenv", "file", dotenv)), "tok-" + text, "dotenv: " + label);
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        Eq(Answer(Spec("kind", "boru", "command", tool)), "tok-" + text, "boru: " + label);
+                        Eq(Answer(Spec("kind", "secretspec", "command", tool)), "tok-" + text, "secretspec: " + label);
+                    }
+                }
+
+                // The first bytes of a text say nothing of its encoding.
+                foreach ((byte[] raw, string text) in new (byte[], string)[]
+                {
+                    (new byte[] { 0xFF, 0xFE, 0x61, 0x00 }, "\ufffd\ufffda\0"),
+                    (new byte[] { 0xFE, 0xFF, 0x00, 0x61 }, "\ufffd\ufffd\0a"),
+                    (new byte[] { 0xEF, 0xBB, 0xBF, 0x61 }, "\ufeffa"),
+                })
+                {
+                    File.WriteAllBytes(held, raw);
+                    Eq(Answer(Spec("kind", "file", "dir", dir.FullName)), text, "file: a mark");
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        Eq(Answer(Spec("kind", "boru", "command", tool)), text, "boru: a mark");
+                    }
+                }
+            }
+            finally
+            {
+                dir.Delete(true);
+            }
+        });
+
         Case("the cli passes the full set", () =>
         {
             string source = File.ReadAllText(Here("cli", "Program.cs"));

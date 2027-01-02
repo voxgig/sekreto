@@ -695,6 +695,12 @@ hexcase = fn ->
     "json escapes a run of control bytes"
   )
 
+  PluginsTest.same(
+    "\"jwt-\uFFFD\"",
+    Sekreto.Json.quotestr(<<"jwt-", 0xFF>>),
+    "json writes a byte that is not UTF-8 as U+FFFD"
+  )
+
   # The escaper: UPPERCASE %XX for every byte that is not unreserved.
   for byte <- 0..255 do
     unreserved =

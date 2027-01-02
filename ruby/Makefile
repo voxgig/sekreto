@@ -44,6 +44,7 @@ test: deps
 	PLUGIN_HOME=$(PLUGIN) ruby test/test_refuse.rb
 	PLUGIN_HOME=$(PLUGIN) ruby test/test_env.rb
 	PLUGIN_HOME=$(PLUGIN) ruby test/test_redact.rb
+	PLUGIN_HOME=$(PLUGIN) ruby test/test_text.rb
 
 clean:
 
