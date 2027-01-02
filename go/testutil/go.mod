@@ -15,7 +15,7 @@ module github.com/voxgig/sekreto/go/testutil
 go 1.21
 
 require (
-	github.com/voxgig/omni/go v0.1.0
+	github.com/voxgig/omni/go v0.2.0
 	github.com/voxgig/sekreto/go v0.0.0
 )
 
