@@ -194,6 +194,27 @@ public final class PluginsTest {
         "a provider refusing its own configuration");
   }
 
+  // Options can hold a number that JSON has no text for. An infinite kv is
+  // no version, and NaN is none given, as the address asked shows.
+  static void aninfinitekvisnoversion() {
+    Map<Number, String> cases = new LinkedHashMap<>();
+    cases.put(Double.POSITIVE_INFINITY, "sekreto: hashicorp: unsupported kv version: Infinity");
+    cases.put(Double.NEGATIVE_INFINITY, "sekreto: hashicorp: unsupported kv version: -Infinity");
+    cases.put(Double.NaN, "asked http://127.0.0.1:1/v1/secret/data/api");
+    cases.put(Float.POSITIVE_INFINITY, "sekreto: hashicorp: unsupported kv version: Infinity");
+    cases.put(Float.NEGATIVE_INFINITY, "sekreto: hashicorp: unsupported kv version: -Infinity");
+    cases.put(Float.NaN, "asked http://127.0.0.1:1/v1/secret/data/api");
+
+    cases.forEach((held, want) -> same(want,
+        refused(() -> new Sekreto(new Sekreto.Options()
+            .plugins(List.of(Hashicorp.PLUGIN))
+            .providers(List.of(Map.of("kind", "hashicorp",
+                "addr", "http://127.0.0.1:1", "token", "t", "kv", held)))
+            .refuse((method, url) -> new SekretoError("asked " + url)))
+            .get("api.token")),
+        "a kv of " + held));
+  }
+
   // ...and any other error is not sekreto's to rewrite: it surfaces as
   // the host reports it, naming the instance and the cause.
   static void anyothererrorraisedindefineisthehostsreportofit() {
@@ -805,6 +826,7 @@ public final class PluginsTest {
     testcase("repeatedstore", PluginsTest::arepeatedstorenamekeepsthestoreandnumberstheinstance);
     testcase("storenametag", PluginsTest::astorenamemustbeavalidtag);
     testcase("sekretoerror", PluginsTest::asekretoerrorraisedindefinecomesbackoutasitself);
+    testcase("kvinfinite", PluginsTest::aninfinitekvisnoversion);
     testcase("othererror", PluginsTest::anyothererrorraisedindefineisthehostsreportofit);
     testcase("customkind", PluginsTest::acustomkindisoneproviderplugincall);
     testcase("replacebuiltin", PluginsTest::apluginmayreplaceabuiltinkind);

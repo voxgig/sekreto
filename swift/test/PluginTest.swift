@@ -343,6 +343,30 @@ func akvthatisnoversionisrefused() throws {
   }
 }
 
+private final class Odd {}
+
+// Options can hold a number that JSON has no text for. An infinite kv is no
+// version, and NaN is none given, as the address asked shows.
+func aninfinitekvisnoversion() throws {
+  let unsupported = "sekreto: hashicorp: unsupported kv version: "
+  let cases: [(Value, String)] = [
+    (.num(.infinity), unsupported + "Infinity"), (.num(-.infinity), unsupported + "-Infinity"),
+    (.num(.nan), "asked http://127.0.0.1:1/v1/secret/data/api"),
+    (.opaque(Odd()), unsupported + "Odd"),
+  ]
+
+  for (kv, want) in cases {
+    var spec = ProviderSpec(kind: "hashicorp", addr: "http://127.0.0.1:1", token: "t")
+    spec.kv = kv
+    let got = try refusal("kv: \(want)") {
+      _ = try makesekreto(
+        [spec], plugins: [hashicorp], refuse: { _, url in SekretoError("asked " + url) }
+      ).get("api.token")
+    }
+    try same(got, want, "kv: \(want)")
+  }
+}
+
 // A null among a memory store's values is a miss. Read as an empty text,
 // it answered ahead of the next store, with an empty credential.
 func anullvalueinadocumentisamiss() throws {
@@ -930,6 +954,7 @@ func main() -> Int32 {
   testcase("storename", astorenamemustbeavalidtag)
   testcase("sekretoerror", asekretoerrorthrownindefinecomesbackoutasitself)
   testcase("kvasgiven", akvthatisnoversionisrefused)
+  testcase("kvinfinite", aninfinitekvisnoversion)
   testcase("nullvalue", anullvalueinadocumentisamiss)
   testcase("othererror", anyothererrorthrownindefineisthehostsreportofit)
   testcase("customkind", acustomkindisoneproviderplugincall)

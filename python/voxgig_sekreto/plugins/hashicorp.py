@@ -14,8 +14,9 @@ def kvof(given):
     other falsy values, and of the rest the numbers 1 and 2 alone are
     versions: True is not 1 here, and '1' is a text."""
     isnum = isinstance(given, (int, float)) and not isinstance(given, bool)
+    isnan = isnum and given != given
 
-    if given is None or given is False or '' == given or (isnum and 0 == given):
+    if given is None or given is False or '' == given or isnan or (isnum and 0 == given):
         return 2
 
     if isnum and given in (1, 2):
@@ -28,7 +29,11 @@ def kvof(given):
     elif isinstance(given, float) and given.is_integer():
         text = str(int(given))
     else:
-        text = writejson(given)
+        try:
+            text = writejson(given)
+        except (TypeError, ValueError, RecursionError):
+            # JSON has no text for it, so its type is named.
+            text = type(given).__name__
 
     raise SekretoError('sekreto: hashicorp: unsupported kv version: ' + text)
 

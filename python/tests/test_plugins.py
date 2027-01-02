@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import unittest
+from decimal import Decimal
 
 from pluginhome import pluginhome, pluginpath
 
@@ -132,6 +133,32 @@ class TestPlugins(unittest.TestCase):
                 'providers': [{'kind': 'hashicorp', 'addr': 'http://127.0.0.1:1', 'token': 't', 'kv': 3}],
             })
         self.assertEqual(str(caught.exception), 'sekreto: hashicorp: unsupported kv version: 3')
+
+    def refusalofkv(self, kv):
+        with self.assertRaises(SekretoError) as caught:
+            Sekreto({
+                'plugins': [hashicorp],
+                'providers': [{'kind': 'hashicorp', 'addr': 'http://127.0.0.1:1', 'token': 't', 'kv': kv}],
+                'refuse': lambda method, url: SekretoError('asked ' + url),
+            }).get('api.token')
+        return str(caught.exception)
+
+    # Options can hold a number that JSON has no text for. An infinite kv is
+    # no version, and NaN is none given, as the address asked shows.
+    def test_an_infinite_kv_is_no_version(self):
+        unsupported = 'sekreto: hashicorp: unsupported kv version: '
+        self.assertEqual(self.refusalofkv(float('inf')), unsupported + 'Infinity')
+        self.assertEqual(self.refusalofkv(float('-inf')), unsupported + '-Infinity')
+        self.assertEqual(
+            self.refusalofkv(float('nan')), 'asked http://127.0.0.1:1/v1/secret/data/api')
+
+    def test_a_kv_that_json_has_no_text_for_is_named_by_its_type(self):
+        for kv, want in [
+            (Decimal(1), 'Decimal'), (b'1', 'bytes'), ({1}, 'set'), (object(), 'object'),
+            (10 ** 5000, 'int'),
+        ]:
+            self.assertEqual(
+                self.refusalofkv(kv), 'sekreto: hashicorp: unsupported kv version: ' + want)
 
     # ...and any other error is not sekreto's to rewrite: it surfaces as
     # the host reports it, naming the instance and the cause.

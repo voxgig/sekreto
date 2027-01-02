@@ -24,7 +24,7 @@ use File::Spec;
 use IO::Socket::INET ();
 use JSON::PP ();
 use POSIX ();
-use Test::More tests => 21;
+use Test::More tests => 23;
 
 use PluginHome ();
 
@@ -245,6 +245,45 @@ subtest 'a SekretoError raised in define comes back out as itself' => sub {
 
     isa_ok( $@, 'Voxgig::Sekreto::SekretoError', 'the error' );
     is( "$@", 'sekreto: hashicorp: unsupported kv version: 3', 'and it is byte for byte' );
+};
+
+sub refusalofkv {
+    my ($kv) = @_;
+    my %spec = ( kind => 'hashicorp', addr => 'http://127.0.0.1:1', token => 't', kv => $kv );
+    eval {
+        Voxgig::Sekreto->new(
+            {
+                plugins   => [ hashicorp() ],
+                providers => [ \%spec ],
+                refuse    => sub { Voxgig::Sekreto::SekretoError->new( 'asked ' . $_[1] ) },
+            }
+        )->get('api.token');
+    };
+    return "$@";
+}
+
+# Options can hold a number that JSON has no text for. An infinite kv is no
+# version, and NaN is none given, as the address asked shows.
+subtest 'an infinite kv is no version' => sub {
+    plan tests => 3;
+
+    my $infinity    = 9**9**9;
+    my $unsupported = 'sekreto: hashicorp: unsupported kv version: ';
+    is( refusalofkv($infinity),  $unsupported . 'Infinity',  'an infinity' );
+    is( refusalofkv(-$infinity), $unsupported . '-Infinity', 'the other' );
+    is( refusalofkv( $infinity - $infinity ),
+        'asked http://127.0.0.1:1/v1/secret/data/api', 'NaN' );
+};
+
+subtest 'a kv that JSON has no text for is named by its type' => sub {
+    my @cases = (
+        [ sub { 1 }, 'CODE' ], [ \'x', 'SCALAR' ], [ [ sub { 1 } ], 'ARRAY' ],
+        [ bless( {}, 'Thing' ), 'Thing' ],
+    );
+    plan tests => scalar @cases;
+
+    is( refusalofkv( $_->[0] ), 'sekreto: hashicorp: unsupported kv version: ' . $_->[1], $_->[1] )
+        for @cases;
 };
 
 # ...and any other error is not sekreto's to rewrite: it surfaces as the host

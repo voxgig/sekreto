@@ -186,6 +186,38 @@ class TestPlugins < Minitest::Test
     assert_equal 'sekreto: hashicorp: unsupported kv version: 3', err.message
   end
 
+  def refusalofkv(held)
+    err = assert_raises(VoxgigSekreto::SekretoError) do
+      VoxgigSekreto::Sekreto.new(
+        'plugins' => [VoxgigSekreto::Plugins::HASHICORP],
+        'providers' => [{ 'kind' => 'hashicorp', 'addr' => 'http://127.0.0.1:1',
+                          'token' => 't', 'kv' => held }],
+        'refuse' => ->(_method, url) { VoxgigSekreto::SekretoError.new('asked ' + url) }
+      ).get('api.token')
+    end
+
+    err.message
+  end
+
+  # Options can hold a number that JSON has no text for. An infinite kv is
+  # no version, and NaN is none given, as the address asked shows.
+  def test_an_infinite_kv_is_no_version
+    unsupported = 'sekreto: hashicorp: unsupported kv version: '
+
+    assert_equal unsupported + 'Infinity', refusalofkv(Float::INFINITY)
+    assert_equal unsupported + '-Infinity', refusalofkv(-Float::INFINITY)
+    assert_equal 'asked http://127.0.0.1:1/v1/secret/data/api', refusalofkv(Float::NAN)
+  end
+
+  def test_a_kv_that_json_has_no_text_for_is_named_by_its_class
+    [
+      [[Float::NAN], 'Array'], ["\xff".b, 'String'], [Object.new, 'Object'], [proc {}, 'Proc'],
+      [Class.new.new, 'Object']
+    ].each do |held, want|
+      assert_equal 'sekreto: hashicorp: unsupported kv version: ' + want, refusalofkv(held)
+    end
+  end
+
   # ...and any other error is not sekreto's to rewrite: it surfaces as the
   # host reports it, naming the instance and the cause.
   def test_any_other_error_raised_in_define_is_the_hosts_report_of_it

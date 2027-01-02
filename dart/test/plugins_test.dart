@@ -521,6 +521,35 @@ void main(List<String> args) {
     });
   });
 
+  // Options can hold a number that JSON has no text for. An infinite kv is
+  // no version, and NaN is none given, as the address asked shows.
+  testcase('an infinite kv is no version', () {
+    const unsupported = 'sekreto: hashicorp: unsupported kv version: ';
+    final cases = {
+      double.infinity: '${unsupported}Infinity',
+      double.negativeInfinity: '$unsupported-Infinity',
+      double.nan: 'asked http://127.0.0.1:1/v1/secret/data/api',
+    };
+
+    cases.forEach((held, want) {
+      final read = specof({
+        'kind': 'hashicorp',
+        'addr': 'http://127.0.0.1:1',
+        'token': 't',
+        'kv': held,
+      });
+
+      eq(
+        want,
+        refusal(() => sekreto(
+              [read],
+              plugins: [hashicorp],
+              refuse: (method, url) => SekretoError('asked $url'),
+            ).get('api.token')),
+      );
+    });
+  });
+
   // ...and any other error is not sekreto's to rewrite: it surfaces as the
   // host reports it, naming the instance and the cause.
   testcase("any other error raised in define is the host's report of it", () {

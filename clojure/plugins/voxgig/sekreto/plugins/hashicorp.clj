@@ -99,12 +99,13 @@
 
 (defn- kvof
   "The KV version a spec names. None given is 2, as are JavaScript's other
-  falsy values, which Clojure holds true: 0 and an empty text. Of the rest
-  the numbers 1 and 2 alone are versions, compared with `==`, as a
+  falsy values, which Clojure holds true: 0, NaN and an empty text. Of the
+  rest the numbers 1 and 2 alone are versions, compared with `==`, as a
   document's 1 may arrive as the double 1.0."
   [given]
   (cond
-    (or (nil? given) (false? given) (= "" given) (and (number? given) (zero? given)))
+    (or (nil? given) (false? given) (= "" given)
+        (and (number? given) (or (zero? given) (Double/isNaN (double given)))))
     2
 
     (and (number? given) (or (== 1 given) (== 2 given)))

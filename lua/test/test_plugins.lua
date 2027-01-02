@@ -351,6 +351,29 @@ testcase('a SekretoError raised in define comes back out as itself', function()
   end, 'sekreto: hashicorp: unsupported kv version: 3', 'a refused kv version')
 end)
 
+-- Options can hold a number that JSON has no text for. An infinite kv is no
+-- version, and NaN is none given, as the address asked shows. What is no
+-- value of JSON's is named by its type.
+testcase('an infinite kv is no version', function()
+  local hashicorp = require('sekreto.plugins.hashicorp').hashicorp
+  local unsupported = 'sekreto: hashicorp: unsupported kv version: '
+
+  for _, case in ipairs({
+    { math.huge, unsupported .. 'Infinity' }, { -math.huge, unsupported .. '-Infinity' },
+    { 0 / 0, 'asked http://127.0.0.1:1/v1/secret/data/api' },
+    { print, unsupported .. 'function' }, { { 1 }, unsupported .. 'table' },
+  }) do
+    sekretoerror(function()
+      sekreto.sekreto({
+        plugins = { hashicorp },
+        providers = { { kind = 'hashicorp', addr = 'http://127.0.0.1:1',
+                        token = 't', kv = case[1] } },
+        refuse = function(_, url) return sekreto.SekretoError('asked ' .. url) end,
+      }):get('api.token')
+    end, case[2], 'a kv that JSON has no text for')
+  end
+end)
+
 -- ...and any other error is not sekreto's to rewrite: it surfaces as the
 -- host reports it, naming the instance and the cause.
 testcase("any other error raised in define is the host's report of it", function()

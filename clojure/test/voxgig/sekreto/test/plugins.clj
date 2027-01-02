@@ -177,6 +177,22 @@
                    {:plugins [hashicorp]}))
         "a provider refusing its own configuration"))
 
+;; Options can hold a number that JSON has no text for. An infinite kv is no
+;; version, and NaN is none given, as the address asked shows.
+(defn aninfinitekvisnoversion []
+  (doseq [[held want] [[##Inf "sekreto: hashicorp: unsupported kv version: Infinity"]
+                       [##-Inf "sekreto: hashicorp: unsupported kv version: -Infinity"]
+                       [##NaN "asked http://127.0.0.1:1/v1/secret/data/api"]]
+          kv [held (Float/valueOf (str held))]]
+    (same want
+          (refused #(sekreto/get
+                     (sekreto/sekreto
+                      [{:kind "hashicorp" :addr "http://127.0.0.1:1" :token "t" :kv kv}]
+                      {:plugins [hashicorp]
+                       :refuse (fn [_method url] (sekreto/sekretoerror (str "asked " url)))})
+                     "api.token"))
+          (str "a kv of " kv))))
+
 ;; ...and any other error is not sekreto's to rewrite: it surfaces as the
 ;; host reports it, naming the instance and the cause.
 (defn anyothererrorraisedindefineisthehostsreportofit []
@@ -639,6 +655,7 @@
   (testcase "repeatedstore" arepeatedstorenamekeepsthestoreandnumberstheinstance)
   (testcase "storenametag" astorenamemustbeavalidtag)
   (testcase "sekretoerror" asekretoerrorraisedindefinecomesbackoutasitself)
+  (testcase "kvinfinite" aninfinitekvisnoversion)
   (testcase "othererror" anyothererrorraisedindefineisthehostsreportofit)
   (testcase "customkind" acustomkindisoneproviderplugincall)
   (testcase "replacebuiltin" apluginmayreplaceabuiltinkind)

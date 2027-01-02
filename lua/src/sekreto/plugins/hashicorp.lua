@@ -26,10 +26,11 @@ local fetchjson = httpjson.fetchjson
 local M = {}
 
 --- The KV version a spec names. None given is 2, as are JavaScript's other
---- falsy values, which Lua holds true: 0 and an empty text. Of the rest
---- the numbers 1 and 2 alone are versions.
+--- falsy values, which Lua holds true: 0, NaN and an empty text. Of the
+--- rest the numbers 1 and 2 alone are versions.
 local function kvof(given)
-  if nil == given or json.NULL == given or false == given or 0 == given or '' == given then
+  if nil == given or json.NULL == given or false == given or 0 == given or '' == given
+      or given ~= given then
     return 2
   end
 
@@ -37,10 +38,21 @@ local function kvof(given)
     return math.tointeger(given)
   end
 
+  -- JSON has no text for an infinity, a function, or a table that its
+  -- reader did not make. The first is put as JavaScript puts it, and the
+  -- others are named by their type.
+  local named
+  if math.huge == given or -math.huge == given then
+    named = 0 < given and 'Infinity' or '-Infinity'
+  elseif json.isarr(given) or json.isobj(given) then
+    named = json.stringify(given)
+  else
+    named = json.text(given) or type(given)
+  end
+
   -- A version typo like kv: 3 must not quietly behave as v2 and turn its
   -- 404s into misses; there is nothing safe to assume it meant.
-  fail('sekreto: hashicorp: unsupported kv version: ' ..
-    (json.text(given) or json.stringify(given)))
+  fail('sekreto: hashicorp: unsupported kv version: ' .. named)
 end
 
 --- HashiCorp Vault.

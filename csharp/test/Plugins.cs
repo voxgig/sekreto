@@ -578,6 +578,36 @@ internal static class Seam
                 "sekreto: hashicorp: unsupported kv version: 3", "the message, byte for byte");
         });
 
+        // Options can hold a number that JSON has no text for. An infinite
+        // kv is no version, and NaN is none given, as the address asked
+        // shows.
+        Case("an infinite kv is no version", () =>
+        {
+            const string UNSUPPORTED = "sekreto: hashicorp: unsupported kv version: ";
+            var cases = new (object, string)[]
+            {
+                (double.PositiveInfinity, UNSUPPORTED + "Infinity"),
+                (double.NegativeInfinity, UNSUPPORTED + "-Infinity"),
+                (double.NaN, "asked http://127.0.0.1:1/v1/secret/data/api"),
+                (float.PositiveInfinity, UNSUPPORTED + "Infinity"),
+                (float.NegativeInfinity, UNSUPPORTED + "-Infinity"),
+                (float.NaN, "asked http://127.0.0.1:1/v1/secret/data/api"),
+            };
+
+            foreach ((object held, string want) in cases)
+            {
+                Eq(Refused(() => new Sekreto(new SekretoOptions
+                {
+                    Plugins = new List<Definition> { Hashicorp.Plugin },
+                    Providers = new List<object>
+                    {
+                        Spec("kind", "hashicorp", "addr", "http://127.0.0.1:1", "token", "t", "kv", held),
+                    },
+                    Refuse = (method, url) => new SekretoError("asked " + url),
+                }).Get("api.token"), "a kv of " + held), want, "a kv of " + held);
+            }
+        });
+
         // ...and any other error is not sekreto's to rewrite: it surfaces as
         // the host reports it, naming the instance and the cause.
         Case("any other error raised in define is the host's report of it", () =>

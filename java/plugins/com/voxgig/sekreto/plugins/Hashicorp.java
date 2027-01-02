@@ -89,11 +89,13 @@ public final class Hashicorp implements Provider {
    * versions: intValue() would make 1 of 1.5, and a text is no number.
    */
   static int kvof(Object given) {
-    if (null == given || Boolean.FALSE.equals(given) || "".equals(given)) {
+    boolean isnum = given instanceof Number;
+    double held = isnum ? ((Number) given).doubleValue() : Double.NaN;
+
+    if (null == given || Boolean.FALSE.equals(given) || "".equals(given)
+        || (isnum && Double.isNaN(held))) {
       return 0;
     }
-
-    double held = given instanceof Number ? ((Number) given).doubleValue() : Double.NaN;
 
     if (0 == held || 1 == held || 2 == held) {
       return (int) held;

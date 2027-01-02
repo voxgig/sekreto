@@ -605,10 +605,10 @@ tools that write these files disagree about it.
 KV v2 (the default): `api.token` reads `{addr}/v1/{mount}/data/api` with
 an `X-Vault-Token` header and takes the `token` field of `data.data`.
 KV v1 (`kv: 1`) reads `{addr}/v1/{mount}/api` and takes the field of
-`data`. A `kv` that is absent, `null`, `false`, `0` or an empty string is
-version 2. Any other `kv` value that is not the number 1 or the number 2
-raises, in every port, and that includes `'1'`, `1.5` and `true` — a
-version typo must not silently behave as v2 and turn its 404 responses
+`data`. A `kv` that is absent, `null`, `false`, `0`, `NaN` or an empty
+string is version 2. Any other `kv` value that is not the number 1 or the
+number 2 raises, in every port, and that includes `'1'`, `1.5` and `true`
+— a version typo must not silently behave as v2 and turn its 404 responses
 into misses. A port whose spec holds `kv` as a whole number keeps a
 document's `kv` that is not one in the spec's `kvjson` field, as JSON, and
 judges that. This is Vault's published

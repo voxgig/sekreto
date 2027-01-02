@@ -276,6 +276,31 @@ testcase('asekretoerrorthrownindefinecomesbackoutasitself', function (): void {
     same('sekreto: hashicorp: unsupported kv version: 3', $err->getMessage());
 });
 
+function refusalofkv(mixed $kv): string
+{
+    return threw(SekretoError::class, fn() => (new Sekreto([
+        'plugins' => [hashicorp()],
+        'providers' => [['kind' => 'hashicorp', 'addr' => 'http://127.0.0.1:1',
+                         'token' => 't', 'kv' => $kv]],
+        'refuse' => fn(string $method, string $url) => new SekretoError('asked ' . $url),
+    ]))->get('api.token'))->getMessage();
+}
+
+// Options can hold a number that JSON has no text for. An infinite kv is
+// no version, and NaN is none given, as the address asked shows.
+testcase('aninfinitekvisnoversion', function (): void {
+    $unsupported = 'sekreto: hashicorp: unsupported kv version: ';
+    same($unsupported . 'Infinity', refusalofkv(INF));
+    same($unsupported . '-Infinity', refusalofkv(-INF));
+    same('asked http://127.0.0.1:1/v1/secret/data/api', refusalofkv(NAN));
+});
+
+testcase('akvthatjsonhasnotextforisnamedbyitstype', function (): void {
+    foreach ([[[NAN], 'array'], [["\xff"], 'array'], [STDIN, 'resource (stream)']] as [$kv, $want]) {
+        same('sekreto: hashicorp: unsupported kv version: ' . $want, refusalofkv($kv));
+    }
+});
+
 // ...and any other error is not sekreto's to rewrite: it surfaces as the
 // host reports it, naming the instance and the cause.
 testcase('anyothererrorthrownindefineisthehostsreportofit', function (): void {
