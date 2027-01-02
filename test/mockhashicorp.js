@@ -11,10 +11,14 @@
 // That is HashiCorp's published wire protocol, so this mock is a genuine
 // stand-in: the provider talks to it exactly as it would to a real Vault.
 //
-// The one answer no Vault gives: a read under the mount `leadingzero` or
+// The answers no Vault gives: a read under the mount `leadingzero` or
 // `nan` is a 200 whose body holds a number that JSON has not, and under a
 // mount named `escape...` one whose `\u` escape is not four hex digits.
-// Every port must refuse each as JSON.parse does.
+// Every port must refuse each as JSON.parse does. Under a mount named
+// `size...` the body comes in chunks, and the first size line is no size.
+//
+// Under the mount `chunked` the secret comes in two good chunks, which meet
+// inside a character of two bytes.
 //
 // With --namespace=<ns>, every request (logins included) must carry
 // X-Vault-Namespace: <ns> - which is how a port's namespace support is
@@ -65,6 +69,12 @@ const NOTJSON = {
   escapeunderscore: '{"data":{"data":{"token":"\\u00_1"}}}',
 }
 
+const NOTSIZE = {
+  sizenegative: '-6',
+  sizewraps: '7FFFFFFFFFFFFFFA',
+  sizelargest: 'ffffffffffffffff',
+}
+
 // The same name split sekreto's `vaultref` performs, so that the mock and
 // the library agree without sharing code.
 function vaultref(name) {
@@ -95,6 +105,20 @@ function send(res, code, body) {
   const text = JSON.stringify(body)
   res.writeHead(code, { 'content-type': 'application/json' })
   res.end(text)
+}
+
+// Written to the socket, as node's own server sends no odd size line.
+function sendchunks(res, chunks) {
+  res.socket.write(
+    'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n' +
+      'transfer-encoding: chunked\r\nconnection: close\r\n\r\n',
+  )
+  for (const [size, bytes] of chunks) {
+    res.socket.write(size + '\r\n')
+    res.socket.write(bytes)
+    res.socket.write('\r\n')
+  }
+  res.socket.end('0\r\n\r\n')
 }
 
 function readbody(req) {
@@ -143,6 +167,20 @@ const server = http.createServer(async (req, res) => {
   if (Object.hasOwn(NOTJSON, mount)) {
     res.writeHead(200, { 'content-type': 'application/json' })
     return res.end(NOTJSON[mount])
+  }
+
+  if (Object.hasOwn(NOTSIZE, mount)) {
+    return sendchunks(res, [[NOTSIZE[mount], '{"data":{"data":{"token":"no"}}}']])
+  }
+
+  if ('chunked' === mount) {
+    const body = { data: { data: pathdata('api'), metadata: { by: '\u00e9' } } }
+    const raw = Buffer.from(JSON.stringify(body))
+    const cut = raw.indexOf(0xc3) + 1
+    return sendchunks(res, [
+      ['0' + cut.toString(16) + ';half=1', raw.subarray(0, cut)],
+      [(raw.length - cut).toString(16), raw.subarray(cut)],
+    ])
   }
 
   const kv2 = req.url.match(/^\/v1\/([^/]+)\/data\/([^?]+)/)
