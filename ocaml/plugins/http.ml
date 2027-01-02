@@ -219,6 +219,22 @@ let findbytes (hay : string) (needle : string) : int option =
    fall inside a multibyte character, so a secret with any non-ASCII
    character in it would otherwise be cut in half. *)
 let dechunk (raw : string) : string option =
+  (* Hex digits and nothing else. `int_of_string` takes underscores, and
+     wraps a size past the largest int, which comes back negative. *)
+  let chunksize text =
+    let digit ch = match ch with
+      | '0' .. '9' -> Some (Char.code ch - Char.code '0')
+      | 'a' .. 'f' -> Some (Char.code ch - Char.code 'a' + 10)
+      | 'A' .. 'F' -> Some (Char.code ch - Char.code 'A' + 10)
+      | _ -> None
+    in
+    let add sofar ch = match sofar, digit ch with
+      | Some size, Some value when size <= (max_int - value) / 16 -> Some (size * 16 + value)
+      | _ -> None
+    in
+    if "" = text then None else Seq.fold_left add (Some 0) (String.to_seq text)
+  in
+
   let out = Buffer.create (String.length raw) in
   let len = String.length raw in
 
@@ -238,12 +254,12 @@ let dechunk (raw : string) : string option =
         | None -> header
         | Some at -> String.sub header 0 at
       in
-      (match int_of_string_opt ("0x" ^ trim head) with
+      (match chunksize (trim head) with
       | None -> None
       | Some 0 -> Some (Buffer.contents out)
       | Some size ->
         let body = mark + 2 in
-        if body + size > len then None
+        if size > len - body then None
         else begin
           Buffer.add_string out (String.sub raw body size);
           walk (body + size + 2)

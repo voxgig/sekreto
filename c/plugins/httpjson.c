@@ -314,9 +314,9 @@ static int dechunk(sek_pool *pool, const char *raw, size_t len, sek_buf *out) {
   for (;;) {
     const char *crlf = findbytes(rest, left, "\r\n", 2);
     char *header;
-    char *stop = NULL;
     unsigned long size;
     size_t headlen;
+    size_t digits;
 
     if (NULL == crlf) {
       return 0;
@@ -331,10 +331,14 @@ static int dechunk(sek_pool *pool, const char *raw, size_t len, sek_buf *out) {
       }
     }
 
-    size = strtoul(header, &stop, 16);
-    if (stop == header) {
+    /* strtoul also takes a sign and a 0x, and stops at the first byte that
+     * is no digit. */
+    header += strspn(header, " \t");
+    digits = strspn(header, "0123456789abcdefABCDEF");
+    if (0 == digits || '\0' != header[digits + strspn(header + digits, " \t")]) {
       return 0;
     }
+    size = strtoul(header, NULL, 16);
 
     left -= headlen + 2;
     rest = crlf + 2;

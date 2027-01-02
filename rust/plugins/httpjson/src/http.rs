@@ -367,7 +367,12 @@ fn dechunk(raw: &[u8]) -> Option<Vec<u8>> {
         let at = findbytes(rest, b"\r\n")?;
 
         let header = std::str::from_utf8(&rest[..at]).ok()?;
-        let size = usize::from_str_radix(header.split(';').next()?.trim(), 16).ok()?;
+        let digits = header.split(';').next()?.trim();
+        // from_str_radix takes a plus sign.
+        if digits.starts_with('+') {
+            return None;
+        }
+        let size = usize::from_str_radix(digits, 16).ok()?;
 
         let body = rest.get(at + 2..)?;
 

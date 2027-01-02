@@ -300,21 +300,23 @@ bool dechunk(const std::string& raw, std::string& out) {
     size_t semi = header.find(';');
     if (std::string::npos != semi) header = header.substr(0, semi);
 
-    char* stop = nullptr;
-    long size = std::strtol(header.c_str(), &stop, 16);
-    // A length that is not hex at all is a malformed body, not a zero
-    // chunk: strtol answers 0 for both.
-    if (nullptr == stop || stop == header.c_str() || 0 > size) return false;
+    // Hex digits and nothing else: strtoul also takes a sign and a 0x, and
+    // answers 0 for a length that is no number.
+    size_t first = header.find_first_not_of(" \t");
+    if (std::string::npos == first) return false;
+    std::string digits = header.substr(first, header.find_last_not_of(" \t") + 1 - first);
+    if (std::string::npos != digits.find_first_not_of("0123456789abcdefABCDEF")) return false;
 
+    unsigned long size = std::strtoul(digits.c_str(), nullptr, 16);
     size_t body = at + 2;
 
     if (0 == size) return true;
 
-    if (raw.size() < body + static_cast<size_t>(size)) return false;
+    if (raw.size() - body < size) return false;
 
-    out += raw.substr(body, static_cast<size_t>(size));
+    out += raw.substr(body, size);
 
-    pos = body + static_cast<size_t>(size) + 2;
+    pos = body + size + 2;
     if (raw.size() < pos) return false;
   }
 }

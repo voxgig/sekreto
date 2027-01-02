@@ -266,10 +266,11 @@ dechunk = go B.empty
     go sofar rest = do
       at <- findbytes crlf rest
 
-      -- A chunk length may carry extensions after a semicolon.
-      let header = utf8decode (B.take at rest)
-      size <- case readHex (trim (takeWhile (';' /=) header)) :: [(Int, String)] of
-        [(value, "")] -> Just value
+      -- A chunk length may carry extensions after a semicolon. An Int
+      -- wraps past fifteen digits, and no body is that long.
+      let header = trim (takeWhile (';' /=) (utf8decode (B.take at rest)))
+      size <- case readHex header :: [(Int, String)] of
+        [(value, "")] | length (dropWhile ('0' ==) header) <= 15 -> Just value
         _ -> Nothing
 
       let payload = B.drop (at + 2) rest

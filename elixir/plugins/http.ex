@@ -584,18 +584,11 @@ defmodule Sekreto.Plugins.Http do
   defp unchunk(url, body, acc) do
     case :binary.split(body, "\r\n") do
       [head, rest] ->
-        size =
-          head
-          |> :binary.split(";")
-          |> hd()
-          |> String.trim()
-          |> Integer.parse(16)
-
-        case size do
-          {0, ""} ->
+        case chunksize(head) do
+          0 ->
             acc |> Enum.reverse() |> IO.iodata_to_binary()
 
-          {count, ""} when byte_size(rest) >= count ->
+          count when is_integer(count) and byte_size(rest) >= count ->
             piece = binary_part(rest, 0, count)
             tail = binary_part(rest, count, byte_size(rest) - count)
 
@@ -613,6 +606,18 @@ defmodule Sekreto.Plugins.Http do
 
       [_only] ->
         raise Error, message: "sekreto: malformed response from " <> bare(url)
+    end
+  end
+
+  # Hex digits and nothing else: `Integer.parse/2` takes a sign, and a
+  # negative size would raise out of `binary_part/3`. No body holds a size
+  # of more than fifteen digits.
+  defp chunksize(head) do
+    text = head |> :binary.split(";") |> hd() |> String.trim()
+
+    case Regex.run(~r/\A0*([0-9A-Fa-f]{1,15})\z/, text) do
+      [_all, digits] -> String.to_integer(digits, 16)
+      nil -> nil
     end
   end
 

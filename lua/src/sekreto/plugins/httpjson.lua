@@ -107,6 +107,49 @@ local function lowerascii(text)
   return (text:gsub('[A-Z]', function(ch) return string.char(ch:byte() + 32) end))
 end
 
+--- Join a chunked body back together, or nil where its chunks do not add
+--- up: a hex size (any `;` extension dropped), CRLF, that many BYTES, CRLF,
+--- until a size of zero.
+---
+--- Bytes are sliced, never characters: a chunk boundary may fall inside a
+--- multibyte character, and a secret with any non-ASCII in it would
+--- otherwise be mangled.
+local function dechunk(raw)
+  local parts = {}
+  local at = 1
+
+  while true do
+    local stop = raw:find('\r\n', at, true)
+    if nil == stop then
+      return nil
+    end
+
+    local sizeline = raw:sub(at, stop - 1):gsub(';.*$', '')
+    local digits = sizeline:match('^[ \t]*(%x+)[ \t]*$')
+    if nil == digits then
+      return nil
+    end
+
+    -- `tonumber` wraps past 64 bits, and a size that came back negative
+    -- would send `at` backwards, to be read again without end.
+    digits = digits:gsub('^0+', '')
+    if 15 < #digits then
+      return nil
+    end
+
+    local size = tonumber(digits, 16) or 0
+    if 0 == size then
+      return table.concat(parts)
+    end
+    if #raw < stop + 1 + size then
+      return nil
+    end
+
+    parts[#parts + 1] = raw:sub(stop + 2, stop + 1 + size)
+    at = stop + 2 + size + 2
+  end
+end
+
 --- One HTTP exchange. Returns {status, headers, body}, or nil plus the
 --- reason it could not be made. A non-2xx status is RETURNED, not a
 --- failure: a 404 from a vault means "no such secret".
@@ -169,37 +212,14 @@ function M.request(method, url, headers, body)
   local encoding = lowerascii(answerheaders['transfer-encoding'] or '')
 
   if nil ~= encoding:find('chunked', 1, true) then
-    -- Bytes are sliced, never characters: a chunk boundary may fall
-    -- inside a multibyte character, and a secret with any non-ASCII in it
-    -- would otherwise be mangled.
-    local parts = {}
-    local at = 1
-
-    while true do
-      local stop = rest:find('\r\n', at, true)
-      if nil == stop then
-        break
+    rest = dechunk(rest)
+    if nil == rest then
+      -- An answer cut at the bound is the caller's to refuse, by its size.
+      if M.MAXBODY < #raw then
+        return { status = status, headers = answerheaders, body = '', raw = #raw }
       end
-
-      local sizeline = rest:sub(at, stop - 1)
-      local semi = sizeline:find(';', 1, true)
-      if nil ~= semi then
-        sizeline = sizeline:sub(1, semi - 1)
-      end
-
-      local size = tonumber(sizeline, 16)
-      if nil == size then
-        return nil, 'the store answered with a malformed chunk'
-      end
-      if 0 == size then
-        break
-      end
-
-      parts[#parts + 1] = rest:sub(stop + 2, stop + 1 + size)
-      at = stop + 2 + size + 2
+      return nil, 'the store answered with a malformed chunk'
     end
-
-    rest = table.concat(parts)
   else
     local length = tonumber(answerheaders['content-length'] or '')
     if nil ~= length then
